@@ -1,8 +1,7 @@
-import {pickPeriodicValuesInRange} from '../../../math'
-import {Matrix, MathUtils, Point, Vector} from '@pucelle/ff'
+import {Matrix, MathUtils, Point, Vector} from 'ff-kit'
 import {Curve} from './curve'
 import {calcPathEllipseParameter} from './helpers/ellipse-parameter'
-import {CubicBezierCurve} from './cubic-bezier'
+import {arcExtremeTs, arcToCubics, transformEllipseAxes} from './helpers/arc-geometry'
 import {CurveType, EllipseData} from '../types'
 
 
@@ -50,7 +49,7 @@ export class EllipseCurve extends Curve {
 		this.endAngle = parameters.endAngle
 	}
 
-	tangentAt(t: number): Vector {
+	override tangentAt(t: number): Vector {
 
 		// θ = startAngle * (1 - t) + endAngle * (t)
 		// P(t) = Center + (rx * cosθ, ry * isinθ) * (cosψ, isinψ)
@@ -76,41 +75,19 @@ export class EllipseCurve extends Curve {
 	}
 
 	protected calcExtremeTs(): number[] {
-
-		// P(t) = Center + (rx * cosθ, ry * isinθ) * (cosψ, isinψ)
-		// P'(t) = dP(t)/dt = (-rx * sinθ, ry * icosθ) * (cosψ, isinψ) * (endAngle - startAngle)
-		// Px't = (-rx * sinθcosψ - ry * cosθsinψ) * (endAngle - startAngle) = 0
-		// or
-		// Py't = (-rx * sinθsinψ + ry * cosθcosψ) * (endAngle - startAngle) = 0
-
-		// Got
-		// 1. tanθ = -tanψ * ry / rx, or
-		// 2. tanθ = cotψ * ry / rx = tan(π/2 - ψ) * ry / rx
-
-		// Next we add ±π to these two values repetitively, and pick those that inside startAngle and endAngle.
-
-		return [
-			...this.calcXExtremeTs(),
-			...this.calcYExtremeTs(),
-		].sort()
+		return [...this.calcXExtremeTs(), ...this.calcYExtremeTs()].sort((a, b) => a - b)
 	}
 
 	protected calcXExtremeTs(): number[] {
-		let {startAngle, endAngle, xAxisAngle, radius} = this
-		let v = Math.atan2(-Math.tan(xAxisAngle) * radius.y, radius.x)
-		let min = Math.min(startAngle, endAngle)
-		let max = Math.max(startAngle, endAngle)
-
-		return pickPeriodicValuesInRange(v, Math.PI, min, max).map(v => MathUtils.linearStep(v, min, max))
+		let {xAxisAngle, radius} = this
+		let angle = Math.atan2(-radius.y * Math.sin(xAxisAngle), radius.x * Math.cos(xAxisAngle))
+		return arcExtremeTs(this, angle)
 	}
 
 	protected calcYExtremeTs(): number[] {
-		let {startAngle, endAngle, xAxisAngle, radius} = this
-		let v = Math.atan2(Math.tan(Math.PI / 2 - xAxisAngle) * radius.y, radius.x)
-		let min = Math.min(startAngle, endAngle)
-		let max = Math.max(startAngle, endAngle)
-
-		return pickPeriodicValuesInRange(v, Math.PI, min, max).map(v => MathUtils.linearStep(v, min, max))
+		let {xAxisAngle, radius} = this
+		let angle = Math.atan2(radius.y * Math.cos(xAxisAngle), radius.x * Math.sin(xAxisAngle))
+		return arcExtremeTs(this, angle)
 	}
 
 	protected getUnFulfilledPartOf(startT: number, endT: number): this {
@@ -119,7 +96,7 @@ export class EllipseCurve extends Curve {
 		let endPoint = this.pointAt(endT)
 		let startSita = MathUtils.mix(startAngle, endAngle, startT)
 		let endSita = MathUtils.mix(startAngle, endAngle, endT)
-		let largeArcFlag = (endSita - startSita) > Math.PI ? 1 : 0 as 0 | 1
+		let largeArcFlag: 0 | 1 = Math.abs(endSita - startSita) > Math.PI ? 1 : 0
 
 		return new EllipseCurve(startPoint, endPoint, radius, this.xAxisAngle, largeArcFlag, this.clockwiseFlag) as this
 	}
@@ -144,67 +121,19 @@ export class EllipseCurve extends Curve {
 	transform(matrix: Matrix): EllipseCurve {
 		let startPoint = matrix.transformPoint(this.startPoint)
 		let endPoint = matrix.transformPoint(this.endPoint)
-		let larArcFlag = this.largeArcFlag
 		let clockwiseFlag = (matrix.isMirrored() ? 1 - this.clockwiseFlag : this.clockwiseFlag) as 0 | 1
+		let {radius, angle} = transformEllipseAxes(matrix, this.radius.x, this.radius.y, this.xAxisAngle)
 
-		// Matrix from an unit circle to final.
-		let finalM = Matrix.i()
-		finalM.scaleSelf(this.radius.x, this.radius.y)
-		finalM.rotateSelf(this.xAxisAngle)
-		finalM.preMultiplySelf(matrix)
-
-		// Here will drop matrix skewing.
-		let v1 = matrix.transformVector(new Vector(this.radius.x, 0))
-		let v2 = matrix.transformVector(new Vector(0, this.radius.y))
-		let radius = new Vector(v1.getLength(), v2.getLength())
-		let xAxisAngle = v1.angle()
-
-		return new EllipseCurve(startPoint, endPoint, radius, xAxisAngle, larArcFlag, clockwiseFlag)
+		return new EllipseCurve(startPoint, endPoint, radius, angle, this.largeArcFlag, clockwiseFlag)
 	}
 	
+	/** Approximate the sweep with continuous cubic segments. */
 	toCubicBezierCurves() {
-
-		// 1. A(0.5) = C(0.5)
-		// 2. Direction of A'(0) = C'(0) && Direction of A'(1) = C'(1)
-
-		// P(0.5) = 1/8 * (p0 + 3p1 + 3p2 + p3)
-		// At most 120° for each piece.
-
-		let {startAngle, endAngle} = this
-		let pieceCount = Math.ceil(Math.abs(startAngle - endAngle) / (Math.PI * 2 / 3))
-		let curves: CubicBezierCurve[] = []
-
-		for (let i = 0; i < pieceCount; i++) {
-			let startT = i / pieceCount
-			let endT = (i + 1) / pieceCount
-			let p0 = this.pointAt(startT)
-			let p3 = this.pointAt(endT)
-			let tangent0 = this.tangentAt(startT)
-			let tangent3 = this.tangentAt(endT)
-
-			// p1 = p0 + tangent0 * l0
-			// p2 = p3 + tangent3 * -l3
-			// A(0.5) = 1/8 * (p0 + 3p1 + 3p2 + p3) = 0.5 * (p0 + p3) + 3/8 * (l0 * tangent0 - l3 * tangent3)
-
-			// Note the difference to `arc`:
-			// tangent0 ≠ tangent3, and tangent direction will change after projected from an arc.
-			
-			let centralPoint = this.pointAt(MathUtils.mix(startT, endT, 0.5))
-			let lv = Vector.fromDiff(centralPoint, p0.mix(p3, 0.5)).multiplyScalarSelf(8/3)
-			let {x: l0, y: l3} = Matrix.decompressFactor(lv, tangent0, tangent3.negativeSelf())
-			let p1 = p0.add(tangent0.multiplyScalarSelf(l0))
-			let p2 = p3.add(tangent3.multiplyScalarSelf(l3))
-
-			let curve = new CubicBezierCurve(p0, p1, p2, p2)
-
-			curves.push(curve)
-		}
-
-		return curves
+		return arcToCubics(this)
 	}
 
 	equals(curve: EllipseCurve): boolean {
-		return this.radius === curve.radius
+		return this.radius.equals(curve.radius)
 			&& this.xAxisAngle === curve.xAxisAngle
 			&& this.largeArcFlag === curve.largeArcFlag
 			&& this.clockwiseFlag === curve.clockwiseFlag

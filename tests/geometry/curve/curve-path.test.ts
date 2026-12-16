@@ -1,26 +1,11 @@
-import {Point} from '@pucelle/ff'
-import {CurvePath, CurvePathGroup, LineCurve} from '../../../src/geometry'
-
-
-function expectCloseTo(o: any, compare: any) {
-	if (Array.isArray(o)) {
-		for (let i = 0; i < compare.length; i++) {
-			expectCloseTo(o[i], compare[i] as any)
-		}
-	}
-	else if (typeof o === 'object') {
-		for (let key of Object.keys(o)) {
-			expectCloseTo((o as any)[key], compare[key])
-		}
-	}
-	else {
-		expect(o).toBeCloseTo(compare)
-	}
-}
+import {describe, expect, test} from 'vitest'
+import {Point} from 'ff-kit'
+import {CurvePath, CurvePathGroup, LineCurve} from '../../../src'
+import {expectCloseTo} from '../expect-close-to'
 
 
 describe('Test CurvePath', () => {
-	
+
 	test('Line CurvePath', () => {
 		let path = new CurvePath()
 		path.addCurve(new LineCurve(new Point(0, 0), new Point(1, 0)))
@@ -79,14 +64,13 @@ describe('Test CurvePath', () => {
 
 		expect(path.getBox()).toEqual({x: 0, y: 0, width: 1, height: 2})
 		expectCloseTo(path.closestPointTo(new Point(0.5, 0.5)), {x: 0.5, y: 0})
-		expectCloseTo(path.calcTsByX(0.5), [0.16666666666666666])
-		expectCloseTo(path.calcTsByY(0.5), [0.5])
-		
+		expectCloseTo(path.calcTsByX(0.5), [0.25])
+		expectCloseTo(path.calcTsByY(0.5), [0.625])
+
 		expect(path.getDistance(new Point(2, 1))).toBeCloseTo(1)
 
 		expect(path.toSVGPathD()).toBe('M0 0L1 0L1 2')
 		expect(CurvePathGroup.fromSVGPathD(path.toSVGPathD())?.curvePaths[0]!.equals(path)).toBeTruthy()
-
 
 		let path2 = path.clone()
 		path2.closePath()

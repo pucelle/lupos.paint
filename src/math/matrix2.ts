@@ -1,5 +1,4 @@
-import {solveOneVariableQuadraticEquation} from './equation'
-import {Point, Vector} from '@pucelle/ff'
+import {Coord, MathUtils, Point, Vector} from 'ff-kit'
 
 
 /** 
@@ -30,26 +29,17 @@ export class Matrix2 {
 	/** Data array in column-major order. */
 	data!: number[]
 
-	/** Data arguments in column-major order. */
+	/** Accept rows in display order and store columns like ff-kit's Matrix. */
 	constructor(
-		n11: number = 1, n21: number = 0,
-		n12: number = 0, n22: number = 1
+		n11 = 1, n12 = 0,
+		n21 = 0, n22 = 1
 	) {
-		this.set(
-			n11, n12,
-			n21, n22,
-		)
+		this.set(n11, n12, n21, n22)
 	}
 
-	/** Set data array, based on column-major order. */
-	protected set(
-		n11: number, n21: number,
-		n12: number, n22: number,
-	) {
-		this.data = [
-			n11, n21,
-			n12, n22,
-		]
+	/** Store a row-major argument list in column-major order. */
+	protected set(n11: number, n12: number, n21: number, n22: number) {
+		this.data = [n11, n21, n12, n22]
 	}
 
 	/** Reset data to I. */
@@ -153,8 +143,8 @@ export class Matrix2 {
 		] = matrix.data
 
 		this.data[0] -= r11
-		this.data[1] -= r12
-		this.data[2] -= r21
+		this.data[1] -= r21
+		this.data[2] -= r12
 		this.data[3] -= r22
 
 		return this
@@ -241,13 +231,14 @@ export class Matrix2 {
 		
 		return n11 * n22 - n12 * n21
 	}
+
 	/** Get matrix eigen values. */
 	getEigenValues(): [number, number] {
 		let [a, b, c, d] = this.data
 		let det = a * d - b * c
 		let pad = a + d
 
-		return solveOneVariableQuadraticEquation(1, -pad, det) || [0, 0]
+		return MathUtils.solveOneVariableQuadraticEquation(1, -pad, det) || [0, 0]
 	}
 
 	/** Multiply matrix to a Vector and returns the result. */
@@ -293,4 +284,3 @@ export class Matrix2 {
 		])
 	}
 }
-

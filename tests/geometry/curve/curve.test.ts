@@ -1,27 +1,11 @@
-import {Point, Vector} from '@pucelle/ff'
-import {ArcCurve, CubicBezierCurve, EllipseCurve, LineCurve, QuadraticBezierCurve} from '../../../src/geometry'
-
-
-function expectCloseTo(o: any, compare: any) {
-	if (Array.isArray(o)) {
-		for (let i = 0; i < compare.length; i++) {
-			expectCloseTo(o[i], compare[i] as any)
-		}
-	}
-	else if (typeof o === 'object') {
-		for (let key of Object.keys(o)) {
-			expectCloseTo((o as any)[key], compare[key])
-		}
-	}
-	else {
-		expect(o).toBeCloseTo(compare)
-	}
-}
+import {describe, expect, test} from 'vitest'
+import {Point, Vector} from 'ff-kit'
+import {ArcCurve, CubicBezierCurve, EllipseCurve, LineCurve, QuadraticBezierCurve} from '../../../src'
+import {expectCloseTo} from '../expect-close-to'
 
 
 describe('Test Curve', () => {
-	
-	// Arc new cost: 100ns
+
 	test('Arc', () => {
 		let arc1 = new ArcCurve(new Point(1, 0), new Point(0, 1), 1, 0, 1)
 		expectCloseTo(arc1.center, {x: 0, y: 0})
@@ -73,7 +57,6 @@ describe('Test Curve', () => {
 		expectCloseTo(arc1.calcTsByX(0.5), [0.6666666666666667])
 		expectCloseTo(arc1.calcTsByY(0.5), [0.3333333333333333])
 
-
 		let arc2 = new ArcCurve(new Point(1, 0), new Point(0, 1), 1, 0, 0)
 		expectCloseTo(arc2.center, {x: 1, y: 1})
 		expect(arc2.startAngle).toBeCloseTo(-Math.PI * 0.5)
@@ -89,7 +72,6 @@ describe('Test Curve', () => {
 		expect(arc4.startAngle).toBeCloseTo(0)
 		expect(arc4.endAngle).toBeCloseTo(-Math.PI * 3/2)
 	})
-
 
 	test('Ellipse', () => {
 		let ell1 = new EllipseCurve(new Point(2, 0), new Point(0, 1), new Vector(2, 1), 0, 0, 1)
@@ -160,7 +142,6 @@ describe('Test Curve', () => {
 		expect(arc4.endAngle).toBeCloseTo(-Math.PI * 3/2)
 	})
 
-
 	test('CubicBezier', () => {
 		let bezier = new CubicBezierCurve(new Point(0, 0), new Point(1, 1), new Point(0.5, 0), new Point(1, 0.5))
 
@@ -212,12 +193,11 @@ describe('Test Curve', () => {
 		expectCloseTo(bezier.closestPointTo(new Point(1, 0)), {x: 0.6875, y: 0.3125})
 		expectCloseTo(bezier.calcTsByX(0.5), [0.34716796875])
 		expectCloseTo(bezier.calcTsByY(0.5), [0.652587890625])
-		
+
 		let bezier2 = new CubicBezierCurve(new Point(0, 0), new Point(1, 1), new Point(1, 0), new Point(1, 0))
 		expect(bezier2.getCurvatureAdaptiveTs(0.25, 100).length).toEqual(12)
 		expect(bezier2.getCurvatureAdaptiveTs(0.25, 100)[1]).toBeCloseTo(0.2211637627174764)
 	})
-
 
 	test('QuadraticBezier', () => {
 		let bezier = new QuadraticBezierCurve(new Point(0, 0), new Point(1, 1), new Point(1, 0))

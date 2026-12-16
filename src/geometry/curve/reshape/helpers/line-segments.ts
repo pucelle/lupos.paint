@@ -1,4 +1,4 @@
-import {LineIntersection, Point, RadialLine, Vector} from '@pucelle/ff'
+import {LineIntersection, Point, RadialLine, Vector} from 'ff-kit'
 
 
 interface LineSegmentsConnectResult {

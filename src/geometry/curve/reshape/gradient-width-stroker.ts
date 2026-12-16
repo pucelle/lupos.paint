@@ -1,4 +1,4 @@
-import {MathUtils, Point, Vector} from '@pucelle/ff'
+import {MathUtils, Point, Vector} from 'ff-kit'
 import {CurvePath, CurvePathGroup} from '../curve-paths'
 import {LineCurve, Curve} from '../curves'
 import {DashArrayGenerator} from './helpers/dash-array'

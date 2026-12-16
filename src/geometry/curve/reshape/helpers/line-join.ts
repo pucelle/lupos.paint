@@ -1,4 +1,4 @@
-import {Point, RadialLine, Vector} from '@pucelle/ff'
+import {Point, RadialLine, Vector} from 'ff-kit'
 import {CubicBezierCurve} from '../../curves'
 
 

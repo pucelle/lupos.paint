@@ -1,4 +1,4 @@
-import {Point, Vector} from '@pucelle/ff'
+import {Point, Vector} from 'ff-kit'
 import {Matrix2} from '../../../../math'
 
 

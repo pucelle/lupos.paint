@@ -1,26 +1,10 @@
-import {Point} from '@pucelle/ff'
-import {CurvePath, LineCurve, reshapeCurvePath} from '../../../src/geometry'
-
-
-// function expectCloseTo(o: any, compare: any) {
-// 	if (Array.isArray(o)) {
-// 		for (let i = 0; i < compare.length; i++) {
-// 			expectCloseTo(o[i], compare[i] as any)
-// 		}
-// 	}
-// 	else if (typeof o === 'object') {
-// 		for (let key of Object.keys(o)) {
-// 			expectCloseTo((o as any)[key], compare[key])
-// 		}
-// 	}
-// 	else {
-// 		expect(o).toBeCloseTo(compare)
-// 	}
-// }
+import {describe, expect, test} from 'vitest'
+import {Point} from 'ff-kit'
+import {CurvePath, LineCurve, reshapeCurvePath} from '../../../src'
 
 
 describe('Test CurvePath reshape', () => {
-	
+
 	test('Reshape CurvePath', () => {
 		let path = new CurvePath()
 		path.addCurve(new LineCurve(new Point(0, 0), new Point(1, 0)))
@@ -45,8 +29,6 @@ describe('Test CurvePath reshape', () => {
 			'M0.5 0.5C0.224 0.224 0.224 0 0.5 0L0.5 0C0.776 0 1 0.224 1 0.5L1 0.5C1 0.776 0.776 0.776 0.5 0.5L0.5 0.5Z'
 		)
 
-
-
 		let reshaped5 = reshapeCurvePath(path, 1, {}, {gradientStroking: {startWidth: 0.2, endWidth: 0.1}})
 		expect(reshaped5.result.toSVGPathD()).toEqual(
 			'M0 -0.1L1.0768 -0.0731L1.05 1L0.95 1L0.9269 0.0768L0 0.1L0 -0.1Z'
@@ -62,7 +44,6 @@ describe('Test CurvePath reshape', () => {
 			'M0 -0.1L1.0768 -0.0731L1.05 1L1.0488 1.05L0.9512 1.05L0.95 1L0.9269 0.0768L0 0.1L-0.1 0.1025L-0.1 -0.1025L0 -0.1Z'
 		)
 
-
 		let reshaped8 = reshapeCurvePath(path, 1, {strokeLineJoin: 'miter', strokeMiterLimit: 0.5}, {gradientStroking: {startWidth: 0.2, endWidth: 0.1}})
 		expect(reshaped8.result.toSVGPathD()).toEqual(
 			'M0 -0.1L1.0768 -0.0731L1.05 1L0.95 1L0.9269 0.0768L0 0.1L0 -0.1Z'
@@ -77,7 +58,6 @@ describe('Test CurvePath reshape', () => {
 		expect(reshaped10.result.toSVGPathD()).toEqual(
 			'M1 -0.075L1.075 0L1.05 1L0.95 1L0.9269 0.0768L0 0.1L0 -0.1L1 -0.075Z'
 		)
-
 
 		let reshaped11 = reshapeCurvePath(path, 1, {dashArray: [1]}, {gradientStroking: {startWidth: 0.2, endWidth: 0.1}})
 		expect(reshaped11.result.toSVGPathD()).toEqual(

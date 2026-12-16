@@ -1,2 +1,2 @@
-export * from './curve-path'
+export {CurvePath} from './curve-path'
 export * from './curve-path-group'

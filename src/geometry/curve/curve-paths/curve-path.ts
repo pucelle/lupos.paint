@@ -1,4 +1,4 @@
-import {Box, IntegralLookup, MathUtils, Matrix, Point, Vector} from '@pucelle/ff'
+import {Box, IntegralLookup, MathUtils, Matrix, Point, Vector} from 'ff-kit'
 import {CurveData, CurveType} from '../types'
 import {ArcCurve, Curve, CubicBezierCurve, LineCurve, QuadraticBezierCurve, EllipseCurve} from '../curves'
 import {makeSVGPathD} from './helpers/svg-path-d'
@@ -13,7 +13,7 @@ import {CurvePathMixer} from './helpers/path-mixer'
 export class CurvePath {
 
 	/** Make a curve path from curve data list. */
-	static fromCurveData(dataList: CurveData[]): CurvePath | null {
+	static fromCurveData(dataList: readonly CurveData[]): CurvePath | null {
 		if (dataList.length === 0) {
 			return null
 		}
@@ -24,10 +24,7 @@ export class CurvePath {
 
 		let path = new CurvePath()
 
-		for (let i = 1; i < dataList.length; i++) {
-			let data = dataList[i]
-			path.addCurveData(data)
-		}
+		path.addCurveDataList(dataList)
 
 		return path
 	}
@@ -85,7 +82,7 @@ export class CurvePath {
 	/** Cached bounding rect. */
 	private cachedBox: Box | null = null
 
-	/** Cached bounding rect. */
+	/** Serialized commands for the current path. */
 	private cachedJson: Readonly<CurveData[]> | null = null
 
 	/** Start point. */
@@ -117,6 +114,7 @@ export class CurvePath {
 	/** Add one curve to the end. */
 	addCurve(curve: Curve) {
 		this.curves.push(curve)
+		this.clearCache()
 	}
 
 	/** Add a curve list to the end. */
@@ -378,6 +376,7 @@ export class CurvePath {
 		}
 
 		this.closed = true
+		this.clearCache()
 	}
 
 	/** Add a curve data item.  */
@@ -385,6 +384,7 @@ export class CurvePath {
 		if (data.type === CurveType.MoveTo) {
 			let {x, y} = data
 			this.moveToPoint = new Point(x, y)
+			this.clearCache()
 		}
 
 		else if (data.type === CurveType.LineTo) {
@@ -442,19 +442,16 @@ export class CurvePath {
 			))
 		}
 
-		this.clearCache()
+		else if (data.type === CurveType.Close) {
+			this.closePath()
+		}
 	}
 
-	/** Add a list of curve data. */
-	addCurveDataList(dataList: CurveData[]) {
-
-		// use `push(...list)` with list more than 6000 elements
-		// will cause Maximum call stack exceed error.
+	/** Append serialized commands in order, including the initial move and final close. */
+	addCurveDataList(dataList: readonly CurveData[]) {
 		for (let data of dataList) {
 			this.addCurveData(data)
 		}
-
-		this.clearCache()
 	}
 
 	/**
@@ -483,7 +480,7 @@ export class CurvePath {
 	 */
 	getLength(): number {
 		let lengths = this.getLengths()
-		return lengths[lengths.length - 1]
+		return lengths.at(-1) ?? 0
 	}
 
 	/** Map it's global arc length rate parameter `u` to global generating parameter `t`. */
@@ -764,6 +761,11 @@ export class CurvePath {
 		let curves = this.curves.map(c => c.transform(matrix))
 		let path = new CurvePath()
 		path.addCurves(curves)
+		path.closed = this.closed
+
+		if (this.moveToPoint) {
+			path.moveToPoint = matrix.transformPoint(this.moveToPoint)
+		}
 
 		return path
 	}
@@ -866,7 +868,7 @@ export class CurvePath {
 			let curve = this.curves[i]
 			let curveTs = curve.calcTsByX(x)
 
-			ts.push(...curveTs.map(t => this.mapLocalU2Global(i, t)))
+			ts.push(...curveTs.map(t => this.mapLocalT2Global(i, t)))
 		}
 
 		return ts
@@ -880,7 +882,7 @@ export class CurvePath {
 			let curve = this.curves[i]
 			let curveTs = curve.calcTsByY(y)
 			
-			ts.push(...curveTs.map(t => this.mapLocalU2Global(i, t)))
+			ts.push(...curveTs.map(t => this.mapLocalT2Global(i, t)))
 		}
 
 		return ts
@@ -891,52 +893,38 @@ export class CurvePath {
 	 * Default value of `fillRule` is `nonzero`.
 	 */
 	isPointInside(point: Point, fillRule: 'nonzero' | 'evenodd' = 'nonzero'): boolean {
-		if (!this.closed) {
-			return false
-		}
-
-		if (!this.getBox()?.containsPoint(point)) {
-			return false
-		}
-
-		let intersectionCount = this.getRadialLineIntersectionCount(point)
-		return this.getInsideFromIntersectionCount(intersectionCount, fillRule)
+		return isFilled(this.getWindingNumber(point), fillRule)
 	}
 
-	/** Check the intersection count that a radial line point to right with current curve path. */
-	private getRadialLineIntersectionCount(point: Point): number {
+	/** Count signed crossings of a ray pointing right, ignoring tangential contacts. */
+	getWindingNumber(point: Point): number {
+		if (!this.closed || !this.getBox()?.containsPoint(point)) {
+			return 0
+		}
 
-		// Make a radial line point to right, record it's intersection count with line segments.
-		let radialLineIntersectionCount = 0
+		let winding = 0
 
 		for (let curve of this.curves) {
 			let box = curve.getBox()
-
-			// Not intersected after project to Y axis.
-			if (box.y > point.y || box.bottom < point.y) {
+			if (box.y > point.y || box.bottom < point.y || box.right < point.x) {
 				continue
 			}
 
+			// Compare heights between adjacent roots. At a shared vertex only the
+			// segment on the positive Y side contributes, so a through-crossing counts once.
 			let ts = curve.calcTsByY(point.y)
-
-			for (let t of ts) {
-				if (curve.pointAt(t).x >= point.x) {
-					radialLineIntersectionCount++
+			for (let [i, t] of ts.entries()) {
+				if (curve.pointAt(t).x < point.x) {
+					continue
 				}
+
+				let before = t > 0 && curve.pointAt(((ts[i - 1] ?? 0) + t) / 2).y > point.y
+				let after = t < 1 && curve.pointAt((t + (ts[i + 1] ?? 1)) / 2).y > point.y
+				winding += Number(after) - Number(before)
 			}
 		}
 
-		return radialLineIntersectionCount
-	}
-
-	/** Get whether inside curve path by radial line intersection count. */
-	private getInsideFromIntersectionCount(intersectionCount: number, fillRule: 'nonzero' | 'evenodd'): boolean {
-		if (fillRule === 'nonzero') {
-			return intersectionCount > 0
-		}
-		else {
-			return intersectionCount % 2 === 1
-		}
+		return winding
 	}
 
 	/** 
@@ -970,10 +958,8 @@ export class CurvePath {
 	 * Returns negative value if `considerFill=true` and point inside fill area of curve path.
 	 */
 	getDistance(point: Point, considerFill: boolean = true, fillRule: 'nonzero' | 'evenodd' = 'nonzero'): number {
-		let willFill = this.closed && considerFill
 		let distance = Infinity
-		let intersectionCount = willFill ? this.getRadialLineIntersectionCount(point) : 0
-		let inside = willFill ? this.getInsideFromIntersectionCount(intersectionCount, fillRule) : false
+		let inside = considerFill && this.isPointInside(point, fillRule)
 
 		for (let curve of this.curves) {
 			let closestPoint = curve.closestPointTo(point)
@@ -992,6 +978,17 @@ export class CurvePath {
 
 	/** Clone current curve path. */
 	clone(): CurvePath {
-		return CurvePath.fromCurves(this.curves)!
+		let path = new CurvePath()
+		path.addCurves(this.curves)
+		path.closed = this.closed
+		path.moveToPoint = this.moveToPoint
+
+		return path
 	}
+}
+
+
+/** Apply the fill rule to the combined winding of all closed subpaths. */
+export function isFilled(winding: number, fillRule: 'nonzero' | 'evenodd'): boolean {
+	return fillRule === 'nonzero' ? winding !== 0 : winding % 2 !== 0
 }

@@ -1,5 +1,4 @@
-import {solveOneVariableQuadraticEquation} from '../../../math'
-import {Matrix, Point, Vector} from '@pucelle/ff'
+import {Coord, MathUtils, Matrix, Point, Vector} from 'ff-kit'
 import {CubicBezierData, CurveType} from '../types'
 import {Curve} from './curve'
 
@@ -48,7 +47,7 @@ export class CubicBezierCurve extends Curve {
 		return new Point(x, y)
 	}
 	
-	tangentAt(t: number): Vector {
+	override tangentAt(t: number): Vector {
 		
 		// v = 1 - t
 		// P'(t, ν) = -3ν^2P0 + 3(ν^2 - 2tν)P1 + 3(-t^2 + 2tν)P2 + 3t^2P3
@@ -68,15 +67,15 @@ export class CubicBezierCurve extends Curve {
 		return [
 			...this.calcXExtremeTs(),
 			...this.calcYExtremeTs(),
-		].sort()
+		].sort((a, b) => a - b)
 	}
 
 	protected calcXExtremeTs(): number[] {
-		return this.calcXOrYExtremeTs(this.startPoint.x, this.controlPoint1.x, this.controlPoint1.x, this.endPoint.x)
+		return this.calcXOrYExtremeTs(this.startPoint.x, this.controlPoint1.x, this.controlPoint2.x, this.endPoint.x)
 	}
 
 	protected calcYExtremeTs(): number[] {
-		return this.calcXOrYExtremeTs(this.startPoint.y, this.controlPoint1.y, this.controlPoint1.y, this.endPoint.y)
+		return this.calcXOrYExtremeTs(this.startPoint.y, this.controlPoint1.y, this.controlPoint2.y, this.endPoint.y)
 	}
 
 	protected calcXOrYExtremeTs(p0: number, p1: number, p2: number, p3: number): number[] {
@@ -99,13 +98,14 @@ export class CubicBezierCurve extends Curve {
 		let b =  6 * p0 - 12 * p1 + 6 * p2
 		let c = -3 * p0 +  3 * p1
 
-		let r = solveOneVariableQuadraticEquation(a, b, c)
-
-		if (r) {
-			return r.filter(r => r > 0 && r < 1)
+		// A quadratic curve represented as a cubic has a linear derivative.
+		if (a === 0) {
+			let t = -c / b
+			return t > 0 && t < 1 ? [t] : []
 		}
 
-		return []
+		let roots = MathUtils.solveOneVariableQuadraticEquation(a, b, c)
+		return roots?.filter(t => t > 0 && t < 1) ?? []
 	}
 
 	protected getUnFulfilledPartOf(startT: number, endT: number): this {
@@ -124,11 +124,10 @@ export class CubicBezierCurve extends Curve {
 		// Equivalent to if keep speed and direction at P0,
 		// will reach P1 when t=1/3 -- P1 = P0 + P(0)' / 3.
 
-		let startTangent = this.tangentAt(startT)
-		let endTangent = this.tangentAt(endT)
-
-		let control1 = startPoint.add(startTangent.multiplyScalarSelf(1/3))
-		let control2 = endPoint.add(endTangent.multiplyScalarSelf(-1/3))
+		// Rescaling the parameter interval also rescales the endpoint derivatives.
+		let scale = (endT - startT) / 3
+		let control1 = startPoint.add(this.tangentAt(startT).multiplyScalarSelf(scale))
+		let control2 = endPoint.add(this.tangentAt(endT).multiplyScalarSelf(-scale))
 
 		return new CubicBezierCurve(startPoint, endPoint, control1, control2) as this
 	}

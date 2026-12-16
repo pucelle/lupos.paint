@@ -1,26 +1,11 @@
-import {Matrix} from '@pucelle/ff'
-import {TransformComponents, TransformComponentData} from '../../../src/geometry/transform'
-
-
-function expectCloseTo(o: any, compare: any) {
-	if (Array.isArray(o) && Array.isArray(compare)) {
-		for (let i = 0; i < compare.length; i++) {
-			expectCloseTo(o[i], compare[i])
-		}
-	}
-	else if (typeof o === 'object' && typeof compare === 'object') {
-		for (let key of Object.keys(compare)) {
-			expectCloseTo((o as any)[key], (compare as any)[key])
-		}
-	}
-	else {
-		expect(o).toBeCloseTo(compare)
-	}
-}
+import {describe, test} from 'vitest'
+import {Matrix} from 'ff-kit'
+import {TransformComponents, TransformComponentData} from '../../../src'
+import {expectCloseTo} from '../expect-close-to'
 
 
 describe('Test Transform Component', () => {
-	
+
 	test('makeMatrix: translate only', () => {
 		let data: TransformComponentData = { translate: [10, 20] }
 		let m = TransformComponents.toMatrix(data)
@@ -52,7 +37,7 @@ describe('Test Transform Component', () => {
 
 		expectCloseTo(m, expected)
 	})
-	
+
 	
 	test('makeMatrix: skew with axis and origin', () => {
 		let data: TransformComponentData = { origin: [4, 2], skewAxis: 45, skew: 15 }
@@ -81,7 +66,7 @@ describe('Test Transform Component', () => {
 		expectCloseTo(m, expected)
 	})
 
-	test.only('fromMatrix: recovers components for translate+scale+rotation+skew', () => {
+	test('fromMatrix: recovers components for translate+scale+rotation+skew', () => {
 		let data: TransformComponentData = {
 			origin: [7, 8],
 			translate: [5, -2],
@@ -92,7 +77,6 @@ describe('Test Transform Component', () => {
 		}
 
 		let m = TransformComponents.toMatrix(data)
-		console.log(m)
 		let recovered = TransformComponents.fromMatrix(m, data.origin)
 
 		expectCloseTo(recovered, data)

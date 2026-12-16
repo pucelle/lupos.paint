@@ -1,4 +1,4 @@
-import {MathUtils, NumberUtils, Point, RadialLine} from '@pucelle/ff'
+import {MathUtils, NumberUtils, Point, RadialLine} from 'ff-kit'
 import {CurvePath} from '../curve-paths'
 import {CubicBezierCurve, Curve} from '../curves'
 

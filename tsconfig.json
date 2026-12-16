@@ -1,7 +1,7 @@
 {
 	"compilerOptions": {
 		"module": "ESNext",
-		"moduleResolution": "Node",
+		"moduleResolution": "Bundler",
 		"target": "ES2024",
 		"lib": ["ESNext", "DOM", "DOM.Iterable"],
 		"rootDir": "src",
@@ -14,12 +14,15 @@
 		"noImplicitReturns": true,
 		"noFallthroughCasesInSwitch": true,
 		"noImplicitAny": true,
-		"noImplicitThis": true
+		"noImplicitThis": true,
+		"noImplicitOverride": true,
+		"preserveSymlinks": true,
+		"skipLibCheck": true,
+		"tsBuildInfoFile": "out/tsconfig.tsbuildinfo"
 	},
-	"exclude": [
-		"node_modules",
-		"tests",
-		"out",
-		"docs",
+	"include": [
+		"src/index.ts",
+		"src/geometry/**/*.ts",
+		"src/math/**/*.ts"
 	]
 }

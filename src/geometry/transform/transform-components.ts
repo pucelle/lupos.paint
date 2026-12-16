@@ -1,6 +1,5 @@
-import {Matrix2} from '../../math'
 import {TransformComponentData} from './types'
-import {MathUtils, Matrix, Point} from '@pucelle/ff'
+import {MathUtils, Matrix} from 'ff-kit'
 
 
 /** 
@@ -61,73 +60,29 @@ export namespace TransformComponents {
 	}
 
 
-	/** Try to get transform component data from a matrix. */
-	export function fromMatrix(matrix: Matrix, origin: [number, number] | undefined): TransformComponentData {
-
-		// O * Translate(e, f) * Rotate(θ) * Scale(x, y) * SkewY(s) * O^-1 * C = M * C
-		// Translate(e, f) * Rotate(θ) * Scale(x, y) * SkewY(s) = O^-1 * M * O
-		// [a c e] = Translate(e, f) * Rotate(θ) * Scale(x, y) * SkewY(s)
-		// [b d f]
-		// =>
-		//   [a c] = Rotate(θ) * Scale(x, y) * SkewY(s)
-		//   [b d]
-
-		// If prefer skew in X axis:
-		// =>
-		//   [cosθ -sinθ][Sx  0][1 s] = [a c]
-		//   [sinθ  cosθ][ 0 Sy][0 1] = [b d]
-		// =>
-		//   Sxcosθ = a
-		//   Sxsinθ = b
-		//   sa - Sysinθ = c
-		//   sb + Sycosθ = d
-		// =>
-		//   Sx = ±(a^2 + b^2)^0.5
-		//   sinθ = b/Sy
-		//   cosθ = a/Sy
-		//   [-sinθ a][Sy] = [c]
-		//   [ cosθ b][s ]   [d]
-
-		// If prefer skew in Y axis:
-		// =>
-		//   [cosθ -sinθ][Sx  0][1 0] = [a c]
-		//   [sinθ  cosθ][ 0 Sy][s 1] = [b d]
-		// =>
-		//   Sxcosθ + sc = a
-		//   Sxsinθ + sd = b
-		//  -Sysinθ = c
-		//   Sycosθ = d
-		// =>
-		//   Sy = ±(c^2 + d^2)^0.5
-		//   sinθ = -c/Sy
-		//   cosθ = d/Sy
-		//   [cosθ c][Sx] = [a]
-		//   [sinθ d][s ]   [b]
-
-		let m = matrix.clone()
+	/** Recover an equivalent transform using the Y skew axis and a nonnegative Y scale. */
+	export function fromMatrix(matrix: Matrix, origin?: [number, number]): TransformComponentData {
+		let {a, b, c, d, e, f} = matrix
 
 		if (origin) {
-			m.multiplySelf(Matrix.i().translateSelf(origin[0], origin[1]))
-			m.translateSelf(-origin[0], -origin[1])
+			let [x, y] = origin
+			e += (a - 1) * x + c * y
+			f += b * x + (d - 1) * y
 		}
 
-		let {a, b, c, d, e, f} = m
-		let sy = Math.sqrt(c * c + d * d)
-		let sinS = -c / sy
-		let cosS = d / sy
-		let sita = Math.atan2(-c, d)
-		let r = new Matrix2(cosS, sinS, c, d).inverseSelf()
-		let {x: sx, y: s} = r.transferPoint(new Point(a, b))
+		// The second column fixes the rotation. If it vanishes, use the first instead.
+		let sy = Math.hypot(c, d)
+		let angle = sy ? Math.atan2(-c, d) : Math.atan2(b, a)
+		let sx = sy ? matrix.getDeterminant() / sy : Math.hypot(a, b)
+		let skew = sy ? (a * c + b * d) / (sy * sy) : 0
 
-		let data: TransformComponentData = {
+		return {
 			origin,
 			translate: [e, f],
 			scale: [sx, sy],
-			rotate: MathUtils.radiansToDegree(sita),
-			skew: MathUtils.radiansToDegree(Math.atan(s)),
+			rotate: MathUtils.radiansToDegree(angle),
+			skew: MathUtils.radiansToDegree(Math.atan(skew)),
 			skewAxis: 0,
 		}
-
-		return data
 	}
 }

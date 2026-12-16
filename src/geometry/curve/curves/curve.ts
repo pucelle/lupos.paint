@@ -1,4 +1,4 @@
-import {Box, Matrix, Point, Vector, IntegralLookup, NumberUtils, ListUtils} from '@pucelle/ff'
+import {Box, Matrix, Point, Vector, IntegralLookup, ListUtils} from 'ff-kit'
 import {CurveData} from '../types'
 import {CubicBezierCurve} from './cubic-bezier'
 import {getCurvatureAdaptiveDivisions} from './helpers/curvature-adaptive'
@@ -331,7 +331,7 @@ export abstract class Curve {
 		let points = this.getPoints()
 
 		// Find index of the minimum distance from sampling points.
-		let minIndex = ListUtils.minIndex(points, (p) => {
+		let minIndex = ListUtils.minIndexOf(points, (p) => {
 			return Vector.fromDiff(p, point).getLengthSquare()
 		})
 
@@ -376,74 +376,51 @@ export abstract class Curve {
 		return closestPoint
 	}
 
-	/** Know X value, calc generating parameter `t`. */
+	/** Find parameters where the curve crosses the given X coordinate. */
 	calcTsByX(x: number): number[] {
-		let extremeTs = this.calcYExtremeTs()
-		let ts: number[] = []
-
-		for (let i = 0; i <= extremeTs.length; i++) {
-			let startT = i === 0 ? 0 : extremeTs[i - 1]
-			let endT = i === extremeTs.length ? 1 : extremeTs[i]
-			let startX = this.pointAt(startT).x
-			let endX = this.pointAt(endT).x
-
-			if (x > startX && x > endX || x < startX && x < endX) {
-				continue
-			}
-
-			let flag = NumberUtils.flag(endX - startX)
-
-			// To precision 1/2^12 / 12, normally at most 0.5 pixel error.
-			for (let i = 0; i < 12; i++) {
-				let centerT = (startT + endT) / 2
-				let centerX = this.pointAt(centerT).x
-				let centerFlag = (centerX - x) * flag
-
-				if (centerFlag < 0) {
-					startT = centerT
-				}
-				else {
-					endT = centerT
-				}
-			}
-
-			ts.push(startT)
-		}
-
-		return ts
+		return this.calcTsByCoordinate('x', x, this.calcXExtremeTs())
 	}
 
-	/** Know Y value, calc generating parameter `t`. */
+	/** Find parameters where the curve crosses the given Y coordinate. */
 	calcTsByY(y: number): number[] {
-		let extremeTs = this.calcYExtremeTs()
+		return this.calcTsByCoordinate('y', y, this.calcYExtremeTs())
+	}
+
+	/** Split at extrema so each interval has at most one distinct crossing. */
+	private calcTsByCoordinate(axis: 'x' | 'y', value: number, extrema: number[]): number[] {
 		let ts: number[] = []
+		let start = 0
 
-		for (let i = 0; i <= extremeTs.length; i++) {
-			let startT = i === 0 ? 0 : extremeTs[i - 1]
-			let endT = i === extremeTs.length ? 1 : extremeTs[i]
-			let startX = this.pointAt(startT).y
-			let endX = this.pointAt(endT).y
+		for (let end of [...extrema, 1]) {
+			let low = start
+			let high = end
+			let from = this.pointAt(low)[axis]
+			let to = this.pointAt(high)[axis]
+			start = end
 
-			if (y > startX && y > endX || y < startX && y < endX) {
+			if (from === to || value < Math.min(from, to) || value > Math.max(from, to)) {
 				continue
 			}
 
-			let flag = NumberUtils.flag(endX - startX)
+			if (value === from || value === to) {
+				let t = value === from ? low : high
+				if (ts.at(-1) !== t) {
+					ts.push(t)
+				}
+				continue
+			}
 
-			for (let i = 0; i < 12; i++) {
-				let centerT = (startT + endT) / 2
-				let centerX = this.pointAt(centerT).y
-				let centerFlag = (centerX - y) * flag
-
-				if (centerFlag < 0) {
-					startT = centerT
+			for (let i = 0; i < 24; i++) {
+				let mid = (low + high) / 2
+				if ((this.pointAt(mid)[axis] < value) === (from < to)) {
+					low = mid
 				}
 				else {
-					endT = centerT
+					high = mid
 				}
 			}
 
-			ts.push(startT)
+			ts.push((low + high) / 2)
 		}
 
 		return ts
@@ -486,4 +463,3 @@ export abstract class Curve {
 	/** Export as standardized JSON data. */
 	abstract toJSON(): CurveData
 }
-

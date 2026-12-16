@@ -1,4 +1,4 @@
-import {NumberUtils} from '@pucelle/ff'
+import {MathUtils, NumberUtils} from 'ff-kit'
 import {CurveData, CurveType} from '../../types'
 
 
@@ -10,7 +10,7 @@ export interface SVGPathDItem {
 
 /** Parse a SVG path "d" attribute. */
 export function *parseSVGPathD(d: string): Iterable<SVGPathDItem> {
-	let re = /[a-zA-Z]|-?\d+(?:\.\d+)?/g
+	let re = /[a-zA-Z]|[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?/g
 	let match: RegExpExecArray | null = null
 	let item: SVGPathDItem | null = null
 
@@ -67,7 +67,9 @@ function makeSVGPathPiece(piece: CurveData): string {
 		let x = NumberUtils.toDecimal(piece.x, 4)
 		let y = NumberUtils.toDecimal(piece.y, 4)
 
-		return `A${rx} ${ry} 0 ${largeArcFlag} ${clockwiseFlag} ${x} ${y}`
+		let angle = MathUtils.radiansToDegree(piece.xAxisAngle)
+
+		return `A${rx} ${ry} ${angle} ${largeArcFlag} ${clockwiseFlag} ${x} ${y}`
 	}
 	else if (piece.type === CurveType.CubicBezierTo) {
 		let cx1 = NumberUtils.toDecimal(piece.cx1, 4)

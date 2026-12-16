@@ -1,6 +1,5 @@
 node_modules
 /out
-/src/algorithms
 /src/controls
 /src/core
 /src/data

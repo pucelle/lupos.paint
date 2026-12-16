@@ -1,4 +1,4 @@
-import {Point} from '@pucelle/ff'
+import {Point} from 'ff-kit'
 
 
 /** The intermediate result when analyzing arc. */

@@ -1,6 +1,6 @@
-import {Box, Matrix, Point, Vector} from '@pucelle/ff'
+import {Box, MathUtils, Matrix, Point, Vector} from 'ff-kit'
 import {CurveData, CurveType} from '../types'
-import {CurvePath} from './curve-path'
+import {CurvePath, isFilled} from './curve-path'
 import {parseSVGPathD} from './helpers/svg-path-d'
 import {CubicBezierCurve, QuadraticBezierCurve} from '../curves'
 
@@ -13,7 +13,7 @@ import {CubicBezierCurve, QuadraticBezierCurve} from '../curves'
 export class CurvePathGroup {
 	
 	/** Make a path from curve data list. */
-	static fromCurveData(dataList: CurveData[]): CurvePathGroup | null {
+	static fromCurveData(dataList: readonly CurveData[]): CurvePathGroup | null {
 		if (dataList.length === 0) {
 			return null
 		}
@@ -24,10 +24,7 @@ export class CurvePathGroup {
 
 		let path = new CurvePathGroup()
 
-		for (let i = 0; i < dataList.length; i++) {
-			let data = dataList[i]
-			path.addCurveData(data)
-		}
+		path.addCurveDataList(dataList)
 
 		return path
 	}
@@ -48,10 +45,7 @@ export class CurvePathGroup {
 		return path
 	}
 
-	/** 
-	 * Make a curve path group from a SVG path "d" attribute.
-	 * `d` can only have multiple `M` command.
-	 */
+	/** Parse SVG path data, keeping each absolute move as a separate subpath. */
 	static fromSVGPathD(d: string): CurvePathGroup | null {
 		let group = new CurvePathGroup()
 		let path = new CurvePath()
@@ -60,7 +54,7 @@ export class CurvePathGroup {
 		group.addCurvePath(path)
 
 		for (let {command, values} of parseSVGPathD(d)) {
-			if (closed) {
+			if (closed || (command === 'M' && path.startPoint)) {
 				path = new CurvePath()
 				group.addCurvePath(path)
 				closed = false
@@ -167,8 +161,8 @@ export class CurvePathGroup {
 				path.cubicBezierTo(
 					values[2],
 					values[3],
-					values[2] - lastRelativeControlPoint2.x,
-					values[3] - lastRelativeControlPoint2.y,
+					lastCurve.endPoint.x - lastRelativeControlPoint2.x,
+					lastCurve.endPoint.y - lastRelativeControlPoint2.y,
 					values[0],
 					values[1]
 				)
@@ -235,8 +229,8 @@ export class CurvePathGroup {
 				path.quadraticBezierTo(
 					values[0],
 					values[1],
-					values[0] - lastRelativeControlPoint.x,
-					values[1] - lastRelativeControlPoint.y
+					lastCurve.endPoint.x - lastRelativeControlPoint.x,
+					lastCurve.endPoint.y - lastRelativeControlPoint.y
 				)
 			}
 
@@ -280,7 +274,7 @@ export class CurvePathGroup {
 						values[6],
 						values[0],
 						values[1],
-						values[2],
+						MathUtils.degreeToRadians(values[2]),
 						values[3] as 0 | 1,
 						values[4] as 0 | 1,
 					)
@@ -307,7 +301,7 @@ export class CurvePathGroup {
 						values[6],
 						values[0],
 						values[1],
-						values[2],
+						MathUtils.degreeToRadians(values[2]),
 						values[3] as 0 | 1,
 						values[4] as 0 | 1,
 					)
@@ -326,13 +320,10 @@ export class CurvePathGroup {
 	/** Curve path list. */
 	readonly curvePaths: CurvePath[] = []
 
-	/** Cached bounding rect. */
-	private cachedBoundingBox: Box | null = null
-	
 	/** Start point. */
 	get startPoint(): Readonly<Point> {
 		if (this.curvePaths.length > 0) {
-			return this.curvePaths[this.curvePaths.length - 1].endPoint
+			return this.curvePaths[0].startPoint
 		}
 		else {
 			throw new Error(`No start point yet!`)
@@ -349,14 +340,9 @@ export class CurvePathGroup {
 		}
 	}
 
-	private clearCache() {
-		this.cachedBoundingBox = null
-	}
-
 	/** Add one curve path to the end. */
 	addCurvePath(path: CurvePath) {
 		this.curvePaths.push(path)
-		this.clearCache()
 	}
 
 	/** Add a curve path list to the end. */
@@ -367,8 +353,6 @@ export class CurvePathGroup {
 		for (let path of paths) {
 			this.curvePaths.push(path)
 		}
-
-		this.clearCache()
 	}
 
 	/** Get last curve path */
@@ -380,7 +364,7 @@ export class CurvePathGroup {
 		return this.curvePaths[this.curvePaths.length - 1]
 	}
 
-	/** Same as canvas API `moveTo`, but can only appear for once. */
+	/** Begin a new subpath at the specified point. */
 	moveTo(x: number, y: number) {
 		let path = new CurvePath()
 
@@ -397,42 +381,36 @@ export class CurvePathGroup {
 	lineTo(x: number, y: number) {
 		let path = this.getEndCurvePath()
 		path.lineTo(x, y)
-		this.clearCache()
 	}
 
 	/** Draw a line by a relative position, based on shifting current position. */
 	lineBy(dx: number, dy: number) {
 		let path = this.getEndCurvePath()
 		path.lineBy(dx, dy)
-		this.clearCache()
 	}
 
 	/** Draw a horizontal line to target position. */
 	hLineTo(x: number) {
 		let path = this.getEndCurvePath()
 		path.hLineTo(x)
-		this.clearCache()
 	}
 
 	/** Draw a horizontal line by a relative position, based on shifting current position. */
 	hLineBy(dx: number) {
 		let path = this.getEndCurvePath()
 		path.hLineTo(dx)
-		this.clearCache()
 	}
 
 	/** Draw a vertical line to target position. */
 	vLineTo(y: number) {
 		let path = this.getEndCurvePath()
 		path.vLineTo(y)
-		this.clearCache()
 	}
 
 	/** Draw a vertical line by a relative position, based on shifting current position. */
 	vLineBy(dy: number) {
 		let path = this.getEndCurvePath()
 		path.vLineBy(dy)
-		this.clearCache()
 	}
 
 	/** Draw an arc to target position. */
@@ -445,7 +423,6 @@ export class CurvePathGroup {
 	) {
 		let path = this.getEndCurvePath()
 		path.arcTo(x, y, r, largeArcFlag, clockwiseFlag)
-		this.clearCache()
 	}
 
 	/** Draw an arc by a relative position, based on shifting current position. */
@@ -458,7 +435,6 @@ export class CurvePathGroup {
 	) {
 		let path = this.getEndCurvePath()
 		path.arcTo(dx, dy, r, largeArcFlag, clockwiseFlag)
-		this.clearCache()
 	}
 
 	/** Draw an ellipse to target position. */
@@ -473,7 +449,6 @@ export class CurvePathGroup {
 	) {
 		let path = this.getEndCurvePath()
 		path.ellipseTo(x, y, rx, ry, xAxisAngle, largeArcFlag, clockwiseFlag)
-		this.clearCache()
 	}
 
 	/** Draw an ellipse by a relative position, based on shifting current position. */
@@ -488,7 +463,6 @@ export class CurvePathGroup {
 	) {
 		let path = this.getEndCurvePath()
 		path.ellipseBy(dx, dy, rx, ry, xAxisAngle, largeArcFlag, clockwiseFlag)
-		this.clearCache()
 	}
 
 	/** Draw a quadratic bezier to target position. */
@@ -500,7 +474,6 @@ export class CurvePathGroup {
 	) {
 		let path = this.getEndCurvePath()
 		path.quadraticBezierTo(x, y, cx, cy)
-		this.clearCache()
 	}
 
 	/** Draw a quadratic bezier by a relative position, based on shifting current position. */
@@ -512,7 +485,6 @@ export class CurvePathGroup {
 	) {
 		let path = this.getEndCurvePath()
 		path.quadraticBezierTo(dx, dy, dcx, dcy)
-		this.clearCache()
 	}
 
 	/** Draw a cubic bezier to target position. */
@@ -526,7 +498,6 @@ export class CurvePathGroup {
 	) {
 		let path = this.getEndCurvePath()
 		path.cubicBezierTo(x, y, cx1, cy1, cx2, cy2)
-		this.clearCache()
 	}
 
 	/** Draw a cubic bezier by a relative position, based on shifting current position. */
@@ -540,7 +511,6 @@ export class CurvePathGroup {
 	) {
 		let path = this.getEndCurvePath()
 		path.cubicBezierBy(dx, dy, dcx1, dcy1, dcx2, dcy2)
-		this.clearCache()
 	}
 
 	/** Close current path, add a line from end point to start point. */
@@ -551,36 +521,38 @@ export class CurvePathGroup {
 
 	/** Add a curve data item.  */
 	addCurveData(data: CurveData) {
-		let path = this.getEndCurvePath()
-		path.addCurveData(data)
-		this.clearCache()
+		if (data.type === CurveType.MoveTo) {
+			this.moveTo(data.x, data.y)
+		}
+		else {
+			this.getEndCurvePath().addCurveData(data)
+		}
 	}
 
-	/** Add a list of curve data. */
-	addCurveDataList(dataList: CurveData[]) {
-		let path = this.getEndCurvePath()
-		path.addCurveDataList(dataList)
-		this.clearCache()
+	/** Append commands, starting a new subpath for each move. */
+	addCurveDataList(dataList: readonly CurveData[]) {
+		for (let data of dataList) {
+			this.addCurveData(data)
+		}
 	}
 
-	/** Get bounding rect of the curve - a rect box. */
+	/** Combine the cached bounds of all subpaths that have drawable segments. */
 	getBoundingBox(): Box | null {
-		if (this.cachedBoundingBox) {
-			return this.cachedBoundingBox
+		let box: Box | null = null
+
+		for (let path of this.curvePaths) {
+			let bounds = path.getBox()
+			if (bounds) {
+				if (box) {
+					box.unionSelf(bounds)
+				}
+				else {
+					box = bounds.clone()
+				}
+			}
 		}
 
-		if (this.curvePaths.length === 0) {
-			return null
-		}
-
-		let box = Box.empty()
-
-		for (let i = 1; i < this.curvePaths.length; i++) {
-			let path = this.curvePaths[i]
-			box.unionSelf(path.getBox()!)
-		}
-
-		return this.cachedBoundingBox = box!
+		return box
 	}
 
 	/** Execute a transform and get a new path. */
@@ -608,13 +580,12 @@ export class CurvePathGroup {
 	 * Default value of `fillRule` is `nonzero`.
 	 */
 	isPointInside(point: Point, fillRule: 'nonzero' | 'evenodd' = 'nonzero'): boolean {
+		let winding = 0
 		for (let path of this.curvePaths) {
-			if (path.isPointInside(point, fillRule)) {
-				return true
-			}
+			winding += path.getWindingNumber(point)
 		}
 
-		return false
+		return isFilled(winding, fillRule)
 	}
 
 	/** 
@@ -644,6 +615,9 @@ export class CurvePathGroup {
 
 	/** Clone current curve path. */
 	clone(): CurvePathGroup {
-		return CurvePathGroup.fromCurvePaths(this.curvePaths)!
+		let group = new CurvePathGroup()
+		group.addCurvePaths(this.curvePaths.map(path => path.clone()))
+
+		return group
 	}
 }

@@ -1,4 +1,4 @@
-import {Box, MathUtils, Matrix, Point, Vector} from '@pucelle/ff'
+import {Box, MathUtils, Matrix, Point, Vector} from 'ff-kit'
 import {CurveType, LineData} from '../types'
 import {CubicBezierCurve} from './cubic-bezier'
 import {Curve} from './curve'
@@ -6,15 +6,15 @@ import {Curve} from './curve'
 
 export class LineCurve extends Curve {
 
-	lengthDivisions = 1
+	override lengthDivisions = 1
 
 	/** `u` equals `t` for lines. */
-	mapU2T(u: number): number {
+	override mapU2T(u: number): number {
 		return u
 	}
 
 	/** `u` equals `t` for lines. */
-	mapT2U(t: number): number {
+	override mapT2U(t: number): number {
 		return t
 	}
 
@@ -22,19 +22,19 @@ export class LineCurve extends Curve {
 		return this.startPoint.mix(this.endPoint, t)
 	}
 
-	tangentAt(): Vector {
+	override tangentAt(): Vector {
 		return Vector.fromDiff(this.endPoint, this.startPoint)
 	}
 
-	curvatureAt(): number {
+	override curvatureAt(): number {
 		return 0
 	}
 
-	getCurvatureAdaptiveTs(): number[] {
+	override getCurvatureAdaptiveTs(): number[] {
 		return [0, 1]
 	}
 
-	getBox(): Box {
+	override getBox(): Box {
 		if (this.cachedBox) {
 			return this.cachedBox
 		}
@@ -44,7 +44,7 @@ export class LineCurve extends Curve {
 	}
 
 	/** To get a closest point to `point` from current curve. */
-	closestPointTo(point: Point): Readonly<Point> {
+	override closestPointTo(point: Point): Readonly<Point> {
 
 		// Vector C = point - startPoint
 		// Vector S = endPoint - startPoint
@@ -55,6 +55,10 @@ export class LineCurve extends Curve {
 
 		let s = Vector.fromDiff(this.endPoint, this.startPoint)
 		let sLength = s.getLength()
+		if (sLength === 0) {
+			return this.startPoint
+		}
+
 		let sNormal = s.normalizeSelf()
 
 		let c = Vector.fromDiff(point, this.startPoint)
@@ -71,7 +75,7 @@ export class LineCurve extends Curve {
 		}
 	}
 
-	calcTsByX(x: number): number[] {
+	override calcTsByX(x: number): number[] {
 		let startX = this.startPoint.x
 		let endX = this.endPoint.x
 		let t = MathUtils.linearInterpolate(x, startX, endX)
@@ -83,7 +87,7 @@ export class LineCurve extends Curve {
 		return []
 	}
 
-	calcTsByY(y: number): number[] {
+	override calcTsByY(y: number): number[] {
 		let startY = this.startPoint.y
 		let endY = this.endPoint.y
 		let t = MathUtils.linearInterpolate(y, startY, endY)

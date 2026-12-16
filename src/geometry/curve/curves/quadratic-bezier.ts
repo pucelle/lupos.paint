@@ -1,4 +1,4 @@
-import {Matrix, Point, Vector} from '@pucelle/ff'
+import {Coord, Matrix, Point, Vector} from 'ff-kit'
 import {CurveType, QuadraticBezierData} from '../types'
 import {CubicBezierCurve} from './cubic-bezier'
 import {Curve} from './curve'
@@ -15,7 +15,7 @@ export class QuadraticBezierCurve extends Curve {
 		this.controlPoint = control
 	}
 
-	tangentAt(t: number): Vector {
+	override tangentAt(t: number): Vector {
 
 		// P'(t, ν) = -2νP0 + 2(ν - t)P1 + 2tP2
 
@@ -45,7 +45,7 @@ export class QuadraticBezierCurve extends Curve {
 		return [
 			...this.calcXExtremeTs(),
 			...this.calcYExtremeTs(),
-		].sort()
+		].sort((a, b) => a - b)
 	}
 
 	protected calcXExtremeTs(): number[] {
@@ -91,7 +91,7 @@ export class QuadraticBezierCurve extends Curve {
 		// will reach P1 when t=1/2 -- P1 = P0 + P(0)' / 2.
 
 		let startTangent = this.tangentAt(startT)
-		let control = startPoint.add(startTangent.multiplyScalar(0.5))
+		let control = startPoint.add(startTangent.multiplyScalarSelf((endT - startT) / 2))
 		
 		return new QuadraticBezierCurve(startPoint, endPoint, control) as this
 	}

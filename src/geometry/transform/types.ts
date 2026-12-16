@@ -1,7 +1,7 @@
 /** 
  * This is a normative 2D transform data.
  * Compare with a matrix, use this can easily adjust each parameter separately.
- * The transform order is `Scaling -> Rotation -> SkewingY -> Translation`.
+ * The transform order is `SkewingY -> Scaling -> Rotation -> Translation`.
  */
 export interface TransformComponentData {
 
