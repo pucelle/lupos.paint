@@ -1,4 +1,5 @@
 import {Box, ListUtils} from 'ff-kit'
+import type {LayoutOptions} from '../layout-options'
 import {PaintDirty} from '../dirty'
 import {checkResourceCycle} from '../resource'
 import {PaintElement} from './element'
@@ -211,7 +212,7 @@ export class PaintGroup<E = any> extends PaintElement<E> {
 	/** Release placement only when a child actually leaves its parent. */
 	private childLeft(child: PaintNode) {
 		if (child.isElement()) {
-			child.$resetLayoutOffset()
+			child.$resetLayout()
 			this.elementsChanged()
 		}
 		else if (--this.markerCount === 0) {
@@ -245,6 +246,18 @@ export class PaintGroup<E = any> extends PaintElement<E> {
 		}
 	}
 
+	/** @internal Forward new instructions only to the direct parent. */
+	$layoutOptionsChanged(child: PaintElement, previous: LayoutOptions | null, current: LayoutOptions | null) {
+		this.onChildLayoutOptionsChanged(child, previous, current)
+	}
+
+	/** Plain groups preserve authored coordinates and ignore layout options. */
+	protected onChildLayoutOptionsChanged(
+		_child: PaintElement,
+		_previous: Readonly<LayoutOptions> | null,
+		_current: Readonly<LayoutOptions> | null
+	) {}
+
 	/** Natural bounds exclude layout offsets assigned by this group. */
 	protected override measure(): Box | null {
 		return this.childBounds(false)
@@ -264,7 +277,7 @@ export class PaintGroup<E = any> extends PaintElement<E> {
 	}
 
 	/** Combine children in this node's coordinate system. */
-	private childBounds(arranged: boolean): Box | null {
+	protected childBounds(arranged: boolean): Box | null {
 		let box: Box | null = null
 
 		for (let child of this.children) {

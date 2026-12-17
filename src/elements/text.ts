@@ -1,5 +1,7 @@
 import {Box} from 'ff-kit'
-import {PaintDirty, PaintGraphic} from '../core'
+import {IntrinsicSizes, LayoutAxis, LayoutConstraints} from '../core/layout-types'
+import {PaintDirty} from '../core/dirty'
+import {PaintGraphic} from '../core/nodes/graphic'
 import {measureText, TextAlign, TextFont, TextLayoutOptions, TextMeasurement, TextMeasurer, TextRun} from '../font-text'
 
 
@@ -10,11 +12,18 @@ export abstract class TextBlock extends PaintGraphic implements TextLayoutOption
 	private natural: TextMeasurement | null = null
 
 	/** Final line layout, reused until content or constraints change. */
-	private layout: TextMeasurement | null = null
+	private displayed: TextMeasurement | null = null
 
-	/** Width and height supplied by a layout group. */
-	private availableWidth: number | null = null
-	private availableHeight: number | null = null
+	/** A speculative query never replaces the lines currently displayed. */
+	private constrained: {width: number, height: number, result: TextMeasurement} | null = null
+
+	/** Unwrapped advances are independent of the current allocation. */
+	private advances: IntrinsicSizes | null = null
+
+	/** Parent widths wrap text and parent heights limit complete lines. */
+	override get layoutAxes() {
+		return LayoutAxis.Both
+	}
 
 	/** Content in reading order. */
 	protected abstract get content(): readonly TextRun[]
@@ -127,7 +136,7 @@ export abstract class TextBlock extends PaintGraphic implements TextLayoutOption
 	set textAlign(value: TextAlign) {
 		if (this._textAlign !== value) {
 			this._textAlign = value
-			this.invalidateText()
+			this.invalidateWrapping()
 		}
 	}
 
@@ -141,7 +150,7 @@ export abstract class TextBlock extends PaintGraphic implements TextLayoutOption
 	set width(value: number) {
 		if (this._width !== value) {
 			this._width = value
-			this.invalidateText()
+			this.invalidateWrapping()
 		}
 	}
 
@@ -155,7 +164,7 @@ export abstract class TextBlock extends PaintGraphic implements TextLayoutOption
 	set height(value: number) {
 		if (this._height !== value) {
 			this._height = value
-			this.invalidateText()
+			this.invalidateWrapping()
 		}
 	}
 
@@ -169,7 +178,7 @@ export abstract class TextBlock extends PaintGraphic implements TextLayoutOption
 	set maxLines(value: number) {
 		if (this._maxLines !== value) {
 			this._maxLines = value
-			this.invalidateText()
+			this.invalidateWrapping()
 		}
 	}
 
@@ -183,7 +192,7 @@ export abstract class TextBlock extends PaintGraphic implements TextLayoutOption
 	set ellipsis(value: boolean) {
 		if (this._ellipsis !== value) {
 			this._ellipsis = value
-			this.invalidateText()
+			this.invalidateWrapping()
 		}
 	}
 
@@ -231,35 +240,31 @@ export abstract class TextBlock extends PaintGraphic implements TextLayoutOption
 
 	/** Final line positions are shared by every renderer. */
 	get lines() {
-		return this.layout?.lines ?? []
+		return this.displayed?.lines ?? []
 	}
 
 	/** Whether the current constraints hid content. */
 	get truncated() {
-		return this.layout?.truncated ?? false
+		return this.displayed?.truncated ?? false
 	}
 
 	/** Remeasure after editing content or when the host loads a new font. */
 	invalidateText() {
+		this.advances = null
+		this.invalidateWrapping()
+	}
+
+	/** Reuse the intrinsic advances when only the wrapping limits change. */
+	private invalidateWrapping() {
 		this.natural = null
+		this.constrained = null
 		this.invalidate(PaintDirty.Geometry)
 	}
 
-	/** Keep authored dimensions separate from parent constraints. */
-	override setLayoutSize(width: number | null, height: number | null) {
-		if (width !== this.availableWidth || height !== this.availableHeight) {
-			this.availableWidth = width
-			this.availableHeight = height
-			this.invalidateLayout()
-		}
-	}
-
 	/** A child moving to another group has no allocation until arranged. */
-	override $resetLayoutOffset() {
-		super.$resetLayoutOffset()
-		this.availableWidth = null
-		this.availableHeight = null
-		this.layout = null
+	override $resetLayout() {
+		super.$resetLayout()
+		this.displayed = null
 	}
 
 	/** Natural dimensions for the parent's measurement pass. */
@@ -268,19 +273,55 @@ export abstract class TextBlock extends PaintGraphic implements TextLayoutOption
 		return this.boxOf(this.natural)
 	}
 
-	/** Reflow only if placement supplied stricter constraints. */
+	/** Ignore wrapping and truncation, retaining hard breaks and per-run fonts. */
+	protected override measureIntrinsic() {
+		if (!this.advances) {
+			let full = this.width === Infinity && this.natural && !this.natural.truncated
+				? this.natural
+				: new TextMeasurement(this, this.content, Infinity, Infinity, Infinity)
+
+			let round = this.rounded ? Math.ceil : (value: number) => value
+			this.advances = {
+				minWidth: round(full.getMinWidth()),
+				maxWidth: round(full.blockWidth),
+				minHeight: round(full.lines[0]?.height ?? 0),
+				maxHeight: Infinity,
+			}
+		}
+
+		return this.advances
+	}
+
+	/** Wrap short text only when necessary and honor an exact allocation. */
+	protected override measureConstrained(limits: LayoutConstraints) {
+		let box = this.boxOf(this.reflow(limits))
+		box.width = limits.constrainWidth(box.width)
+		box.height = limits.constrainHeight(box.height)
+		return box
+	}
+
+	/** Share a measurement between a parent query and the ensuing presentation. */
+	private reflow(limits: LayoutConstraints) {
+		this.natural ??= new TextMeasurement(this, this.content)
+		let width = limits.constrainWidth(this.natural.blockWidth)
+		let height = Math.min(this.height, limits.maxHeight)
+
+		if (width === this.natural.blockWidth && height >= this.natural.height) {
+			return this.natural
+		}
+
+		if (this.constrained?.width !== width || this.constrained.height !== height) {
+			let result = new TextMeasurement(this, this.content, width, height)
+			this.constrained = {width, height, result}
+		}
+
+		return this.constrained.result
+	}
+
+	/** Publish the selected lines only after the parent has finished placement. */
 	override $updateBounds() {
-		let width = Math.min(this.width, this.availableWidth ?? Infinity)
-		let height = Math.min(this.height, this.availableHeight ?? Infinity)
-
-		if (width === this.width && height === this.height) {
-			this.layout = this.natural
-		}
-		else {
-			this.layout = new TextMeasurement(this, this.content, width, height)
-		}
-
-		this.bounds = this.layout ? this.boxOf(this.layout) : null
+		super.$updateBounds()
+		this.displayed = this.reflow(LayoutConstraints.exact(this.allocatedWidth, this.allocatedHeight))
 	}
 
 	/** Round once at the edge of the text block, preserving fractional advances. */

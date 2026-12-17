@@ -1,5 +1,5 @@
 import {Box, SourceUtils} from 'ff-kit'
-import {PaintDirty, PaintGraphic} from '../core'
+import {LayoutAxis, LayoutConstraints, PaintDirty, PaintGraphic} from '../core'
 
 
 /** Supply a browser decoder or a host-specific implementation. */
@@ -236,6 +236,36 @@ export class Image extends PaintGraphic<ImageEvents> {
 		this.request = null
 		this.decoded = null
 		this.failure = null
+	}
+
+	/** Both dimensions may be assigned independently of the decoded image. */
+	override get layoutAxes() {
+		return LayoutAxis.Both
+	}
+
+	/** Images can shrink below their preferred dimensions. */
+	protected override measureIntrinsic() {
+		return {...super.measureIntrinsic(), minWidth: 0, minHeight: 0}
+	}
+
+	/** A single definite axis may determine the other automatic dimension. */
+	protected override measureConstrained(limits: LayoutConstraints) {
+		let natural = this.measuredBox!
+		let width = limits.constrainWidth(natural.width)
+		let height = limits.constrainHeight(natural.height)
+		let ratio = this.naturalWidth / this.naturalHeight || natural.width / natural.height
+
+		if (ratio && Number.isFinite(ratio)) {
+			if (this.height === null && (limits.hasDefiniteWidth || width < natural.width)) {
+				height = limits.constrainHeight(width / ratio)
+			}
+
+			if (this.width === null && (limits.hasDefiniteHeight || height < natural.height)) {
+				width = limits.constrainWidth(height * ratio)
+			}
+		}
+
+		return new Box(0, 0, width, height)
 	}
 
 	/** Preserve the natural aspect ratio when only one dimension is supplied. */

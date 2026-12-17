@@ -1,7 +1,10 @@
-import {applyMixins, Box, Matrix, MatrixLike, Point} from 'ff-kit'
+import {applyMixins, Box, Matrix, MatrixLike, ObjectUtils, Point} from 'ff-kit'
 import {EventFirer} from 'lupos'
+import {connectPaintEvents} from '../../template/event'
 import type {ClipPath} from '../../elements/clip-path'
 import type {Mask} from '../../elements/mask'
+import {LayoutOptions, snapshotLayoutOptions} from '../layout-options'
+import {IntrinsicSizes, LayoutAxis, LayoutConstraints} from '../layout-types'
 import {PaintDirty} from '../dirty'
 import {checkResourceCycle, PaintResource} from '../resource'
 import {PaintNode, PaintNodeType} from './node'
@@ -29,7 +32,22 @@ export abstract class PaintElement<E = any> extends EventFirer<E> {
 	private alpha = 1
 
 	/** Intrinsic bounds measured before arrangement. */
-	private measured: Box | null = null
+	private measured: Box | null | undefined
+
+	/** Instructions consumed by the parent, preserved when moving this node. */
+	private _layout: Readonly<LayoutOptions> | null = null
+
+	/** Lazily derived from the current authored content. */
+	private intrinsic: IntrinsicSizes | undefined
+
+	/** Last constrained query, independent of the committed placement. */
+	private query: {limits: LayoutConstraints, box: Box | null} | undefined
+
+	/** Width assigned by the parent. */
+	protected allocatedWidth: number | null = null
+
+	/** Height assigned by the parent. */
+	protected allocatedHeight: number | null = null
 
 	/** Bounds including the final placements of children. */
 	protected bounds: Box | null = null
@@ -53,6 +71,8 @@ export abstract class PaintElement<E = any> extends EventFirer<E> {
 
 	/** Newly mounted elements need their initial geometry and inherited properties. */
 	protected onAttach() {
+		connectPaintEvents(this)
+
 		if (this.$resources) {
 			for (let resource of this.$resources.values()) {
 				resource.$use(this)
@@ -118,9 +138,32 @@ export abstract class PaintElement<E = any> extends EventFirer<E> {
 		}
 	}
 
-	/** @internal A new parent assigns its own placement during layout. */
-	$resetLayoutOffset() {
+	/** Parent-facing layout configuration, compared by value for template updates. */
+	get layout(): Readonly<LayoutOptions> | null {
+		return this._layout
+	}
+
+	set layout(value: LayoutOptions | null) {
+		let previous = this._layout
+		if (!ObjectUtils.deepEqual(previous, value)) {
+			this._layout = snapshotLayoutOptions(value)
+
+			let before = previous?.shift
+			let after = this._layout?.shift
+			if ((before?.x ?? 0) !== (after?.x ?? 0) || (before?.y ?? 0) !== (after?.y ?? 0)) {
+				this.invalidate(PaintDirty.Transform)
+			}
+
+			this.parent?.$layoutOptionsChanged(this, previous, this._layout)
+		}
+	}
+
+	/** @internal Clear only state assigned by the previous parent. */
+	$resetLayout() {
 		this.offset = new Point()
+		this.allocatedWidth = null
+		this.allocatedHeight = null
+		this.query = undefined
 	}
 
 	/** Replace the local transform to schedule a new measurement. */
@@ -202,12 +245,71 @@ export abstract class PaintElement<E = any> extends EventFirer<E> {
 		}
 	}
 
-	/** A parent may constrain a resizable child during arrangement. Fixed graphics ignore it. */
-	setLayoutSize(_width: number | null, _height: number | null) {}
+	/** Fixed graphics keep their authored geometry. */
+	get layoutAxes(): LayoutAxis {
+		return LayoutAxis.None
+	}
+
+	/** @internal Whether changing content can leave the outer measurements intact. */
+	get $layoutBoundary(): boolean {
+		return false
+	}
+
+	/** Commit parent allocation without invalidating the intrinsic measurement. */
+	setLayoutSize(width: number | null, height: number | null) {
+		let axes = this.layoutAxes
+		width = axes & LayoutAxis.Width ? width : null
+		height = axes & LayoutAxis.Height ? height : null
+		if (this.allocatedWidth !== width || this.allocatedHeight !== height) {
+			this.allocatedWidth = width
+			this.allocatedHeight = height
+			this.invalidateArrangement()
+		}
+	}
+
+	/** Preferred size range used by allocating parents. */
+	get intrinsicSizes(): IntrinsicSizes {
+		return this.intrinsic ??= this.measureIntrinsic()
+	}
+
+	/** A fixed element has a single possible size. */
+	protected measureIntrinsic(): IntrinsicSizes {
+		let box = this.measuredBox
+		let width = box?.width ?? 0
+		let height = box?.height ?? 0
+		return {minWidth: width, maxWidth: width, minHeight: height, maxHeight: height}
+	}
+
+	/** Query geometry without committing offsets, child sizes or renderer-visible data. */
+	measureFor(limits: Partial<IntrinsicSizes>): Readonly<Box> | null {
+		let constraints = limits instanceof LayoutConstraints ? limits
+			: new LayoutConstraints(limits.minWidth, limits.maxWidth, limits.minHeight, limits.maxHeight)
+
+		if (!this.query?.limits.equals(constraints)) {
+			let box = this.measureConstrained(constraints)
+			this.query = {limits: constraints, box}
+		}
+
+		return this.query.box
+	}
+
+	/** A fixed element ignores offers of extra space. */
+	protected measureConstrained(_constraints: LayoutConstraints): Box | null {
+		return this.measuredBox?.clone() ?? null
+	}
+
+	/** Resolved local footprint, excluding overflow from child elements. */
+	get layoutBox(): Readonly<Box> | null {
+		return this.bounds
+	}
 
 	/** Natural local bounds, before the parent assigns placement. */
 	get measuredBox(): Readonly<Box> | null {
-		return this.measured
+		if (this.measured === undefined) {
+			this.$measure()
+		}
+
+		return this.measured ?? null
 	}
 
 	/** Final local bounds, including child offsets. */
@@ -243,8 +345,27 @@ export abstract class PaintElement<E = any> extends EventFirer<E> {
 	/** Accumulate changes for this connection. Mounting always invalidates all inputs. */
 	invalidate(flags: PaintDirty) {
 		if (flags !== PaintDirty.None) {
-			this.scene?.updater.invalidate(this, flags)
+			if (this.scene) {
+				this.scene.updater.invalidate(this, flags)
+			}
+			else if (flags & (PaintDirty.Structure | PaintDirty.Geometry | PaintDirty.Layout)) {
+				for (let node: PaintElement | null = this; node; node = node.parent) {
+					node.$invalidateMeasurement()
+				}
+			}
 		}
+	}
+
+	/** @internal Forget queries as soon as their inputs change, including detached edits. */
+	$invalidateMeasurement() {
+		this.measured = undefined
+		this.intrinsic = undefined
+		this.query = undefined
+	}
+
+	/** Request a placement pass without remeasuring the branch. */
+	invalidateArrangement() {
+		this.scene?.updater.arrange(this)
 	}
 
 	/** Request measurement and placement before the next paint. */
@@ -267,9 +388,15 @@ export abstract class PaintElement<E = any> extends EventFirer<E> {
 		return null
 	}
 
-	/** @internal A leaf's final local bounds equal its natural bounds. */
+	/** @internal Resolve the committed footprint independently of speculative queries. */
 	$updateBounds() {
-		this.bounds = this.measured
+		if (this.allocatedWidth === null && this.allocatedHeight === null) {
+			this.bounds = this.measured ?? null
+		}
+		else {
+			let limits = LayoutConstraints.exact(this.allocatedWidth, this.allocatedHeight)
+			this.bounds = this.measureFor(limits)?.clone() ?? null
+		}
 	}
 
 	/** @internal Compose after the parent's world properties have settled. */
@@ -290,7 +417,11 @@ export abstract class PaintElement<E = any> extends EventFirer<E> {
 
 	/** @internal Translate in parent space so local scaling cannot scale the layout offset. */
 	$placedTransform() {
-		return this.localTransform.translate(this.offset.x, this.offset.y)
+		let shift = this._layout?.shift
+		return this.localTransform.translate(
+			this.offset.x + (shift?.x ?? 0),
+			this.offset.y + (shift?.y ?? 0)
+		)
 	}
 }
 

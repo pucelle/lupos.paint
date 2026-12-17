@@ -98,6 +98,9 @@ export class TextMeasurement {
 	private widthLimit: number
 	private heightLimit: number
 
+	/** Maximum retained lines, relaxed for an intrinsic width query. */
+	private lineLimit: number
+
 	/** Pending line, committed when full or at an explicit break. */
 	private line: MeasuredRun[] = []
 
@@ -113,7 +116,14 @@ export class TextMeasurement {
 	/** Whether any content fell outside the constraints. */
 	truncated = false
 
-	constructor(options: TextLayoutOptions, runs: readonly TextRun[], width = options.width, height = options.height) {
+	constructor(
+		options: TextLayoutOptions,
+		runs: readonly TextRun[],
+		width = options.width,
+		height = options.height,
+		maxLines = options.maxLines
+	) {
+		this.lineLimit = maxLines
 		this.options = options
 		this.widthLimit = Math.max(0, width)
 		this.heightLimit = Math.max(0, height)
@@ -124,6 +134,22 @@ export class TextMeasurement {
 		}
 
 		this.align()
+	}
+
+	/** Widest single character under the same fallback wrapping rules as the line breaker. */
+	getMinWidth() {
+		let width = 0
+		for (let line of this.lines) {
+			for (let run of line.runs) {
+				let characters = new Set(graphemes(run.text))
+				for (let char of characters) {
+					let advance = char === run.text ? run.width : this.options.measurer(char, run).width
+					width = Math.max(width, advance)
+				}
+			}
+		}
+
+		return width
 	}
 
 	/** Wrap whole words first, retaining explicit line breaks across run boundaries. */
@@ -257,7 +283,7 @@ export class TextMeasurement {
 		}
 
 		let height = ascent + descent
-		if (this.height + height > this.heightLimit || this.lines.length >= this.options.maxLines) {
+		if (this.height + height > this.heightLimit || this.lines.length >= this.lineLimit) {
 			this.truncated = true
 			return
 		}

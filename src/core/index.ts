@@ -1,4 +1,6 @@
 export * from './dirty'
+export * from './layout-types'
+export type {LayoutOptions, LayoutSpacing, LayoutAlignment, StackPosition} from './layout-options'
 export {PaintResource, PaintResourceCache} from './resource'
 export * from './nodes'
 export * from './component'

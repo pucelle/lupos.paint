@@ -1,11 +1,14 @@
 import {beginTrack, Connectable, endTrack, getIncrementalId, Observed, promisify, untrack, Updatable, UpdateQueue} from 'lupos'
+import {PaintContent, PaintTemplateSlot} from '../template/template-slot'
+import {LayoutAxis, LayoutConstraints} from './layout-types'
+import type {PaintElement} from './nodes/element'
 import {PaintGroup} from './nodes/group'
-import {PaintNode, PaintNodeType} from './nodes/node'
+import {PaintNodeType} from './nodes/node'
 import {MAX_UPDATE_PASSES} from './scene-updater'
 
 
-/** Hand-built content until the paint template compiler can produce child ranges. */
-export type PaintRenderResult = PaintNode | readonly PaintNode[] | null | void
+/** Undefined preserves manually managed children, including layout content. */
+export type PaintRenderResult = PaintContent | void
 
 /** Events scoped to lifecycle of a component. */
 export interface PaintComponentEvents {
@@ -39,8 +42,58 @@ export class PaintComponent<E = {}> extends PaintGroup<E & PaintComponentEvents>
 		return PaintNodeType.Component
 	}
 
+	/** Opt in to sizing through one direct child. Other children can provide overlays. */
+	protected get layoutRoot(): PaintElement | null {
+		return null
+	}
+
+	/** Reject delegation outside the direct child list, including cycles. */
+	private get sizingChild() {
+		let root = this.layoutRoot
+		if (root && root.parent !== this) {
+			throw new Error('A component layout root must be a direct child.')
+		}
+
+		return root
+	}
+
+	/** Accept dimensions supported by the delegated layout. */
+	override get layoutAxes(): LayoutAxis {
+		return this.sizingChild?.layoutAxes ?? LayoutAxis.None
+	}
+
+	/** Exclude overlays from the parent's preferred size. */
+	protected override measure() {
+		let root = this.sizingChild
+		return root ? root.measuredBox?.clone() ?? null : super.measure()
+	}
+
+	/** Share the root's natural limits. */
+	protected override measureIntrinsic() {
+		return this.sizingChild?.intrinsicSizes ?? super.measureIntrinsic()
+	}
+
+	/** Ask the root to reflow before assigning positions. */
+	protected override measureConstrained(constraints: LayoutConstraints) {
+		let root = this.sizingChild
+		return root ? root.measureFor(constraints)?.clone() ?? null : super.measureConstrained(constraints)
+	}
+
+	/** Forward allocation after reconciliation has selected the current root. */
+	protected override arrange() {
+		this.sizingChild?.setLayoutSize(this.allocatedWidth, this.allocatedHeight)
+	}
+
+	/** Keep overlays in local bounds while exposing the delegated footprint. */
+	override get layoutBox() {
+		return this.sizingChild?.layoutBox ?? super.layoutBox
+	}
+
 	/** Stable identity for the Lupos update queue. */
 	readonly iid = getIncrementalId()
+
+	/** Lazily allocated only for components that supply a render result. */
+	private contentSlot: PaintTemplateSlot | null = null
 
 	/** Lifecycle state independent of the current scene connection. */
 	private lifecycleState = 0
@@ -97,7 +150,7 @@ export class PaintComponent<E = {}> extends PaintGroup<E & PaintComponentEvents>
 			}
 
 			this.updateRendering()
-			
+
 			if (this.scene === scene) {
 				this.handleUpdated()
 
@@ -134,8 +187,8 @@ export class PaintComponent<E = {}> extends PaintGroup<E & PaintComponentEvents>
 		}
 
 		if (this.scene === scene && result !== undefined) {
-			let content = result ?? []
-			this.replaceChildren('nodeType' in content ? [content] : content)
+			this.contentSlot ??= new PaintTemplateSlot(this)
+			this.contentSlot.update(result)
 		}
 	}
 
@@ -150,7 +203,7 @@ export class PaintComponent<E = {}> extends PaintGroup<E & PaintComponentEvents>
 		}
 	}
 
-	/** Return nodes, null to clear them, or undefined to manage children manually. */
+	/** Return paint content, null to clear it, or undefined to manage children manually. */
 	protected render(): PaintRenderResult {}
 
 	/** Initialize once after inputs are assigned and before the first render. */

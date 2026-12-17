@@ -30,7 +30,11 @@
 		"out/index.js",
 		"out/index.d.ts",
 		"out/core",
+		"out/template",
 		"out/elements",
+		"out/components/layouts",
+		"out/components/index.js",
+		"out/components/index.d.ts",
 		"out/font-text",
 		"out/geometry",
 		"out/math"

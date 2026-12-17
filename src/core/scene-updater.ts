@@ -1,6 +1,7 @@
-import {UpdateQueue} from 'lupos'
+import {MiniHeap, UpdateQueue} from 'lupos'
 import {PaintDirty} from './dirty'
 import type {PaintElement} from './nodes/element'
+import type {PaintGroup} from './nodes/group'
 import {PaintNode} from './nodes/node'
 import {PaintPresentation, throwPaintErrors} from './presentation'
 import type {PaintRenderer} from './renderer'
@@ -38,6 +39,15 @@ export class PaintSceneUpdater {
 
 	/** Nodes whose natural bounds may have changed, including affected ancestors. */
 	private measurements = new Set<PaintElement>()
+
+	/** Dirty groups, including those whose assigned size changed during placement. */
+	private arrangements = new Set<PaintGroup>()
+
+	/** Active only during placement so moves before the pass cannot stale the ordering. */
+	private arranging: MiniHeap<PaintGroup> | null = null
+
+	/** Parent currently assigning dimensions to children. */
+	private activeGroup: PaintGroup | null = null
 
 	/** Nodes whose final bounds depend on changed geometry or placement. */
 	private bounds = new Set<PaintElement>()
@@ -105,11 +115,21 @@ export class PaintSceneUpdater {
 		if (flags & MEASUREMENT_INPUTS) {
 			this.layoutDirty = true
 			for (let current: PaintElement | null = node; current; current = current.parent) {
-				if (this.measurements.has(current)) {
+				current.$invalidateMeasurement()
+
+				// A descendant may already have queued this fixed frame without its parent.
+				if (current !== node && this.measurements.has(current)) {
 					break
 				}
 
 				this.measurements.add(current)
+				if (current.isGroup()) {
+					this.arrangements.add(current)
+				}
+
+				if (current !== node && current.$layoutBoundary) {
+					break
+				}
 			}
 		}
 
@@ -119,10 +139,35 @@ export class PaintSceneUpdater {
 
 		// A layout offset changes ancestor bounds without changing natural sizes.
 		if (flags & (MEASUREMENT_INPUTS | PaintDirty.Transform)) {
-			let current = flags & MEASUREMENT_INPUTS ? node : node.parent
-			for (; current && !this.bounds.has(current); current = current.parent) {
-				this.bounds.add(current)
-				this.presentation.mark(current, PaintDirty.Layout)
+			this.markBounds(flags & MEASUREMENT_INPUTS ? node : node.parent)
+		}
+
+		this.requestPaint()
+	}
+
+	/** Placement can change the enclosing bounds even across a fixed layout boundary. */
+	private markBounds(node: PaintElement | null) {
+		for (; node && !this.bounds.has(node); node = node.parent) {
+			this.bounds.add(node)
+			this.presentation.mark(node, PaintDirty.Layout)
+		}
+	}
+
+	/** Schedule allocation-dependent work without restarting natural measurement. */
+	arrange(node: PaintElement) {
+		if (this.scene.disposed) {
+			return
+		}
+
+		this.markBounds(node)
+		if (node.isGroup() && !this.arrangements.has(node)) {
+			this.arrangements.add(node)
+
+			if (this.arranging && this.activeGroup === node.parent) {
+				this.arranging.add(node)
+			}
+			else {
+				this.layoutDirty = true
 			}
 		}
 
@@ -143,6 +188,9 @@ export class PaintSceneUpdater {
 	/** Drop stale work as each node leaves this scene, including subtree descendants. */
 	detach(node: PaintElement) {
 		this.measurements.delete(node)
+		if (node.isGroup()) {
+			this.arrangements.delete(node)
+		}
 		this.bounds.delete(node)
 		this.world.delete(node)
 		this.presentation.detach(node)
@@ -266,17 +314,30 @@ export class PaintSceneUpdater {
 			}
 		}
 
-		for (let node of nodes) {
-			if (node.isGroup()) {
-				node.$arrange()
+		this.measurements.clear()
+
+		// A child receiving a new allocation can join this pass ahead of its descendants.
+		let heap = this.arranging = new MiniHeap<PaintGroup>(PaintNode.compareTreeOrder)
+		for (let group of this.arrangements) {
+			heap.add(group)
+		}
+
+		try {
+			while (heap.size) {
+				let group = this.activeGroup = heap.popHead()!
+				if (this.arrangements.delete(group)) {
+					group.$arrange()
+				}
 
 				if (this.layoutInterrupted()) {
 					return
 				}
 			}
 		}
-
-		this.measurements.clear()
+		finally {
+			this.arranging = null
+			this.activeGroup = null
+		}
 	}
 
 	/** Changes to layout inputs require a fresh measurement pass. */
@@ -359,6 +420,7 @@ export class PaintSceneUpdater {
 		this.bounds.clear()
 		this.world.clear()
 		this.measurements.clear()
+		this.arrangements.clear()
 		this.renderErrors.length = 0
 		this.dependencies.clear()
 		this.presentation.dispose()

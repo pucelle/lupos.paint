@@ -1,5 +1,7 @@
 export * from './core'
+export * from './template'
 export * from './elements'
+export * from './components'
 export * from './font-text'
 export * from './geometry'
 export * from './math'

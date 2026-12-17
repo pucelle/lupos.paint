@@ -11,4 +11,11 @@ node_modules
 /src/types.tools
 /src/walker.ts
 /src/transitions
-/src/components
+/src/components/*
+!/src/components/index.ts
+!/src/components/layouts/
+/src/components/layouts/helpers/*
+!/src/components/layouts/helpers/spacing.ts
+!/src/components/layouts/helpers/layout-size.ts
+!/src/components/layouts/helpers/flex-allocator.ts
+!/src/components/layouts/helpers/flex-axis.ts

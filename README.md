@@ -14,7 +14,7 @@
 
 ## Current build
 
-The package exports a scene runtime, an in-memory renderer, vector shapes, images, text, paint resources, curves and transforms.
+The package exports a scene runtime, an in-memory renderer, vector shapes, images, text, paint resources, layout components, curves and transforms.
 The tagged `paint` template and browser renderers are planned for later phases.
 
 - Run `npm run build` to emit ES modules and declarations into `out`.
@@ -129,6 +129,91 @@ let cubic = new CubicBezier(0, 0, 40, 20, 10, 30, 30, -10)
 - Arcs take `r` or `rx, ry, xAxisAngle` (radians), then `largeArcFlag` and `clockwiseFlag`. Both flags default to `1`, matching `CurvePath`. Coincident endpoints produce no segment. Nonpositive radii produce a line. Small radii expand proportionally to reach both endpoints.
 - Partial paths and smoothing reuse the original geometry. Variable-width stroking requires an open path.
 
+### Layout components
+
+`Flex`, `Row`, `Column`, `Stack` and `Contain` extend `Layout`, a `PaintComponent` that arranges its direct element children. A comment never consumes a slot or a gap. A hidden element keeps its slot.
+
+```ts
+import {Column, MemoryRenderer, PaintScene, Rect, Row, Text} from 'lupos.paint'
+
+
+let scene = new PaintScene(new MemoryRenderer())
+let column = new Column()
+column.width = 320
+column.padding = [12, 16]
+column.gap = 8
+column.alignItems = 'stretch'
+
+let row = new Row()
+row.gap = 8
+row.alignItems = 'center'
+
+let title = new Text('A title that can wrap onto several lines')
+title.layout = {grow: 1, shrink: 1}
+row.append(new Rect(24, 24), title)
+
+let footer = new Rect(48, 16)
+footer.layout = {alignSelf: 'end', shift: {x: 0, y: 2}}
+column.append(row, footer)
+scene.mount(column)
+await scene.untilRendered()
+console.log(title.lines.length, footer.worldBox)
+
+scene.dispose()
+```
+
+A container's `width` and `height` include padding. Use `null` for automatic sizing. Both axes accept minimum and maximum limits. Spacing accepts a number or one to four numbers in CSS shorthand order.
+
+Assign a child's `layout` property to tell its immediate parent how to place it. The `LayoutOptions` object is snapshotted. Replace it to update the options or assign `null` to restore defaults. It follows the element between parents. The previous parent's assigned size and offset are released on removal.
+
+| Child option | Behavior |
+|---|---|
+| `margin` | Outer spacing in the parent's units |
+| `minWidth`, `maxWidth`, `minHeight`, `maxHeight` | Limits on the slot. A zero minimum permits shrinking below natural content limits |
+| `grow`, `shrink`, `basis` | Flex weights and initial main-axis size. Defaults are 0, 1 and the preferred size |
+| `alignSelf` | Overrides the flex parent's `alignItems` |
+| `position` | Stack offsets from `left`, `right`, `top` and `bottom`. Opposing edges allocate the space between them |
+| `anchor` | An `ff-kit` direction or local point overriding `Stack.align` for this child |
+| `shift` | A parent-space `{x, y}` translation after placement. Changes visual bounds without affecting sibling layout |
+
+`Row` and `Column` are single-line flex containers. Use `direction` for row, column or either reverse direction. Reversal preserves drawing order. After margins and `gap`, flex distributes available space by growth factor or shrinks by the product of shrink factor and basis. Constrained items keep their size while the remaining items redistribute space. Use `justifyContent` for start, center, end, space-between, space-around or space-evenly. Cross-axis alignment supports start, center, end and stretch.
+
+```ts
+import {Direction} from 'ff-kit'
+import {Circle, Image, Stack, Text} from 'lupos.paint'
+
+
+let stack = new Stack()
+stack.width = 160
+stack.height = 100
+stack.align = Direction.Center
+
+let photo = new Image('/photo.png')
+photo.fit = 'cover'
+photo.layout = {position: {top: 0, right: 0, bottom: 0, left: 0}}
+
+let title = new Text('Preview')
+title.layout = {anchor: Direction.Bottom, shift: {x: 0, y: -2}}
+let subtitle = new Text('Tap to open')
+subtitle.layout = {anchor: Direction.Top}
+
+let badge = new Circle(5)
+badge.layout = {position: {top: 4, right: 4}}
+stack.append(photo, title, subtitle, badge)
+```
+
+- `Stack.align` defaults to `Direction.TopLeft`. Ordinary children share one `alignedAnchorPoint` in stack coordinates. The stack measures the union of their bounds around their anchors, including margins, then aligns the union inside the padded content box. A child can supply a direction or a local `{x, y}` point through `layout.anchor`.
+- Children with `layout.position` stay outside the anchor group and contribute no automatic size. Each axis uses its own insets, falling back to `Stack.align` when neither edge is set. All children retain their drawing order.
+- `Contain` normalizes the union of transformed children into the padded box while preserving relative positions.
+
+#### Measurement and reflow
+
+- `intrinsicSizes` reports natural limits. Text uses the widest grapheme and the longest explicit line, including rich text font overrides. An automatic text height depends on the resolved width.
+- `measureFor({maxWidth: 120})` offers up to 120 units. `measureFor(LayoutConstraints.exact(120, null))` requests 120 units and an automatic height. These queries leave displayed lines and placement untouched.
+- `measuredBox` is the natural box. `layoutBox` is the resolved local footprint. `localBox` includes visual overflow. Fixed graphics retain their authored geometry within their slots. Rotated and skewed children use fixed transformed footprints.
+- Rows allocate widths before wrapping text. Columns resolve child widths before collecting heights. A definite row height may establish an image's preferred width. When the row height comes from the text, stretching keeps the chosen image width. Use `fit` to control how the pixels occupy that box.
+- A component can override the protected `layoutRoot` getter to delegate sizing to one direct child. Other children contribute to visual bounds. Custom layouts implement `measureContent()` and `arrangeContent()`. Use `invalidateArrangement()` for placement-only changes.
+
 ### Images and text
 
 ```ts
@@ -210,7 +295,7 @@ console.log(group.childNodes.length, group.children.length) // 2, 1
 ### Frame order
 
 1. Components enqueue directly on the Lupos `UpdateQueue`. It coalesces repeated requests and processes pending components by creation ID (`iid`). Tree moves do not change this order.
-2. After Lupos updates settle, dirty elements measure from the leaves up. Parents arrange children with `setLayoutOffset(x, y)` in parent-first order.
+2. After Lupos updates settle, dirty elements measure from the leaves up. Containers pass constraints down, receive resolved sizes back and commit allocations and offsets in parent-first order.
 3. The scene updates affected bounds, world transforms and opacity. Replace `node.transform` to change its local matrix.
 4. The attached renderers read the settled scene synchronously in attachment order. `scene.untilRendered()` waits for all passes and rejects on failure or unbounded feedback.
 
@@ -249,7 +334,7 @@ Implement `PaintRenderer.render(scene)` and `clear()`. A renderer reads live nod
 | Change | Flags and work |
 | --- | --- |
 | Fill, stroke, color or resource revision | `Style` on the affected consumers |
-| Width or height | `Geometry` on the graphic and `Layout` up to the root |
+| Width or height | `Geometry` on the graphic and `Layout` on affected ancestors. Fixed frames stop natural size propagation |
 | Local transform | `Transform` throughout the subtree and `Layout` for measurement and ancestor bounds |
 | Layout offset | `Transform` throughout the subtree and `Layout` for ancestor bounds, without remeasurement |
 | Opacity | `Opacity` throughout the subtree |
