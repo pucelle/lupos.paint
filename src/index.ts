@@ -1,4 +1,5 @@
 export * from './core'
+export * from './renderer'
 export * from './template'
 export * from './elements'
 export * from './components'

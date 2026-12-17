@@ -90,10 +90,10 @@ export class LayoutChild {
 	place(x: number, y: number, width: number | null, height: number | null) {
 		let limits = this.limits(width, height)
 		let box = this.measure(width, height)
-		this.child.setLayoutSize(
+		this.child.$setLayoutSize(
 			limits.hasDefiniteWidth ? limits.minWidth : null,
 			limits.hasDefiniteHeight ? limits.minHeight : null
 		)
-		this.child.setLayoutOffset(x - box.x, y - box.y)
+		this.child.$setLayoutOffset(x - box.x, y - box.y)
 	}
 }

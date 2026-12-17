@@ -20,14 +20,16 @@ export class PaintPresentation {
 	private presenting: PaintChanges | null = null
 
 	/** Only newly attached renderers need a full draw. */
-	private replay: Set<PaintRenderer>
+	private replay = new Set<PaintRenderer>()
+
+	/** Viewport changes require a draw even without scene changes. */
+	private requested = new Set<PaintRenderer>()
 
 	/** A failed renderer retains its own missed changes until the next pass. */
 	private missed = new Map<PaintRenderer, PaintChanges>()
 
 	constructor(scene: PaintScene) {
 		this.scene = scene
-		this.replay = new Set(scene.renderers)
 	}
 
 	/** The current renderer's flags or outstanding changes outside a draw. */
@@ -72,9 +74,15 @@ export class PaintPresentation {
 		this.replay.add(renderer)
 	}
 
+	/** Coalesce view-only work independently of the scene dirty map. */
+	request(renderer: PaintRenderer) {
+		this.requested.add(renderer)
+	}
+
 	/** Drop all work associated with this connection. */
 	remove(renderer: PaintRenderer) {
 		this.replay.delete(renderer)
+		this.requested.delete(renderer)
 		this.missed.delete(renderer)
 		if (!this.scene.renderers.length) {
 			this.pending.removed.clear()
@@ -91,7 +99,8 @@ export class PaintPresentation {
 
 		let changes = this.pending
 		let replay = this.replay
-		if (changes.empty && !replay.size && !this.missed.size) {
+		let requested = this.requested
+		if (changes.empty && !requested.size && !replay.size && !this.missed.size) {
 			return
 		}
 
@@ -107,6 +116,10 @@ export class PaintPresentation {
 			this.replay = new Set()
 		}
 
+		if (requested.size) {
+			this.requested = new Set()
+		}
+
 		this.pending = new PaintChanges()
 
 		for (let renderer of targets) {
@@ -115,7 +128,9 @@ export class PaintPresentation {
 			}
 
 			let batch = replay.has(renderer) ? full! : changes
-			this.draw(renderer, batch, errors)
+			if (!batch.empty || requested.has(renderer) || this.missed.has(renderer)) {
+				this.draw(renderer, batch, errors)
+			}
 		}
 	}
 
@@ -127,10 +142,6 @@ export class PaintPresentation {
 			combined.merge(missed)
 			combined.merge(batch)
 			batch = combined
-		}
-
-		if (batch.empty) {
-			return
 		}
 
 		this.presenting = batch
@@ -158,6 +169,7 @@ export class PaintPresentation {
 	/** Release queued nodes and renderer references on disposal. */
 	dispose() {
 		this.pending.clear()
+		this.requested.clear()
 		this.replay.clear()
 		this.missed.clear()
 	}

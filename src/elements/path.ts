@@ -114,7 +114,12 @@ export class Path extends Shape {
 
 	/** Variable strokes already provide the final outline. */
 	override get paintedBox() {
-		return this.options?.gradientStroking ? pathBounds(this.renderPath) : super.paintedBox
+		return this.getRenderBounds(1)
+	}
+
+	/** Use the actual sampled outline for a specific renderer. */
+	getRenderBounds(viewScaling: number) {
+		return this.options?.gradientStroking ? pathBounds(this.getRenderPath(viewScaling)) : super.paintedBox
 	}
 }
 

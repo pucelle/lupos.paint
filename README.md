@@ -14,19 +14,156 @@
 
 ## Current build
 
-The package exports a scene runtime, an in-memory renderer, vector shapes, images, text, paint resources, layout components, curves and transforms.
-The tagged `paint` template and browser renderers are planned for later phases.
+The package exports compiled `paint` templates, a scene runtime, SVG and in-memory renderers, vector shapes, images, text, paint resources, layout components, curves and transforms.
+Importing the package in Node does not require a DOM.
 
 - Run `npm run build` to emit ES modules and declarations into `out`.
 - Run `npm run test:types` to build the library and check the tests.
 - Run `npm test` to compile the component tests with `luc` and run the full Vitest suite.
+- Run `npm run test:browser` for Chromium SVG geometry and pixel checks. Set `CHROME_PATH` when the browser executable is outside the standard locations.
 
 Path coordinate queries return the parameter `t` used by `pointAt(t)`.
 Use `mapT2U(t)` when you need a fraction of total path length.
 
+## Compiled paint templates
+
+Import `paint` and the classes used as tags from `lupos.paint`. Compile the consuming project with a paint-aware version of `luc -e`. A plain TypeScript build leaves the tagged literal uncompiled and calling it throws an error.
+
+```ts
+import {Image, PaintComponent, Row, Text, paint} from 'lupos.paint'
+
+
+/** A label that shares the remaining row width with an optional counter. */
+class Profile extends PaintComponent {
+
+	/** Inputs read by the render tracker. */
+	name = 'Ada'
+	avatar = '/avatar.png'
+	count = 0
+
+	/** Clear the avatar if the source fails. */
+	onError() {
+		this.avatar = ''
+	}
+
+	protected override render() {
+		return paint`
+			<Row .gap=${8}>
+				<Image .src=${this.avatar} .width=${32} .height=${32} @error=${this.onError} />
+				<Text .layout=${{grow: 1}}>Hello ${this.name}!</Text>
+				${this.count ? paint`<Text>Count: ${this.count}</Text>` : null}
+			</Row>
+		`
+	}
+}
+```
+
+Tags resolve to constructors in lexical scope, including aliases and local classes. Each constructor must accept zero arguments. Use `.property` for typed inputs and `@event` for events declared by the element. A template listener uses the rendering component as its receiver and reconnects when its node returns to a scene.
+
+A repeated render at the same template site and with the same owner retains the original nodes. Group text creates an implicit `Text` graphic. An explicit `<Text>` body sets its `text` property. Interpolated strings are never parsed as markup. Dynamic content can include nested templates, existing paint nodes, scalars and arrays. Nullish and boolean content produces no children.
+
+### Conditions and repeated children
+
+```ts
+return paint`
+	<Row>
+		<lu:if ${this.loading}>
+			<Text>Loading</Text>
+		</lu:if>
+		<lu:elseif ${this.items.length}>
+			<lu:for ${item, index} of ${this.items} key="id">
+				<Text .layout=${{grow: 1}}>${index + 1}. ${item.name}</Text>
+			</lu:for>
+		</lu:elseif>
+		<lu:else>
+			<Text>Empty</Text>
+		</lu:else>
+	</Row>
+`
+```
+
+Only the selected branch evaluates its content. Add `cache` to the opening `<lu:if ${condition} cache>` to keep detached alternatives and their local state. By default, switching branches releases the old content.
+
+Use `key="id"` or `key=${item => item.id}` to retain rows across reordering and replacement. Explicit keys must be unique within a list. Without a key, each item supplies its own identity and equal items match in occurrence order. Ordinary arrays interpolated outside a loop continue to match by position.
+
+The callback form accepts a function of the item and index. Each loop tracks its collection and row reads through the Lupos update queue. Compile with `luc` for loop variable scope, type inference and reactive updates.
+
+```ts
+return paint`
+	<lu:for ${this.items} key=${item => item.id}>
+		${(item, index) => paint`<Text>${index + 1}. ${item.name}</Text>`}
+	</lu:for>
+`
+```
+
+### Default slot
+
+Layouts receive their children directly. A component that renders its own wrapper can place caller-supplied children with a single default `<slot />`. The caller owns the expressions and event handlers. The receiver chooses where the children appear and supplies optional fallback content.
+
+```ts
+/** Wrap the caller's children in a row. */
+class Panel extends PaintComponent {
+
+	protected override render() {
+		return paint`<Row><slot><Text>No selection</Text></slot></Row>`
+	}
+}
+```
+
+Supply content with `<Panel><Text>${this.name}</Text></Panel>`. A self-closing `<Panel />` evaluates the fallback. Branches, lists and slots add no layout wrappers.
+
+### Dynamic constructors and branch state
+
+Use a constructor expression as the tag and `</>` as its closing tag. The constructor must create a paint element with no arguments. Properties and events are checked against the element type.
+
+```ts
+import {PaintComponent, Row, Stack, Text, paint} from 'lupos.paint'
+
+
+/** The caller's label follows its current layout. */
+class Preview extends PaintComponent {
+
+	/** Changing this input replaces only the layout instance. */
+	container: typeof Row | typeof Stack = Row
+
+	/** Changing the label keeps the existing layout and text. */
+	label = 'Preview'
+
+	protected override render() {
+		return paint`
+			<${this.container}>
+				<Text>${this.label}</Text>
+			</>
+		`
+	}
+}
+```
+
+A constructor change releases the old bindings. The caller's children retain their identities and move into the new group or its default slot.
+
+Use `lu:keyed` to reset state when an identity changes. Add `cache` to restore each key's previous instance. A switch evaluates its selector once, compares cases in order with strict equality and renders only the first match. An optional `lu:default` comes last.
+
+```ts
+return paint`
+	<lu:keyed ${this.documentId}>
+		<lu:switch ${this.mode} cache>
+			<lu:case ${'edit'}><Editor /></lu:case>
+			<lu:case ${'preview'}><Preview /></lu:case>
+			<lu:default><Text>Choose a view</Text></lu:default>
+		</lu:switch>
+	</lu:keyed>
+`
+```
+
+Here each mode retains its state until the document changes. For an expression returning a template or a nullish value, `<lu:cache>${this.renderPanel()}</lu:cache>` caches by template site. Caches retain disconnected instances until their owning template is released. Use uncached keyed blocks for unbounded identities.
+
+### Compiler and editor
+
+Build the matching `lupos` CLI and web runtime before building `lupos.paint`. The CLI compiles paint templates and checks lexical loop variables. The runtime provides the list reconciliation helpers. For editor integrations, `lupos/mirror-provider` exports `buildTypeScriptMirror`, source position mappings and `getPaintTemplateDiagnostics`. The mirror supports TypeScript completion, hover, definitions, references and rename on paint properties and constructors.
+
 ## Programmatic scenes
 
-Compile the application with `luc -e` so Lupos tracks reads inside `render()` and writes to observed inputs.
+Compile the application with `luc -e` so Lupos tracks reads inside `render()`. Change observed inputs inside a component method or a compiled callback. Lupos skips automatic tracking for assignments at module scope. When writing there, call `component.willUpdate()` after changing the inputs.
 Lupos schedules work with `requestAnimationFrame`. For Node tests, see the frame clock in `tests/core/setup.ts`.
 
 ```ts
@@ -202,7 +339,7 @@ badge.layout = {position: {top: 4, right: 4}}
 stack.append(photo, title, subtitle, badge)
 ```
 
-- `Stack.align` defaults to `Direction.TopLeft`. Ordinary children share one `alignedAnchorPoint` in stack coordinates. The stack measures the union of their bounds around their anchors, including margins, then aligns the union inside the padded content box. A child can supply a direction or a local `{x, y}` point through `layout.anchor`.
+- `Stack.align` defaults to `Direction.TopLeft`. Ordinary children share one `alignedAnchor` in stack coordinates. The stack measures the union of their bounds around their anchors, including margins, then aligns the union inside the padded content box. A child can supply a direction or a local `{x, y}` point through `layout.anchor`.
 - Children with `layout.position` stay outside the anchor group and contribute no automatic size. Each axis uses its own insets, falling back to `Stack.align` when neither edge is set. All children retain their drawing order.
 - `Contain` normalizes the union of transformed children into the padded box while preserving relative positions.
 
@@ -243,7 +380,7 @@ scene.dispose()
 - `Image` shares a decoded source by URL and loader while in use. Pass a custom loader as the fourth constructor argument. Set either dimension to `null` for automatic sizing. Read `placement.source` and `placement.destination` after loading to apply `fill`, `contain` or `cover`.
 - `untilLoaded()` resolves to false for a failed, replaced or detached request. `scene.untilRendered()` waits for current layout and presentation. It does not wait for external downloads.
 - Text uses browser canvas metrics when available. Other hosts use an approximate advance by default. Set `measurer` to supply host font metrics and call `invalidateText()` when a font becomes available.
-- Read `lines` after layout. Each line has an alphabetic baseline `y` and positioned runs. Use `run.color ?? text.color` for each run. Width, height and `maxLines` control wrapping and ellipsis. A layout can call `child.setLayoutSize(width, height)` during arrangement without overwriting authored sizes.
+- Read `lines` after layout. Each line has an alphabetic baseline `y` and positioned runs. Use `run.color ?? text.color` for each run. Width, height and `maxLines` control wrapping and ellipsis. Layouts use the internal `child.$setLayoutSize(width, height)` method during arrangement to preserve authored sizes.
 
 ### Paint resources
 
@@ -285,7 +422,7 @@ console.log(group.childNodes.length, group.children.length) // 2, 1
 - Use `childNodes`, `firstChild`, `lastChild`, `previousSibling` and `nextSibling` for structural positions. Layout uses `children`, which skips comments.
 - Groups support `append`, `prepend`, `appendChild`, `insertBefore`, `removeChild` and `replaceChildren(array)`. A node can call `before`, `after`, `replaceWith` or `remove`. Moving within a scene preserves identity and connection.
 - Editing only comments leaves layout and renderers idle.
-- Return a node or an ordered array from `render()`. Return `null` to clear children or `undefined` to manage them manually.
+- Return a template, node, string, number or ordered array from `render()`. Return `null` to clear children or `undefined` to manage them manually.
 - `onCreated` runs once. `onConnected` and `onWillDisconnect` run per connection. Each successful update calls `onUpdated` after child reconciliation, then fires `updated`. The first update also calls `onReady`. Call the superclass hook when overriding lifecycle methods with inherited observers.
 - Wait for component content with `untilUpdated()`. Use `untilConnected()` or `untilWillDisconnect()` for the next connection or disconnection. The callback equivalents are `whenUpdated`, `whenConnected` and `whenWillDisconnect`. Wait for geometry and renderer output with `scene.untilRendered()`.
 - Lupos manages fields initialized directly with `new` for classes implementing `Connectable`. Assign nested paint components in the constructor or create them in a factory so the scene owns their lifecycle. Primitive fields such as `new Rect()` can be initialized directly.
@@ -322,9 +459,56 @@ scene.dispose()
 - `scene.renderer` returns the first target or `null`. Assigning a renderer selects it as the only target. Assigning `null` removes all targets.
 - `scene.dispose()` disconnects the tree and clears every remaining renderer.
 
+### SVG rendering
+
+```ts
+import {Box, Matrix} from 'ff-kit'
+import {PaintScene, Rect, Row, SVGRenderer, Text} from 'lupos.paint'
+
+let renderer = new SVGRenderer()
+renderer.el.setAttribute('viewBox', '0 0 640 360')
+document.body.append(renderer.el)
+
+let scene = new PaintScene(renderer)
+let row = new Row()
+let bar = new Rect(120, 24, 'steelblue')
+row.gap = 12
+row.append(new Text('Count'), bar)
+scene.mount(row)
+await scene.untilRendered()
+
+let native = renderer.getElement(bar)
+bar.width = 180
+renderer.viewport.transform = Matrix.i().scale(1.5).translate(12, 16)
+await scene.untilRendered()
+console.log(native === renderer.getElement(bar)) // true
+
+let svg = await renderer.exportSVG({padding: 12, background: 'white'})
+let file = await renderer.exportBlob({bounds: new Box(0, 0, 320, 180)})
+```
+
+Pass an existing SVG to `new SVGRenderer(svg)` to keep its attributes and unrelated children. Each renderer owns one `<defs>` and one viewport group. Attach a separate instance per view. Detaching a renderer releases its nodes and definitions and makes it available to another scene.
+
+Groups retain their native hierarchy, local placement, opacity and visibility. Comments produce no DOM. Reordering a keyed list moves native elements. Gradients, clip paths, masks and patterns share definitions within a target. Text uses the measured runs and alphabetic baselines from layout. Images display their placeholder until decoding succeeds.
+
+#### Viewport and culling
+
+- Assign `renderer.viewport.transform` to pan or zoom. `sceneToView(point)` and `viewToScene(point)` convert coordinates. A singular transform disables culling and makes point inversion unavailable.
+- Set `renderer.viewport.bounds = new Box(0, 0, 640, 360)` to cull graphics outside that rectangle in SVG user units. Update it when the host view changes. The default `null` retains every leaf. The host determines actual clipping.
+- `getElement(node)` returns `null` for culled or removed elements. A returning leaf gets a fresh native handle. Small pans that stay within the current visibility margin skip scene traversal.
+- View changes coalesce through `scene.invalidateRenderer(renderer)`. The target can receive an empty dirty map. Other renderers, component updates and layout remain idle for a view-only change.
+
+#### SVG export
+
+`exportSVG()`, `exportString()` and `exportBlob()` wait for the scene and capture a detached snapshot with fresh definition IDs. A full export includes offscreen graphics. The live host and its unrelated DOM are excluded.
+
+- Supply scene-space `bounds` for a precise crop. Automatic bounds use transformed painted boxes and can include extra space around joins, rotations and clips. Use `padding` for additional clearance, including text overhang.
+- `useViewport: true` applies the current transform and uses the viewport bounds when available. Explicit bounds take priority. Padding and the optional background apply in output coordinates.
+- `embedImages: true` embeds decoded image URLs once per source. External URLs must be readable by the browser. Await `image.untilLoaded()` before export when image decoding is still in progress.
+
 ### Direct rendering
 
-Implement `PaintRenderer.render(scene)` and `clear()`. A renderer reads live nodes, including custom subclasses, directly from the scene.
+Implement `PaintRenderer.render(scene)` and `clear()`. The optional `attach(scene)` hook runs before the first draw. A renderer reads live nodes, including custom subclasses, directly from the scene.
 
 - `scene.walkElements()` yields the root, components, groups and graphics in preorder on demand. Use it for a full draw. `scene.walkNodes()` includes comment anchors for tree inspection. A `Rect` is a `PaintGraphic` leaf with `width`, `height`, `fill`, `worldTransform` and `worldOpacity`.
 - `scene.dirtyNodes` maps affected elements to combined `PaintDirty` flags. Inside `render`, `node.dirty` gives the same flags for a mounted node. To draw a subset in tree order, use `[...scene.dirtyNodes.keys()].sort(PaintNode.compareTreeOrder)`.
@@ -351,6 +535,12 @@ Each parent maintains sparse positions for its children. An insertion or move no
 
 The scene updater sorts only pending layout and world changes. Reading `MemoryRenderer.items` walks the current tree and returns visible graphics in drawing order. Its `frames` history stores renderer-local IDs for changed and removed graphics. Use `renderer.getGraphicId(graphic)` to match a graphic to its history. Only `PaintComponent` has a Lupos `iid`.
 
+
+### Partial redraw helpers
+
+A renderer that repaints pixels can own a `PaintDamage` instance. Call `damage.update(scene)` during each presentation, starting with the first full draw, and `damage.clear()` on detach. The result is the scene-space union of the previous and current affected bounds, or `null` for no damage. Include overlapping unchanged graphics when repainting that area. View transformations also require handling the changed view separately.
+
+`getGraphicBounds(graphic, view)` and `getPaintedBounds(root, view)` include strokes and scale-dependent outlines. `ViewportCuller` tracks the distance to the next possible visibility change. SVG uses native element updates directly.
 
 ## Planned features
 
@@ -383,7 +573,7 @@ class MindMapRoot extends PaintComponent {
 	render() {
 		return paint`
 			<MindMapLayout .name=${data.layoutName}>
-				<lu:for ${this.data.children} />${item => paint`
+				<lu:for ${this.data.children}>${item => paint`
 					<MindMapMain .data=${item} />
 				`}</>
 			</>

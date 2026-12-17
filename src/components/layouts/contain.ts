@@ -25,8 +25,8 @@ export class Contain extends Layout {
 		let union = this.measureContent()
 		
 		for (let child of this.children) {
-			child.setLayoutSize(null, null)
-			child.setLayoutOffset(box.x - union.x, box.y - union.y)
+			child.$setLayoutSize(null, null)
+			child.$setLayoutOffset(box.x - union.x, box.y - union.y)
 		}
 	}
 }

@@ -47,7 +47,7 @@ describe('PaintNode and PaintScene', () => {
 		rect.opacity = 0.4
 
 		group.appendChild(rect)
-		rect.setLayoutOffset(4, 6)
+		rect.$setLayoutOffset(4, 6)
 		scene.mount(group)
 		await scene.untilRendered()
 		expect(rect.worldBox).toEqual({x: 18, y: 38, width: 60, height: 60})
@@ -77,7 +77,7 @@ describe('PaintNode and PaintScene', () => {
 		expect(scene.root.parent).toBeNull()
 		expect(left.parent).toBe(scene.root)
 		expect(child.parent).toBe(left)
-		child.setLayoutOffset(3, 4)
+		child.$setLayoutOffset(3, 4)
 		await scene.untilRendered()
 		expect(scene.root.localBox).toEqual({x: 3, y: 4, width: 6, height: 5})
 
@@ -113,7 +113,7 @@ describe('PaintNode and PaintScene', () => {
 			protected override arrange() {
 				trace.push('arrange ' + this.name)
 				let child = this.children[0]
-				child?.setLayoutOffset(child.measuredBox?.width ?? 0, 0)
+				child?.$setLayoutOffset(child.measuredBox?.width ?? 0, 0)
 			}
 		}
 

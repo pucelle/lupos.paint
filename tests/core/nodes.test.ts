@@ -40,7 +40,7 @@ describe('Structural paint nodes', () => {
 
 			/** Apply a layout offset inherited by nested graphics. */
 			protected override arrange() {
-				this.children[0].setLayoutOffset(4, 2)
+				this.children[0].$setLayoutOffset(4, 2)
 			}
 		}
 
@@ -58,6 +58,7 @@ describe('Structural paint nodes', () => {
 		await scene.untilRendered()
 		expect([...scene.walkNodes()]).toEqual([scene.root, panel, anchor, group, rect])
 		expect([...scene.walkElements()]).toEqual([scene.root, panel, group, rect])
+		expect(group.layoutOffset).toEqual({x: 4, y: 2})
 		expect(rect.worldBox).toEqual({x: 4, y: 2, width: 7, height: 3})
 
 		panel.opacity = 0.5
@@ -183,7 +184,7 @@ describe('Structural paint nodes', () => {
 			protected override arrange() {
 				let x = 0
 				for (let child of this.children) {
-					child.setLayoutOffset(x, 0)
+					child.$setLayoutOffset(x, 0)
 					x += child.measuredBox!.width + 1
 				}
 			}

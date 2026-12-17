@@ -24,6 +24,7 @@
 		"src/index.ts",
 		"src/core/*.ts",
 		"src/template/*.ts",
+		"src/renderer/index.ts",
 		"src/core/nodes/index.ts",
 		"src/core/nodes/node.ts",
 		"src/core/nodes/comment.ts",

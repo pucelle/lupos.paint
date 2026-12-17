@@ -6,6 +6,9 @@ import type {PaintScene} from './scene'
 /** A renderer reads live nodes synchronously after the scene has settled. */
 export interface PaintRenderer {
 
+	/** Bind a renderer that can request its own frames, even before the first draw. */
+	attach?(scene: PaintScene): void
+
 	/** Iterate scene.walkElements() for a full draw or process dirtyNodes and removedNodes. */
 	render(scene: PaintScene): void
 

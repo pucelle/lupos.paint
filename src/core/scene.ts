@@ -17,16 +17,25 @@ export class PaintScene {
 	readonly updater: PaintSceneUpdater
 
 	/** Replace the array only on membership changes so a pass can keep its original order. */
-	private targets: readonly PaintRenderer[]
+	private targets: readonly PaintRenderer[] = []
 
 	/** Disposed scenes ignore already queued callbacks. */
 	private closed = false
 
 	constructor(renderer: PaintRenderer | readonly PaintRenderer[] | null = null, ...others: PaintRenderer[]) {
 		let targets = renderer === null ? [] : 'render' in renderer ? [renderer] : renderer
-		this.targets = [...new Set([...targets, ...others])]
 		this.updater = new PaintSceneUpdater(this)
 		this.root.$connect(this)
+
+		try {
+			for (let target of [...targets, ...others]) {
+				this.addRenderer(target)
+			}
+		}
+		catch (error) {
+			this.dispose()
+			throw error
+		}
 	}
 
 	/** Whether the scene has released its tree and renderers. */
@@ -105,8 +114,16 @@ export class PaintScene {
 		this.ensureLive()
 
 		if (!this.targets.includes(renderer)) {
+			renderer.attach?.(this)
 			this.targets = [...this.targets, renderer]
 			this.updater.rendererAdded(renderer)
+		}
+	}
+
+	/** Request a frame for a renderer-local change without invalidating the scene. */
+	invalidateRenderer(renderer: PaintRenderer) {
+		if (this.targets.includes(renderer)) {
+			this.updater.requestRenderer(renderer)
 		}
 	}
 

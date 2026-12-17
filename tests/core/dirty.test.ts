@@ -135,7 +135,7 @@ describe('Direct component rendering', () => {
 		a.width = 5
 		a.opacity = 1
 		a.transform = Matrix.i()
-		a.setLayoutOffset(0, 0)
+		a.$setLayoutOffset(0, 0)
 		a.invalidate(PaintDirty.None)
 		await scene.untilRendered()
 		expect(renderer.frames).toHaveLength(2)
@@ -212,7 +212,7 @@ describe('Direct component rendering', () => {
 		expect(rect.worldTransform).toBe(matrix)
 		expect(bounds).not.toHaveBeenCalled()
 
-		inner.setLayoutOffset(4, 8)
+		inner.$setLayoutOffset(4, 8)
 		await scene.untilRendered()
 		expect(renderer.changes.get(rect)).toBe(PaintDirty.Transform)
 		expect(rect.worldBox).toEqual({x: 14, y: 28, width: 2, height: 3})

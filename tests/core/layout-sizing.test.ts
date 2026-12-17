@@ -52,7 +52,7 @@ describe('Intrinsic sizing and dependent reflow', () => {
 		expect(text.lines).toBe(lines)
 		expect(text.dirty).toBe(PaintDirty.None)
 		measure.mockClear()
-		text.setLayoutSize(20, null)
+		text.$setLayoutSize(20, null)
 		await scene.untilRendered()
 		expect(text.lines.map(line => line.text)).toEqual(['AB', 'CD', 'E'])
 		expect(measure).not.toHaveBeenCalled()

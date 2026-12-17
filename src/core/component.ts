@@ -1,4 +1,5 @@
 import {beginTrack, Connectable, endTrack, getIncrementalId, Observed, promisify, untrack, Updatable, UpdateQueue} from 'lupos'
+import type {PaintProjection} from '../template/projection'
 import {PaintContent, PaintTemplateSlot} from '../template/template-slot'
 import {LayoutAxis, LayoutConstraints} from './layout-types'
 import type {PaintElement} from './nodes/element'
@@ -81,7 +82,7 @@ export class PaintComponent<E = {}> extends PaintGroup<E & PaintComponentEvents>
 
 	/** Forward allocation after reconciliation has selected the current root. */
 	protected override arrange() {
-		this.sizingChild?.setLayoutSize(this.allocatedWidth, this.allocatedHeight)
+		this.sizingChild?.$setLayoutSize(this.allocatedWidth, this.allocatedHeight)
 	}
 
 	/** Keep overlays in local bounds while exposing the delegated footprint. */
@@ -91,6 +92,14 @@ export class PaintComponent<E = {}> extends PaintGroup<E & PaintComponentEvents>
 
 	/** Stable identity for the Lupos update queue. */
 	readonly iid = getIncrementalId()
+
+	/** @internal Supplied children have their caller's context and a single physical outlet. */
+	$projection: PaintProjection | null = null
+
+	/** @internal Dynamic layout tags can receive their children before connection. */
+	get $rendersContent() {
+		return this.render !== PaintComponent.prototype.render
+	}
 
 	/** Lazily allocated only for components that supply a render result. */
 	private contentSlot: PaintTemplateSlot | null = null
@@ -186,9 +195,15 @@ export class PaintComponent<E = {}> extends PaintGroup<E & PaintComponentEvents>
 			endTrack(failed || this.scene !== scene)
 		}
 
-		if (this.scene === scene && result !== undefined) {
-			this.contentSlot ??= new PaintTemplateSlot(this)
-			this.contentSlot.update(result)
+		if (this.scene === scene) {
+			if (result === undefined && this.$projection) {
+				result = this.$projection.resolve()
+			}
+
+			if (result !== undefined) {
+				this.contentSlot ??= new PaintTemplateSlot(this)
+				this.contentSlot.update(result)
+			}
 		}
 	}
 

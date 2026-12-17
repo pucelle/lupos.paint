@@ -16,13 +16,15 @@
 		"watch": "luc -e -w",
 		"build-test": "cd tests/core && luc -e",
 		"test": "npm run build && npm run build-test && vitest run",
-		"test:types": "npm run build && tsc -p tests --noEmit"
+		"test:browser": "npm run build && node tests/renderer/browser.mjs",
+		"test:types": "npm run build && cd tests && luc -e"
 	},
 	"dependencies": {
 		"ff-kit": "^2.1.0",
 		"lupos": "^1.0.0"
 	},
 	"devDependencies": {
+		"happy-dom": "^20.8.4",
 		"typescript": "^6.0.2",
 		"vitest": "^4.1.11"
 	},
@@ -31,6 +33,7 @@
 		"out/index.d.ts",
 		"out/core",
 		"out/template",
+		"out/renderer",
 		"out/elements",
 		"out/components/layouts",
 		"out/components/index.js",

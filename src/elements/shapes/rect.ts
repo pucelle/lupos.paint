@@ -70,12 +70,18 @@ export class Rect extends Shape<CurvePath> {
 		}
 	}
 
+	/** Share radius normalization between the curve and native drawing backends. */
+	get cornerRadii() {
+		let rx = Math.max(0, Math.min(this.rx || this.ry, this.width / 2))
+		let ry = Math.max(0, Math.min(this.ry || this.rx, this.height / 2))
+		return rx && ry ? {rx, ry} : {rx: 0, ry: 0}
+	}
+
 	/** Round corners using at most half of either edge. */
 	protected override createPath() {
 		let path = new CurvePath()
 		let {width, height} = this
-		let rx = Math.max(0, Math.min(this.rx || this.ry, width / 2))
-		let ry = Math.max(0, Math.min(this.ry || this.rx, height / 2))
+		let {rx, ry} = this.cornerRadii
 
 		if (rx && ry) {
 			path.moveTo(rx, 0)

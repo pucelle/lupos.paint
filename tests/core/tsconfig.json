@@ -2,6 +2,7 @@
 	"extends": "../../tsconfig.json",
 	"compilerOptions": {
 		"rootDir": ".",
+		"paths": {"lupos.paint": ["../../out/index.d.ts"]},
 		"outDir": "../../out/tests",
 		"tsBuildInfoFile": "../../out/tests/tsconfig.tsbuildinfo",
 		"declaration": false

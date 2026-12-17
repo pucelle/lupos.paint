@@ -52,7 +52,7 @@ describe('Text layout', () => {
 			/** Constrain direct children to two short lines. */
 			protected override arrange() {
 				for (let child of this.children) {
-					child.setLayoutSize(15, 20)
+					child.$setLayoutSize(15, 20)
 				}
 			}
 		}
@@ -118,12 +118,12 @@ describe('Text layout', () => {
 		let scene = new PaintScene()
 		let text = new Text('abc')
 		text.measurer = metrics
-		text.setLayoutSize(0, null)
+		text.$setLayoutSize(0, null)
 		scene.mount(text)
 		await scene.untilRendered()
 		expect(text.lines).toHaveLength(0)
 		expect(text.truncated).toBe(true)
-		text.setLayoutSize(null, null)
+		text.$setLayoutSize(null, null)
 		await scene.untilRendered()
 		expect(text.lines[0].text).toBe('abc')
 		expect(text.truncated).toBe(false)

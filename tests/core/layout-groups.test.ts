@@ -70,10 +70,10 @@ describe('Overlapping layouts', () => {
 		scene.mount(stack)
 		await scene.untilRendered()
 		expect(stack.layoutBox).toEqual({x: 0, y: 0, width: 34, height: 19})
-		expect(stack.alignedAnchorPoint).toEqual({x: 22, y: 12})
+		expect(stack.alignedAnchor).toEqual({x: 22, y: 12})
 		expect(stack.intrinsicSizes).toEqual({minWidth: 34, maxWidth: 34, minHeight: 19, maxHeight: 19})
 		expect(a.layoutOffset).toEqual({x: 2, y: 2})
-		expect(b.layoutOffset).toEqual(stack.alignedAnchorPoint)
+		expect(b.layoutOffset).toEqual(stack.alignedAnchor)
 		let point = {x: 5, y: 2}
 		b.layout = {anchor: point}
 		point.x = 9
@@ -97,16 +97,16 @@ describe('Overlapping layouts', () => {
 		scene.mount(stack)
 		await scene.untilRendered()
 		expect(stack.align).toBe(Direction.TopLeft)
-		expect(stack.alignedAnchorPoint).toEqual({x: 25, y: 15})
+		expect(stack.alignedAnchor).toEqual({x: 25, y: 15})
 
 		stack.align = Direction.Center
 		await scene.untilRendered()
-		expect(stack.alignedAnchorPoint).toEqual({x: 60, y: 37})
+		expect(stack.alignedAnchor).toEqual({x: 60, y: 37})
 		expect(a.layoutOffset).toEqual({x: 40, y: 27})
 		expect(b.layoutOffset).toEqual({x: 60, y: 37})
-		expect(Object.isFrozen(stack.alignedAnchorPoint)).toBe(true)
+		expect(Object.isFrozen(stack.alignedAnchor)).toBe(true)
 		stack.measureFor({minWidth: 200, minHeight: 150})
-		expect(stack.alignedAnchorPoint).toEqual({x: 60, y: 37})
+		expect(stack.alignedAnchor).toEqual({x: 60, y: 37})
 		scene.dispose()
 	})
 
@@ -120,13 +120,13 @@ describe('Overlapping layouts', () => {
 		scene.mount(stack)
 		await scene.untilRendered()
 		expect(stack.layoutBox).toEqual({x: 0, y: 0, width: 24, height: 21})
-		expect(stack.alignedAnchorPoint).toEqual({x: 2, y: 1})
+		expect(stack.alignedAnchor).toEqual({x: 2, y: 1})
 		expect(circle.worldBox?.x).toBe(2)
 
 		stack.align = Direction.BottomRight
 		await scene.untilRendered()
 		expect(stack.layoutBox).toEqual({x: 0, y: 0, width: 42, height: 29})
-		expect(stack.alignedAnchorPoint).toEqual({x: 20, y: 20})
+		expect(stack.alignedAnchor).toEqual({x: 20, y: 20})
 		expect(circle.worldBox).toEqual({x: 0, y: 0, width: 20, height: 20})
 		expect(label.worldBox).toEqual({x: 23, y: 25, width: 20, height: 8})
 		expect(stack.localBox).toEqual({x: 0, y: 0, width: 43, height: 33})
@@ -144,18 +144,18 @@ describe('Overlapping layouts', () => {
 		scene.mount(stack)
 		await scene.untilRendered()
 		expect(stack.layoutBox).toEqual({x: 0, y: 0, width: 40, height: 20})
-		expect(stack.alignedAnchorPoint).toEqual({x: 20, y: 10})
+		expect(stack.alignedAnchor).toEqual({x: 20, y: 10})
 		expect(overlay.layoutOffset).toEqual({x: -40, y: -15})
 		expect(stack.intrinsicSizes.minHeight).toBe(20)
 
 		body.remove()
 		await scene.untilRendered()
 		expect(stack.layoutBox).toEqual({x: 0, y: 0, width: 0, height: 0})
-		expect(stack.alignedAnchorPoint).toEqual({x: 0, y: 0})
+		expect(stack.alignedAnchor).toEqual({x: 0, y: 0})
 		overlay.layout = {anchor: Direction.BottomRight}
 		await scene.untilRendered()
 		expect(stack.layoutBox).toEqual({x: 0, y: 0, width: 80, height: 50})
-		expect(stack.alignedAnchorPoint).toEqual({x: 80, y: 50})
+		expect(stack.alignedAnchor).toEqual({x: 80, y: 50})
 		scene.dispose()
 	})
 

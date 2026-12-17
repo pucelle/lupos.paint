@@ -202,6 +202,12 @@ export class PaintSceneUpdater {
 		this.requestPaint()
 	}
 
+	/** A view change joins the same settled presentation as scene mutations. */
+	requestRenderer(renderer: PaintRenderer) {
+		this.presentation.request(renderer)
+		this.requestPaint()
+	}
+
 	/** Release a target's pending work without triggering another draw. */
 	rendererRemoved(renderer: PaintRenderer) {
 		this.presentation.remove(renderer)

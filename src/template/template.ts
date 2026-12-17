@@ -1,3 +1,6 @@
+import {physicalNodes} from './slot-range'
+import type {PaintElement} from '../core/nodes/element'
+import type {PaintGroup} from '../core/nodes/group'
 import type {PaintNode} from '../core/nodes/node'
 import type {PaintTemplateSlot} from './template-slot'
 
@@ -20,7 +23,7 @@ export interface PaintTemplateInstance {
 export class PaintTemplateMaker {
 
 	/** Create a fresh detached subtree for each use of the literal. */
-	readonly init: (context: unknown) => PaintTemplateInstance
+	readonly init: (context: unknown, element?: PaintElement) => PaintTemplateInstance
 
 	constructor(init: PaintTemplateMaker['init']) {
 		this.init = init
@@ -57,18 +60,25 @@ export function paint(_strings: TemplateStringsArray, ..._values: unknown[]): Pa
 /** Retain generated nodes and bindings across renders of one template site. */
 export class PaintTemplate {
 
-	/** Current input snapshot, committed only after a successful update. */
-	private result: PaintTemplateResult
+	/** Literal site shared by compatible results. */
+	readonly maker: PaintTemplateMaker
+
+	/** Original receiver for all bindings in this instance. */
+	readonly context: unknown
+
+	/** Only a successful update can serve as the next comparison baseline. */
+	private previous: readonly unknown[] | undefined
 
 	/** Per-use closures over actual scene nodes. */
 	private instance: PaintTemplateInstance
 
-	constructor(result: PaintTemplateResult) {
-		this.result = result
-		this.instance = result.maker.init(result.context)
+	constructor(result: PaintTemplateResult, element?: PaintElement) {
+		this.maker = result.maker
+		this.context = result.context
+		this.instance = this.maker.init(this.context, element)
 
 		try {
-			this.instance.update?.(result.values, undefined)
+			this.update(result)
 		}
 		catch (error) {
 			this.dispose()
@@ -78,13 +88,23 @@ export class PaintTemplate {
 
 	/** Reuse only within the same rendering context. */
 	canUpdateBy(result: PaintTemplateResult) {
-		return this.result.maker === result.maker && this.result.context === result.context
+		return this.maker === result.maker && this.context === result.context
 	}
 
 	/** Apply changed values without recreating the static subtree. */
 	update(result: PaintTemplateResult) {
-		this.instance.update?.(result.values, this.result.values)
-		this.result = result
+		let previous = this.previous
+
+		// A later setter may throw after earlier writes. Replay every input on retry.
+		this.previous = undefined
+		this.instance.update?.(result.values, previous)
+		this.previous = result.values
+	}
+
+	/** A static root list never requires sibling reconciliation for property updates. */
+	get fixedRoots(): readonly PaintNode[] | null {
+		let roots = this.instance.roots
+		return roots.every(root => 'nodeType' in root) ? roots : null
 	}
 
 	/** Collect roots, including the current members of dynamic root ranges. */
@@ -97,6 +117,13 @@ export class PaintTemplate {
 				root.collect(nodes)
 			}
 		}
+	}
+
+	/** Move a multi-root instance intact, including any dynamic content boundaries. */
+	moveBefore(parent: PaintGroup, before: PaintNode | null) {
+		let nodes: PaintNode[] = []
+		this.collect(nodes)
+		parent.$insertNodes(physicalNodes(nodes), before)
 	}
 
 	/** Release only bindings belonging to this template. */

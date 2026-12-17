@@ -3,8 +3,10 @@ node_modules
 /src/controls
 /src/data
 /src/of-lupos
-/src/render-tree
-/src/renderer
+/src/renderer/base/
+/src/renderer/canvas/
+/src/renderer/define.ts
+/src/renderer/types.ts
 /src/layouts
 /src/tools
 /src/utils

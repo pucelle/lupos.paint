@@ -26,7 +26,7 @@ export abstract class PaintElement<E = any> extends EventFirer<E> {
 	private localTransform = Matrix.i()
 
 	/** Translation assigned by the current parent. */
-	private offset = new Point()
+	private _layoutOffset = new Point()
 
 	/** Local alpha multiplier. */
 	private alpha = 1
@@ -160,7 +160,7 @@ export abstract class PaintElement<E = any> extends EventFirer<E> {
 
 	/** @internal Clear only state assigned by the previous parent. */
 	$resetLayout() {
-		this.offset = new Point()
+		this._layoutOffset = new Point()
 		this.allocatedWidth = null
 		this.allocatedHeight = null
 		this.query = undefined
@@ -234,13 +234,13 @@ export abstract class PaintElement<E = any> extends EventFirer<E> {
 
 	/** Placement relative to the parent, applied after the authored transform. */
 	get layoutOffset(): Readonly<Point> {
-		return this.offset
+		return this._layoutOffset
 	}
 
-	/** Place this child without overwriting its own transform or intrinsic size. */
-	setLayoutOffset(x: number, y: number) {
-		if (this.offset.x !== x || this.offset.y !== y) {
-			this.offset = new Point(x, y)
+	/** @internal Place this child without overwriting its own transform or intrinsic size. */
+	$setLayoutOffset(x: number, y: number) {
+		if (this._layoutOffset.x !== x || this._layoutOffset.y !== y) {
+			this._layoutOffset = new Point(x, y)
 			this.invalidate(PaintDirty.Transform)
 		}
 	}
@@ -255,11 +255,12 @@ export abstract class PaintElement<E = any> extends EventFirer<E> {
 		return false
 	}
 
-	/** Commit parent allocation without invalidating the intrinsic measurement. */
-	setLayoutSize(width: number | null, height: number | null) {
+	/** @internal Commit parent allocation without invalidating the intrinsic measurement. */
+	$setLayoutSize(width: number | null, height: number | null) {
 		let axes = this.layoutAxes
 		width = axes & LayoutAxis.Width ? width : null
 		height = axes & LayoutAxis.Height ? height : null
+
 		if (this.allocatedWidth !== width || this.allocatedHeight !== height) {
 			this.allocatedWidth = width
 			this.allocatedHeight = height
@@ -277,12 +278,19 @@ export abstract class PaintElement<E = any> extends EventFirer<E> {
 		let box = this.measuredBox
 		let width = box?.width ?? 0
 		let height = box?.height ?? 0
-		return {minWidth: width, maxWidth: width, minHeight: height, maxHeight: height}
+
+		return {
+			minWidth: width,
+			maxWidth: width,
+			minHeight: height,
+			maxHeight: height,
+		}
 	}
 
 	/** Query geometry without committing offsets, child sizes or renderer-visible data. */
 	measureFor(limits: Partial<IntrinsicSizes>): Readonly<Box> | null {
-		let constraints = limits instanceof LayoutConstraints ? limits
+		let constraints = limits instanceof LayoutConstraints
+			? limits
 			: new LayoutConstraints(limits.minWidth, limits.maxWidth, limits.minHeight, limits.maxHeight)
 
 		if (!this.query?.limits.equals(constraints)) {
@@ -419,8 +427,8 @@ export abstract class PaintElement<E = any> extends EventFirer<E> {
 	$placedTransform() {
 		let shift = this._layout?.shift
 		return this.localTransform.translate(
-			this.offset.x + (shift?.x ?? 0),
-			this.offset.y + (shift?.y ?? 0)
+			this._layoutOffset.x + (shift?.x ?? 0),
+			this._layoutOffset.y + (shift?.y ?? 0)
 		)
 	}
 }
