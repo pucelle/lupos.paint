@@ -1,0 +1,42 @@
+import {PaintGroup, PaintNode, PaintResource, PaintScene} from '../core'
+
+
+/** An isolated subtree with one shared layout, regardless of the number of consumers. */
+export abstract class ContentResource extends PaintResource {
+
+	/** Content stays intact between uses, outside the visible scene. */
+	override readonly content = new PaintGroup()
+
+	/** Active only while at least one element uses this resource. */
+	private tree: PaintScene | null = null
+
+	constructor(...nodes: PaintNode[]) {
+		super()
+		this.own(this.content)
+		this.content.append(...nodes)
+	}
+
+	/** Wait for layout in the isolated scene before sampling this resource. */
+	override get pending() {
+		return this.tree?.updater.pending ?? false
+	}
+
+	/** @internal Keep content out of the normal drawing tree. */
+	override $canMount(parent: PaintGroup) {
+		return this.tree?.root === parent
+	}
+
+	/** Connect observers, nested resources and images on the first live reference. */
+	protected override onFirstUse() {
+		this.tree = new PaintScene()
+		this.tree.updater.onSchedule = () => this.invalidate()
+		this.tree.updater.onFailure = error => this.fail(error)
+		this.tree.mount(this.content)
+	}
+
+	/** Disconnect the subtree while preserving the authored children. */
+	protected override onLastUse() {
+		this.tree!.dispose()
+		this.tree = null
+	}
+}

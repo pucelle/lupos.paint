@@ -1,13 +1,14 @@
 node_modules
 /out
 /src/controls
-/src/core
 /src/data
-/src/font-text
 /src/of-lupos
 /src/render-tree
 /src/renderer
+/src/layouts
 /src/tools
 /src/utils
 /src/types.tools
 /src/walker.ts
+/src/transitions
+/src/components

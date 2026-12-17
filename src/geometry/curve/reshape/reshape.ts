@@ -86,23 +86,23 @@ export function reshapeCurvePath(
 ): ReshapedPaths {
 	let continuous: CurvePath = path
 
-	if (options.partial) {
+	if (options.partial && path.curves.length) {
 		continuous = path.partOf(options.partial[0], options.partial[1])
 	}
 
-	if (options.smooth) {
-		continuous = new CurvePathSmoother(path, options.smooth.radius, options.smooth.cornerIndices).generate()
+	if (options.smooth && continuous.curves.length) {
+		continuous = new CurvePathSmoother(continuous, options.smooth.radius, options.smooth.cornerIndices).generate()
 	}
 
 	let result: CurvePath | CurvePathGroup = continuous
 
-	if (options.gradientStroking) {
-		if (path.closed) {
+	if (options.gradientStroking && continuous.curves.length && continuous.getLength() > 0) {
+		if (continuous.closed) {
 			throw new Error(`Can't apply gradient stroking to closed path!`)
 		}
 
 		result = new GradientWidthStroker(
-			path,
+			continuous,
 			viewScaling,
 			options.gradientStroking.indexRange,
 			options.gradientStroking.startWidth,

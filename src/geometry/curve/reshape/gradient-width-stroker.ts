@@ -61,7 +61,9 @@ export class GradientWidthStroker {
 		this.lineJoin = lineJoin
 		this.miterLimit = miterLimit
 
-		this.dashArrayGenerator = dashArray ? new DashArrayGenerator(dashArray, dashOffset) : null
+		this.dashArrayGenerator = dashArray?.some(length => length > 0)
+			? new DashArrayGenerator(dashArray, dashOffset)
+			: null
 		this.initGradientLengths()
 	}
 
@@ -119,7 +121,7 @@ export class GradientWidthStroker {
 		let parts = this.cutToDashParts()
 		let paths = parts.map(part => this.generateOne(part.path, part.startLength))
 
-		return CurvePathGroup.fromCurvePaths(paths)!
+		return CurvePathGroup.fromCurvePaths(paths) ?? new CurvePathGroup()
 	}
 
 	/** Cut to several parts when setting dash array. */
@@ -130,11 +132,27 @@ export class GradientWidthStroker {
 
 		for (let dashItem of this.dashArrayGenerator!.iterate()) {
 			let strokeWidth = this.getStrokeWidthAtLength(currentLength)
+
+			// A zero-width tip cannot advance in local stroke units. Use the mean width to start.
+			if (currentLength === 0 && strokeWidth === 0) {
+				strokeWidth = (this.startWidth + this.endWidth) / 2
+			}
+
 			let startLength = currentLength + dashItem.empty * strokeWidth
 			let endLength = currentLength + (dashItem.empty + dashItem.solid) * strokeWidth
 			let startU = startLength / totalLength
 
-			if (startU >= 1) {
+			if (startU >= 1 || !(strokeWidth > 0)) {
+				break
+			}
+
+			// Skip zero-length solids and stop once a taper no longer advances along the path.
+			if (dashItem.solid === 0) {
+				currentLength = endLength
+				continue
+			}
+
+			if (endLength <= currentLength) {
 				break
 			}
 

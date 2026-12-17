@@ -5,6 +5,35 @@ import {CurvePath, LineCurve, reshapeCurvePath} from '../../../src'
 
 describe('Test CurvePath reshape', () => {
 
+	test('each stage operates on the preceding partial and smoothed path', () => {
+		let path = new CurvePath()
+		path.moveTo(0, 0)
+		path.lineTo(10, 0)
+		path.lineTo(10, 10)
+		let {continuous, result} = reshapeCurvePath(path, 1, {}, {
+			partial: [0, 0.75],
+			smooth: {radius: 1},
+			gradientStroking: {startWidth: 2, endWidth: 1},
+		})
+
+		expect(continuous.endPoint.y).toBeCloseTo(5)
+		expect(continuous.toSVGPathD()).toContain('C')
+		expect(result).toBeInstanceOf(CurvePath)
+		expect((result as CurvePath).getBox()!.height).toBeLessThan(8)
+		expect(path.endPoint.y).toBe(10)
+	})
+
+	test('dashed tapers can start at zero width or lie entirely inside a gap', () => {
+		let path = new CurvePath()
+		path.moveTo(0, 0)
+		path.lineTo(10, 0)
+		let gradientStroking = {startWidth: 0, endWidth: 2}
+		let dashed = reshapeCurvePath(path, 1, {dashArray: [1, 1]}, {gradientStroking})
+		expect(dashed.result.toSVGPathD()).toContain('M')
+		let gap = reshapeCurvePath(path, 1, {dashArray: [1, 20], dashOffset: 2}, {gradientStroking})
+		expect(gap.result.toSVGPathD()).toBe('')
+	})
+
 	test('Reshape CurvePath', () => {
 		let path = new CurvePath()
 		path.addCurve(new LineCurve(new Point(0, 0), new Point(1, 0)))

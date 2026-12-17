@@ -1,2 +1,5 @@
+export * from './core'
+export * from './elements'
+export * from './font-text'
 export * from './geometry'
 export * from './math'

@@ -1,0 +1,196 @@
+import type {PaintElement} from './nodes/element'
+import type {PaintGroup} from './nodes/group'
+import type {PaintScene} from './scene'
+
+
+/** Keep detached mask and pattern trees identifiable without adding fields to every node. */
+const CONTENT_OWNERS = new WeakMap<PaintElement, PaintResource>()
+
+
+/** A shared paint input, independent of the main scene's layout and drawing order. */
+export abstract class PaintResource {
+
+	/** A consumer may use the same resource for both fill and stroke. */
+	private users = new Map<PaintElement, number>()
+
+	/** Revision of the data used to create renderer-specific resources. */
+	private revision = 0
+
+	/** Optional root owned by a mask or pattern. */
+	readonly content: PaintGroup | null = null
+
+	/** Renderer caches can compare this revision to their last successful build. */
+	get version() {
+		return this.revision
+	}
+
+	/** Whether content is still measuring or updating. */
+	get pending(): boolean {
+		return false
+	}
+
+	/** @internal Connect a reference when its owner enters a scene. */
+	$use(element: PaintElement) {
+		let count = this.users.get(element) ?? 0
+		this.users.set(element, count + 1)
+		if (this.users.size === 1 && count === 0) {
+			this.onFirstUse()
+		}
+
+		if (this.pending) {
+			element.scene?.updater.waitFor(this)
+		}
+	}
+
+	/** @internal Disconnect only the removed reference. */
+	$release(element: PaintElement) {
+		let count = this.users.get(element)
+		if (count === 1) {
+			this.users.delete(element)
+			if (!this.users.size) {
+				this.onLastUse()
+			}
+		}
+		else if (count) {
+			this.users.set(element, count - 1)
+		}
+	}
+
+	/** Connect any dependent content on demand. */
+	protected onFirstUse() {}
+
+	/** Suspend dependent content when no scene needs it. */
+	protected onLastUse() {}
+
+	/** Mark just the dependent graphics or groups in each attached scene. */
+	invalidate() {
+		this.revision++
+		for (let element of this.users.keys()) {
+			if (this.pending) {
+				element.scene?.updater.waitFor(this)
+			}
+
+			element.invalidatePaint()
+		}
+	}
+
+	/** Propagate failures from nested component and layout work to the outer frame. */
+	protected fail(error: unknown) {
+		let scenes = new Set<PaintScene>()
+		for (let element of this.users.keys()) {
+			if (element.scene) {
+				scenes.add(element.scene)
+			}
+		}
+
+		for (let scene of scenes) {
+			scene.updater.componentFailed(error)
+		}
+	}
+
+	/** Mark content before any detached children can be inserted. */
+	protected own(root: PaintGroup) {
+		CONTENT_OWNERS.set(root, this)
+	}
+
+	/** @internal Only the resource's private scene can mount its content root. */
+	$canMount(_parent: PaintGroup): boolean {
+		return false
+	}
+}
+
+
+/** Validate before either a reference assignment or a subtree move mutates the graph. */
+export function checkResourceCycle(parent: PaintElement, child: PaintElement | PaintResource) {
+	if (!(child instanceof PaintResource)) {
+		let owner = CONTENT_OWNERS.get(child)
+		if (owner && (!parent.isGroup() || !owner.$canMount(parent))) {
+			throw new Error('Resource content cannot be mounted in another tree.')
+		}
+
+		if (!child.isGroup() && !child.$resources) {
+			return
+		}
+	}
+	else if (!child.content) {
+		return
+	}
+
+	for (let node: PaintElement | null = parent; node; node = node.parent) {
+		let owner = CONTENT_OWNERS.get(node)
+		if (owner && reaches(child, owner, new Set())) {
+			throw new Error('Cyclic paint resource reference.')
+		}
+	}
+}
+
+
+/** Follow each shared resource at most once while looking for a cycle. */
+function reaches(node: PaintElement | PaintResource, target: PaintResource, seen: Set<PaintResource>): boolean {
+	if (node instanceof PaintResource) {
+		if (node === target) {
+			return true
+		}
+		if (!node.content || seen.has(node)) {
+			return false
+		}
+
+		seen.add(node)
+		return reaches(node.content, target, seen)
+	}
+
+	if (node.$resources) {
+		for (let resource of node.$resources.values()) {
+			if (reaches(resource, target, seen)) {
+				return true
+			}
+		}
+	}
+
+	return node.isGroup() && node.children.some(child => reaches(child, target, seen))
+}
+
+
+/** One cache per renderer, so native objects never travel between drawing targets. */
+export class PaintResourceCache<T> {
+
+	/** Most recent native value for each resource used by this target. */
+	private entries = new Map<PaintResource, {version: number, value: T}>()
+
+	/** Optional release hook for native handles. */
+	private release?: (value: T) => void
+
+	constructor(release?: (value: T) => void) {
+		this.release = release
+	}
+
+	/** Build only on first use or when the resource changes. */
+	get<R extends PaintResource>(resource: R, create: (resource: R) => T): T {
+		let cached = this.entries.get(resource)
+		if (cached?.version === resource.version) {
+			return cached.value
+		}
+
+		let version = resource.version
+		let value = create(resource)
+		this.delete(resource)
+		this.entries.set(resource, {version, value})
+		return value
+	}
+
+	/** Release a resource no longer used by this target. */
+	delete(resource: PaintResource) {
+		let entry = this.entries.get(resource)
+		if (entry) {
+			this.entries.delete(resource)
+			this.release?.(entry.value)
+		}
+	}
+
+	/** Release all native objects during renderer cleanup. */
+	clear() {
+		for (let resource of this.entries.keys()) {
+			this.delete(resource)
+		}
+	}
+}

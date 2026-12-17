@@ -14,8 +14,9 @@
 	"scripts": {
 		"build": "luc -e",
 		"watch": "luc -e -w",
-		"test": "vitest run",
-		"test:types": "tsc -p tests --noEmit"
+		"build-test": "cd tests/core && luc -e",
+		"test": "npm run build && npm run build-test && vitest run",
+		"test:types": "npm run build && tsc -p tests --noEmit"
 	},
 	"dependencies": {
 		"ff-kit": "^2.1.0",
@@ -28,6 +29,9 @@
 	"files": [
 		"out/index.js",
 		"out/index.d.ts",
+		"out/core",
+		"out/elements",
+		"out/font-text",
 		"out/geometry",
 		"out/math"
 	]
