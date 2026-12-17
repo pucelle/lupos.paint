@@ -1,6 +1,6 @@
 import {applyMixins, Box, Matrix, MatrixLike, ObjectUtils, Point} from 'ff-kit'
 import {EventFirer} from 'lupos'
-import {connectPaintEvents} from '../../template/event'
+import {connectPaintBindings, disconnectPaintBindings} from '../../template/event'
 import type {ClipPath} from '../../elements/clip-path'
 import type {Mask} from '../../elements/mask'
 import {LayoutOptions, snapshotLayoutOptions} from '../layout-options'
@@ -71,7 +71,7 @@ export abstract class PaintElement<E = any> extends EventFirer<E> {
 
 	/** Newly mounted elements need their initial geometry and inherited properties. */
 	protected onAttach() {
-		connectPaintEvents(this)
+		connectPaintBindings(this)
 
 		if (this.$resources) {
 			for (let resource of this.$resources.values()) {
@@ -86,6 +86,8 @@ export abstract class PaintElement<E = any> extends EventFirer<E> {
 
 	/** Stop pending work while the old scene is still available. */
 	protected onDetach() {
+		disconnectPaintBindings(this)
+
 		if (this.$resources) {
 			for (let resource of this.$resources.values()) {
 				resource.$release(this)

@@ -5,6 +5,10 @@ import type {PaintTemplateResult} from './template'
 import {PaintTemplateSlot} from './template-slot'
 
 
+/** Consecutive runs preserve the evaluation order of interleaved named and default children. */
+export type PaintProjectionInput = PaintTemplateResult | readonly (readonly [string, PaintTemplateResult])[]
+
+
 /** Caller-owned content, instantiated only when the receiving component uses it. */
 export class PaintProjection {
 
@@ -14,14 +18,14 @@ export class PaintProjection {
 	/** A transparent dynamic layout receives real children before attachment. */
 	private direct?: PaintSlotRange
 
-	/** Retain a single set of nodes when the receiving component changes wrappers. */
-	private content = new PaintTemplateSlot()
+	/** Each supplied name owns its own retained range and caller context. */
+	private slots = new Map<string, PaintTemplateSlot>()
 
-	/** Last result supplied by the caller, including its lexical event receiver. */
-	private result!: PaintTemplateResult
+	/** Inputs are evaluated by the caller and materialized only for used names. */
+	private results = new Map<string, PaintTemplateResult[]>()
 
 	/** Reuse the last collected roots across receiver-only updates. */
-	private nodes: PaintNode[] | null = null
+	private nodes = new Map<string, PaintNode[]>()
 
 	constructor(target: PaintGroup) {
 		this.retarget(target)
@@ -44,31 +48,73 @@ export class PaintProjection {
 	}
 
 	/** Parent inputs arrive before first connection or schedule one receiver update. */
-	update(result: PaintTemplateResult) {
-		this.result = result
-		this.nodes = null
+	update(result: PaintProjectionInput) {
+		this.nodes.clear()
+		this.results.clear()
+
+		if ('maker' in result) {
+			this.results.set('', [result])
+		}
+		else {
+			for (let [name, item] of result) {
+				let values = this.results.get(name)
+				if (values) {
+					values.push(item)
+				}
+				else {
+					this.results.set(name, [item])
+				}
+			}
+		}
+
 		if (this.direct) {
-			this.direct.replace(this.resolve())
+			let nodes: PaintNode[] = []
+			for (let name of this.results.keys()) {
+				nodes.push(...this.resolve(name)!)
+			}
+			this.direct.replace(nodes)
 		}
 		else if (this.target.isComponent()) {
 			this.target.willUpdate()
 		}
 	}
 
-	/** Resolve outside render tracking so child construction cannot capture caller dependencies. */
-	resolve() {
-		if (!this.nodes) {
-			this.content.update(this.result)
-			this.nodes = []
-			this.content.collect(this.nodes)
-		}
-		return this.nodes
+	/** An explicitly supplied empty template still suppresses its fallback. */
+	has(name: string) {
+		return this.results.has(name)
 	}
 
-	/** Release the supplied template when its caller discards the component tag. */
+	/** Resolve outside render tracking so construction cannot capture caller dependencies. */
+	resolve(name = '') {
+		let results = this.results.get(name)
+		if (!results) {
+			return undefined
+		}
+
+		let nodes = this.nodes.get(name)
+		if (!nodes) {
+			let slot = this.slots.get(name)
+			if (!slot) {
+				slot = new PaintTemplateSlot()
+				this.slots.set(name, slot)
+			}
+
+			slot.update(results.length === 1 ? results[0] : results)
+			nodes = []
+			slot.collect(nodes)
+			this.nodes.set(name, nodes)
+		}
+		return nodes
+	}
+
+	/** Release the supplied templates when their caller discards the component tag. */
 	dispose() {
-		this.content.dispose()
-		this.nodes = null
+		for (let slot of this.slots.values()) {
+			slot.dispose()
+		}
+		this.slots.clear()
+		this.results.clear()
+		this.nodes.clear()
 		if (this.target.isComponent()) {
 			this.target.$projection = null
 		}

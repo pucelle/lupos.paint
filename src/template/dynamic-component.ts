@@ -1,5 +1,5 @@
 import {PaintElement} from '../core/nodes/element'
-import {PaintProjection} from './projection'
+import {PaintProjection, PaintProjectionInput} from './projection'
 import {PaintTemplate, PaintTemplateResult} from './template'
 import type {PaintTemplateSlot} from './template-slot'
 
@@ -29,7 +29,7 @@ export class PaintDynamicComponent {
 	}
 
 	/** Initialize new inputs before mounting and release listeners only after replacement. */
-	update(type: ElementConstructor, result: PaintTemplateResult, children?: PaintTemplateResult) {
+	update(type: ElementConstructor, result: PaintTemplateResult, children?: PaintProjectionInput) {
 		if (this.bindings && this.type === type) {
 			this.bindings.update(result)
 			if (children) {

@@ -231,11 +231,16 @@ export class PaintSceneUpdater {
 		if (!this.completion) {
 			this.completion = Promise.withResolvers<void>()
 
-			// A computed getter or watcher can still invalidate an apparently idle scene.
+			// Give already settled slot promises a chance to enqueue before an idle completion.
 			if (!this.scheduled) {
-				UpdateQueue.whenComplete(() => {
-					if (!this.scheduled) {
-						this.finish()
+				let completion = this.completion
+				queueMicrotask(() => {
+					if (this.completion === completion && !this.scheduled) {
+						UpdateQueue.whenComplete(() => {
+							if (this.completion === completion && !this.scheduled) {
+								this.finish()
+							}
+						})
 					}
 				})
 			}

@@ -1,12 +1,54 @@
 import type {PaintElement} from '../core/nodes/element'
 
 
+/** Templates reconnect event listeners and custom bindings with their target. */
+export interface PaintConnection {
+
+	/** Start observing a live element. */
+	connect(): void
+
+	/** Release connection-scoped state before removal. */
+	disconnect?(): void
+}
+
+
 /** Retain declarative bindings across the element's connection-scoped listener cleanup. */
-const BINDINGS = new WeakMap<PaintElement, Set<PaintEventBinding>>()
+const BINDINGS = new WeakMap<PaintElement, Set<PaintConnection>>()
+
+
+/** Register a part before its element joins a scene. */
+export function registerPaintConnection(element: PaintElement, part: PaintConnection) {
+	let bindings = BINDINGS.get(element)
+	if (!bindings) {
+		BINDINGS.set(element, bindings = new Set())
+	}
+	bindings.add(part)
+
+	if (element.connected && !element.disconnecting) {
+		part.connect()
+	}
+}
+
+
+/** Forget a discarded template even when its former element is retained. */
+export function unregisterPaintConnection(element: PaintElement, part: PaintConnection) {
+	BINDINGS.get(element)?.delete(part)
+}
+
+
+/** Stop bindings before connection-scoped listeners are cleared. */
+export function disconnectPaintBindings(element: PaintElement) {
+	let bindings = BINDINGS.get(element)
+	if (bindings) {
+		for (let binding of bindings) {
+			binding.disconnect?.()
+		}
+	}
+}
 
 
 /** Install handlers before connection hooks can emit events. */
-export function connectPaintEvents(element: PaintElement) {
+export function connectPaintBindings(element: PaintElement) {
 	let bindings = BINDINGS.get(element)
 	if (bindings) {
 		for (let binding of bindings) {
@@ -36,15 +78,7 @@ export class PaintEventBinding {
 		this.name = name
 		this.context = context
 
-		let bindings = BINDINGS.get(element)
-		if (!bindings) {
-			BINDINGS.set(element, bindings = new Set())
-		}
-
-		bindings.add(this)
-		if (element.connected) {
-			this.connect()
-		}
+		registerPaintConnection(element, this)
 	}
 
 	/** Restore one listener on each new connection. */
@@ -60,7 +94,7 @@ export class PaintEventBinding {
 	/** Stop forwarding even if this element is retained elsewhere. */
 	dispose() {
 		this.element.off(this.name, this.forward, this)
-		BINDINGS.get(this.element)?.delete(this)
+		unregisterPaintConnection(this.element, this)
 		this.handler = null
 	}
 }

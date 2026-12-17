@@ -98,7 +98,7 @@ return paint`
 
 ### Default slot
 
-Layouts receive their children directly. A component that renders its own wrapper can place caller-supplied children with a single default `<slot />`. The caller owns the expressions and event handlers. The receiver chooses where the children appear and supplies optional fallback content.
+Layouts receive their children directly. A component that renders its own wrapper can place caller-supplied children with a default `<slot />`. The caller owns the expressions and event handlers. The receiver chooses where the children appear and supplies optional fallback content.
 
 ```ts
 /** Wrap the caller's children in a row. */
@@ -111,6 +111,87 @@ class Panel extends PaintComponent {
 ```
 
 Supply content with `<Panel><Text>${this.name}</Text></Panel>`. A self-closing `<Panel />` evaluates the fallback. Branches, lists and slots add no layout wrappers.
+
+### Named slots
+
+A rendering component can select caller content by static name. Supply `slot="name"` on a direct child element. Put `<slot name="name" />` in the receiver's template. Unmarked children go to the default outlet.
+
+```ts
+class Card extends PaintComponent {
+
+	protected override render() {
+		return paint`
+			<Column>
+				<slot name="title"><Text>Untitled</Text></slot>
+				<slot />
+			</Column>
+		`
+	}
+}
+
+let card = paint`
+	<Card>
+		<Text slot="title">Sales</Text>
+		<Rect .width=${120} .height=${20} />
+	</Card>
+`
+```
+
+Children with the same name retain their source order. Each outlet evaluates its fallback only if that name is absent. Use one active outlet per name. The caller owns the nodes, including their original event context, when a wrapper or dynamic receiver changes.
+
+### Custom bindings
+
+A binding is a class in lexical scope. Its constructor receives the target paint element and the template's receiver. Either trailing argument may be omitted. A binding implements `update` and can optionally implement `connect`, `disconnect` and `dispose`.
+
+```ts
+import {PaintBinding, Rect, paint} from 'lupos.paint'
+
+class resize implements PaintBinding<number> {
+
+	/** Rectangle controlled by this instance. */
+	private target: Rect
+
+	constructor(target: Rect) {
+		this.target = target
+	}
+
+	/** Apply the latest width. */
+	update(width: number) {
+		this.target.width = width
+	}
+}
+
+function bars(width: number, enabled: boolean) {
+	return paint`
+		<Rect :resize=${width} />
+		<Rect ?:resize=${enabled, width} />
+	`
+}
+```
+
+Use comma-separated arguments for a binding that takes several parameters. With `?:name`, the first expression is the guard. Remaining expressions run only when enabled. Disabling disconnects and disposes the instance. A cached subtree disconnects and later reconnects the retained instance. Inputs are applied before the first connection.
+
+### Promise content
+
+Interpolate a promise directly, or provide pending content with `lu:await`.
+
+```ts
+function label(result: Promise<string>) {
+	return paint`
+		<Row>
+			<lu:await ${result}><Text>Loading…</Text></lu:await>
+		</Row>
+	`
+}
+```
+
+The resolved value can be any synchronous paint content, including a template or a list. Plain promises start with an empty range. Replacement and disconnection prevent stale writes. A retained range can apply a settled result on reconnection. An active rejection clears pending content and reports an update error through the scene.
+
+`scene.untilRendered()` waits for queued work so pending content can be displayed. To include outstanding requests, start the render inside `UpdateQueue.runUntilSettled` from `lupos`.
+
+### Content updates
+
+The compiler emits direct text runs for definite strings and numbers. Nullable text, individual nodes, single templates and homogeneous node or template lists can use `PaintSlotContentType` hints. Nullish values remove the range without losing its category. Mixed arrays keep recursive positional reconciliation. Mutating an observed list in place still updates membership. Static primitive inputs can move into initialization. Changing unrelated inputs skips unchanged scalar and node slots.
 
 ### Dynamic constructors and branch state
 
