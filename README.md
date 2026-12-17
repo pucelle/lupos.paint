@@ -103,6 +103,32 @@ path.reshape = {smooth: {radius: 5}}
 - `getPath()` caches geometry. After editing a source curve in place, call `path.invalidateGeometry()`. Replace reshape options and dash arrays to update them.
 - `Path` accepts a `CurvePath` or `CurvePathGroup`. `reshapedPath` applies partial extraction and smoothing. `renderPath` also applies variable-width stroking. A renderer can call `getRenderPath(viewScaling)` for its own scale. Paint a tapered outline with the stroke paint as a fill.
 
+### Curve elements
+
+`Line`, `Polyline`, `Polygon`, `Arc`, `EllipticalArc`, `QuadraticBezier` and `CubicBezier` extend `Path`. Each exposes its generated `path` for reading. Set geometry properties to change it. All seven support empty constructors and share the reshape and stroke settings above.
+
+```ts
+import {Arc, CubicBezier, EllipticalArc, Line, Polygon, Polyline, QuadraticBezier} from 'lupos.paint'
+
+
+let points = [{x: 0, y: 0}, {x: 40, y: 0}, {x: 40, y: 20}]
+let chain = new Polyline(points, 'teal')
+chain.reshape = {smooth: {radius: 4}}
+let triangle = new Polygon(points, 'navy')
+
+let line = new Line(0, 0, 40, 20)
+let arc = new Arc(0, 0, 40, 20, 30)
+arc.largeArcFlag = 0
+let rotated = new EllipticalArc(0, 0, 40, 20, 30, 15, Math.PI / 4)
+let quadratic = new QuadraticBezier(0, 0, 40, 20, 20, 30)
+let cubic = new CubicBezier(0, 0, 40, 20, 10, 30, 30, -10)
+```
+
+- Open curves default to a black stroke and no fill. A polygon closes automatically and defaults to a black fill. Assign a new `points` list or reassign it after editing. Polylines need two vertices and polygons need three.
+- Single segments take `x1, y1, x2, y2` first. Bézier controls follow as `cx, cy` or `cx1, cy1, cx2, cy2`.
+- Arcs take `r` or `rx, ry, xAxisAngle` (radians), then `largeArcFlag` and `clockwiseFlag`. Both flags default to `1`, matching `CurvePath`. Coincident endpoints produce no segment. Nonpositive radii produce a line. Small radii expand proportionally to reach both endpoints.
+- Partial paths and smoothing reuse the original geometry. Variable-width stroking requires an open path.
+
 ### Images and text
 
 ```ts

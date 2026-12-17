@@ -45,8 +45,8 @@ export class CurvePath {
 		return path
 	}
 
-	/** Make a polygon by points. */
-	static fromPoints(points: Point[], closeIt: boolean = false): CurvePath | null {
+	/** Connect the supplied points in order without modifying the input list. */
+	static fromPoints(points: readonly Point[], closeIt: boolean = false): CurvePath | null {
 		if (points.length < 2) {
 			return null
 		}

@@ -82,6 +82,8 @@ describe('Curve elements', () => {
 		expect(source.getLength()).toBe(7)
 		vertices[1].x = 7
 		expect(chain.points[1].x).toBe(4)
+		expect(Object.isFrozen(chain.points)).toBe(true)
+		expect(Object.isFrozen(chain.points[1])).toBe(true)
 		chain.points = [{x: 0, y: 0}, {x: 4, y: 0}, {x: 4, y: 3}]
 		await scene.untilRendered()
 		expect(chain.path).toBe(source)

@@ -11,7 +11,7 @@ export abstract class PointPath extends GeneratedPath {
 	private readonly closed: boolean
 
 	/** Own a snapshot so callers can edit and reassign their original array. */
-	private vertices: readonly Readonly<Coord>[] = []
+	private vertices: readonly Point[] = Object.freeze([])
 
 	constructor(points: readonly Coord[], closed: boolean, fill: PaintSource, stroke: PaintSource) {
 		super(fill, stroke)
@@ -20,7 +20,7 @@ export abstract class PointPath extends GeneratedPath {
 	}
 
 	/** Vertices in local coordinates. Equal replacements preserve the cached path. */
-	get points() {
+	get points(): readonly Readonly<Coord>[] {
 		return this.vertices
 	}
 
@@ -30,7 +30,7 @@ export abstract class PointPath extends GeneratedPath {
 			return
 		}
 
-		this.vertices = Object.freeze(value.map(({x, y}) => Object.freeze({x, y})))
+		this.vertices = Object.freeze(value.map(point => Object.freeze(Point.from(point))))
 		this.invalidateSource()
 	}
 
@@ -40,7 +40,7 @@ export abstract class PointPath extends GeneratedPath {
 			return new CurvePath()
 		}
 
-		return CurvePath.fromPoints(this.vertices.map(Point.from), this.closed)!
+		return CurvePath.fromPoints(this.vertices, this.closed)!
 	}
 }
 
