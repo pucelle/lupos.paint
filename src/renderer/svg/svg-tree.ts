@@ -1,3 +1,5 @@
+import {eligible} from '../interaction/dispatch'
+import {createSVG, setAttribute} from './helpers/attributes'
 import {Box, Matrix} from 'ff-kit'
 import {EditType, getEditRecord} from 'lupos'
 import {PaintDirty, PaintElement, PaintGroup, PaintScene} from '../../core'
@@ -35,6 +37,97 @@ export class SVGTree {
 	constructor(host: SVGElement, resources: SVGResources) {
 		this.host = host
 		this.resources = resources
+	}
+
+	/** Reverse lookup includes text spans, image layers and native hit rectangles. */
+	private owners = new WeakMap<Element, PaintElement>()
+
+	/** Transparent local bounds beneath ordinary group children. */
+	private areas = new Map<PaintGroup, SVGElement>()
+
+	/** Descendants may explicitly override inherited SVG pointer-events. */
+	private blocked = new WeakSet<PaintGroup>()
+
+	/** Walk only native descendants of the managed drawing layer. */
+	resolve(target: EventTarget | null) {
+		let el = target as Element | null
+
+		while (el && el !== this.host) {
+			let owner = this.owners.get(el)
+			if (owner) {
+				return owner
+			}
+			el = el.parentElement
+		}
+
+		return null
+	}
+
+	/** Match native picking to logical eligibility without querying shape geometry. */
+	private updateInput(node: PaintElement, el: SVGElement) {
+		let enabled = eligible(node, true)
+		let mode = node.hitTestMode
+		let value: string | null = null
+		if (node.isGroup()) {
+			let area = this.areas.get(node)
+			let box = node.layoutBox
+
+			if (enabled && mode === 'bounds' && box) {
+				if (!area) {
+					area = createSVG(el, 'rect')
+					this.areas.set(node, area)
+					setAttribute(area, 'fill', 'transparent')
+					setAttribute(area, 'pointer-events', 'all')
+					el.insertBefore(area, el.firstChild)
+				}
+				
+				for (let key of ['x', 'y', 'width', 'height'] as const) {
+					setAttribute(area, key, box[key])
+				}
+			}
+			else if (area) {
+				area.remove()
+				this.areas.delete(node)
+			}
+
+			if (this.blocked.has(node) === enabled) {
+				if (enabled) {
+					this.blocked.delete(node)
+				}
+				else {
+					this.blocked.add(node)
+				}
+				for (let child of node.children) {
+					let native = this.elements.get(child)
+					if (native) {
+						this.updateInput(child, native)
+					}
+				}
+			}
+		}
+		else if (mode === 'bounds') {
+			value = 'bounding-box'
+		}
+		else if (mode !== 'auto') {
+			if (!node.isShape()) {
+				value = 'none'
+			}
+			else {
+				value = mode === 'stroke' && isTapered(node) ? 'fill' : mode
+			}
+		}
+		else if (node.isShape()) {
+			let tapered = isTapered(node)
+			let fill = tapered ? node.strokeOpacity : node.fillOpacity
+
+			if (fill <= 0 || node.strokeOpacity <= 0) {
+				let inside = fill > 0 && node.fill && node.fill !== 'none'
+				let edge = !tapered && node.strokeOpacity > 0 && node.stroke && node.stroke !== 'none'
+				value = inside ? 'visibleFill' : edge ? 'visibleStroke' : 'none'
+			}
+		}
+
+		setAttribute(el, 'pointer-events', enabled ? value : 'none')
 	}
 
 	/** Query an existing native handle without creating one. */
@@ -135,6 +228,7 @@ export class SVGTree {
 			if (!el) {
 				el = createElement(this.host, node, this.simplified)
 				this.elements.set(node, el)
+				this.owners.set(el, node)
 
 				flags = PaintDirty.All
 
@@ -170,6 +264,7 @@ export class SVGTree {
 
 			if (flags) {
 				updateElement(el, node, flags, this.resources, this.view, this.simplified)
+				this.updateInput(node, el)
 			}
 		}
 
@@ -186,7 +281,8 @@ export class SVGTree {
 		}
 
 		let previous = Array.from(parent.children)
-		let next: Element[] = []
+		let area = this.areas.get(group)
+		let next: Element[] = area ? [area] : []
 
 		for (let child of group.children) {
 			let el = this.elements.get(child)
@@ -215,6 +311,13 @@ export class SVGTree {
 			el.remove()
 
 			this.elements.delete(node)
+			this.owners.delete(el)
+
+			if (node.isGroup()) {
+				this.areas.delete(node)
+				this.blocked.delete(node)
+			}
+
 			this.resources.release(el)
 
 			if (node.isPath()) {

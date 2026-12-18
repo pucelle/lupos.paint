@@ -28,6 +28,9 @@ export enum PaintDirty {
 	/** The rendered path changed without affecting intrinsic measurement. */
 	RenderGeometry = 1 << 7,
 
+	/** Hit eligibility and cursor changes without painting. */
+	Interaction = 1 << 8,
+
 	/** A newly mounted node or a renderer's first view of the scene. */
-	All = Structure | Geometry | Style | Transform | Opacity | Layout | Visibility | RenderGeometry,
+	All = Structure | Geometry | Style | Transform | Opacity | Layout | Visibility | RenderGeometry | Interaction,
 }

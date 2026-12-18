@@ -1,8 +1,10 @@
-import type {PaintScene} from '../../core'
+import {Box, Coord, Point} from 'ff-kit'
+import {PaintDirty, PaintScene} from '../../core'
 import {ViewDirty} from '../view-dirty'
 import {PaintViewRenderer, PaintViewRendererOptions} from '../view-renderer'
 import {CanvasExportOptions, exportCanvas} from './canvas-export'
 import {CanvasPainter} from './canvas-painter'
+import {CanvasHitTester} from './helpers/hit-tester'
 import {CanvasSurface} from './helpers/surface'
 import {CanvasSurfacePool} from './helpers/surface-pool'
 
@@ -51,6 +53,55 @@ export class CanvasRenderer extends PaintViewRenderer<HTMLCanvasElement> {
 		this.painter = new CanvasPainter(this.pool)
 	}
 
+	/** Created on the first query, even for a non-interactive canvas. */
+	private tester?: CanvasHitTester
+
+	/** Convert the CSS content box without applying backing-store pixel scaling. */
+	private contentBox() {
+		let rect = this.el.getBoundingClientRect()
+		let style = this.el.ownerDocument.defaultView!.getComputedStyle(this.el)
+		let sx = rect.width / this.el.offsetWidth
+		let sy = rect.height / this.el.offsetHeight
+		let left = parseFloat(style.paddingLeft) || 0
+		let top = parseFloat(style.paddingTop) || 0
+
+		return new Box(
+			rect.left + (this.el.clientLeft + left) * sx,
+			rect.top + (this.el.clientTop + top) * sy,
+			(this.el.clientWidth - left - (parseFloat(style.paddingRight) || 0)) * sx,
+			(this.el.clientHeight - top - (parseFloat(style.paddingBottom) || 0)) * sy
+		)
+	}
+
+	/** Client pixels to logical canvas units. */
+	clientToView(point: Coord) {
+		let box = this.contentBox()
+		if (!box.width || !box.height) {
+			return null
+		}
+		return new Point((point.x - box.x) * this.width / box.width, (point.y - box.y) * this.height / box.height)
+	}
+
+	/** Logical canvas units to client pixels. */
+	viewToClient(point: Coord) {
+		let box = this.contentBox()
+		if (!box.width || !box.height || !this.width || !this.height) {
+			return null
+		}
+		
+		return new Point(box.x + point.x * box.width / this.width, box.y + point.y * box.height / this.height)
+	}
+
+	/** Query live geometry after layout, without touching the destination bitmap. */
+	hitTest(point: Coord) {
+		if (!this.$readyForInput || !this.localBox.containsPoint(new Point(point.x, point.y))) {
+			return null
+		}
+
+		this.tester ??= new CanvasHitTester(this, this.painter.resources)
+		return this.tester.hit(this.scene!.root, this.viewport.viewToScene(point), this.simplifyDetails)
+	}
+
 	/** Changing resolution leaves logical dimensions and pointer coordinates intact. */
 	get pixelRatio() {
 		return this.ratio
@@ -89,11 +140,29 @@ export class CanvasRenderer extends PaintViewRenderer<HTMLCanvasElement> {
 			this.surface.resize(Math.ceil(this.width * this.ratio), Math.ceil(this.height * this.ratio))
 		}
 
+		this.tester?.update(scene, this)
+
+		if (!changes && !scene.removedNodes.size && scene.dirtyNodes.size
+			&& this.onlyInteractionChanged(scene)) {
+			return
+		}
+
 		this.painter.render(this.surface, scene, this, changes)
+	}
+
+	/** Do not repaint when only hit eligibility or a cursor changed. */
+	private onlyInteractionChanged(scene: PaintScene) {
+		for (let flags of scene.dirtyNodes.values()) {
+			if (flags & ~PaintDirty.Interaction) {
+				return false
+			}
+		}
+		return true
 	}
 
 	/** Detaching releases cached pixels without destroying the caller's host. */
 	protected reset() {
+		this.tester = undefined
 		this.painter.clear()
 		this.pool.clear()
 		this.surface.context.clearRect(0, 0, this.el.width, this.el.height)

@@ -4,7 +4,7 @@ import {PaintElement} from './element'
 
 
 /** A drawable leaf. Each renderer reads its properties directly after layout. */
-export abstract class PaintGraphic<E = any> extends PaintElement<E> {
+export abstract class PaintGraphic<E = {}> extends PaintElement<E> {
 
 	static {
 		this.defineElementType(PaintElementType.None, PaintElementFlags.Graphic)

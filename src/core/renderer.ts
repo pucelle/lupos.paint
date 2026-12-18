@@ -17,6 +17,9 @@ export interface PaintRenderer {
 	/** Bind a renderer that can request its own frames, even before the first draw. */
 	attach?(scene: PaintScene): void
 
+	/** @internal Stop input against a held presentation. */
+	$deferInput?(): void
+
 	/** Iterate scene.walkElements() for a full draw or process dirtyNodes and removedNodes. */
 	render(scene: PaintScene): void
 

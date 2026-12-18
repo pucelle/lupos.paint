@@ -6,6 +6,13 @@ import {getGraphicBounds} from './bounding-box'
 /** Cache scene-space subtree extents for fitting or raster damage, including offscreen graphics. */
 export class FitBounds {
 
+	/** Optional hit-only extents never affect exports or raster damage. */
+	private interaction: boolean
+
+	constructor(interaction = false) {
+		this.interaction = interaction
+	}
+
 	/** A null entry represents a measured, empty subtree. */
 	private boxes = new WeakMap<PaintElement, Box | null>()
 
@@ -38,7 +45,7 @@ export class FitBounds {
 
 					this.boxes.set(node, box)
 				}
-				else if (flags & PaintDirty.Structure) {
+				else if (this.interaction || flags & PaintDirty.Structure) {
 					this.boxes.delete(node)
 				}
 				else {
@@ -67,6 +74,16 @@ export class FitBounds {
 		}
 
 		let box = getGraphicBounds(node, this.view)
+		if (this.interaction && node.localBox) {
+			let local = node.localBox
+
+			if (node.hitTestMode === 'stroke' && node.isShape()) {
+				local = local.expand(node.strokeWidth * Math.max(2, node.strokeMiterLimit) / 2)
+			}
+
+			let area = node.worldTransform.transformBox(local)
+			box = box ? box.unionSelf(area) : area
+		}
 		
 		if (this.view && node.isTextBlock()) {
 			for (let line of node.lines) {
@@ -99,7 +116,10 @@ export class FitBounds {
 			return box
 		}
 
-		box = null
+		box = this.interaction && node.hitTestMode === 'bounds' && node.layoutBox
+			? node.worldTransform.transformBox(node.layoutBox)
+			: null
+			
 		if (node.isGroup()) {
 			for (let child of node.children) {
 				let extent = this.collect(child)

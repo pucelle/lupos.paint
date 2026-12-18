@@ -33,6 +33,7 @@
 		"out/index.js",
 		"out/index.d.ts",
 		"out/core",
+		"out/events",
 		"out/template",
 		"out/blocks",
 		"out/bindings",

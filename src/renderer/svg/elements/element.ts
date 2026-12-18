@@ -60,8 +60,9 @@ export function updateElement(
 		resources.update(el, node)
 		setAttribute(el, 'clip-path', resources.reference(node.clipPath))
 		setAttribute(el, 'mask', resources.reference(node.mask))
+	}
+	if (flags & PaintDirty.Interaction) {
 		setAttribute(el, 'cursor', node.cursor === 'auto' ? null : node.cursor)
-		setAttribute(el, 'pointer-events', node.disabled ? 'none' : null)
 	}
 
 	if (node.isShape()) {

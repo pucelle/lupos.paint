@@ -37,6 +37,7 @@ const PAGE = `<!doctype html>
 	try {
 		await import('/test/svg.mjs')
 		await import('/test/canvas.mjs')
+		await import('/test/interaction.mjs')
 		${process.argv.includes('--benchmark') ? "await import('/test/benchmark.mjs')" : ''}
 		await fetch('/result', {method: 'POST', body: 'passed'})
 	}
@@ -57,6 +58,17 @@ async function run() {
 		let url = request.url
 		if (url === '/') {
 			response.writeHead(200, {'Content-Type': 'text/html'}).end(PAGE)
+		}
+		else if (url === '/drag' && request.method === 'POST'
+			&& request.headers.origin === 'http://' + request.headers.host) {
+			try {
+				await dragOutside(browser, request.headers.origin + '/')
+				response.end()
+			}
+			catch (error) {
+				result.reject(error)
+				response.end()
+			}
 		}
 		else if ((url === '/result' || url === '/metrics' && process.argv.includes('--benchmark'))
 			&& request.method === 'POST' && request.headers.origin === 'http://' + request.headers.host) {
@@ -91,13 +103,14 @@ async function run() {
 
 		browser = spawn(BROWSER, [
 			'--headless',
+			'--remote-debugging-pipe',
 			'--disable-gpu',
 			'--disable-background-networking',
 			'--no-first-run',
 			'--no-default-browser-check',
 			'--user-data-dir=' + profile,
 			'http://127.0.0.1:' + server.address().port,
-		], {windowsHide: true, stdio: 'ignore'})
+		], {windowsHide: true, stdio: ['ignore', 'ignore', 'ignore', 'pipe', 'pipe']})
 		browser.once('error', result.reject)
 		browser.once('exit', code => result.reject(new Error('Browser exited early with code ' + code)))
 		timer = setTimeout(() => result.reject(new Error('SVG browser test timed out')), process.argv.includes('--benchmark') ? 120000 : 30000)
@@ -111,6 +124,60 @@ async function run() {
 		server.closeAllConnections()
 		await rm(profile, {recursive: true, force: true, maxRetries: 8, retryDelay: 200})
 	}
+}
+
+
+/** Send trusted pointer input to this isolated headless fixture through Chromium's private pipe. */
+async function dragOutside(browser, url) {
+	let pending = new Map()
+	let serial = 0
+	let buffer = ''
+
+	/** Read null-delimited DevTools protocol responses. */
+	function read(chunk) {
+		buffer += chunk
+		let end
+		while ((end = buffer.indexOf('\0')) >= 0) {
+			let message = JSON.parse(buffer.slice(0, end))
+			buffer = buffer.slice(end + 1)
+			let waiter = pending.get(message.id)
+			if (waiter) {
+				pending.delete(message.id)
+				if (message.error) {
+					waiter.reject(new Error(message.error.message))
+				}
+				else {
+					waiter.resolve(message.result)
+				}
+			}
+		}
+	}
+
+	/** Match each response to its command, ignoring protocol notifications. */
+	function command(method, params, sessionId) {
+		let id = ++serial
+		let waiter = Promise.withResolvers()
+		pending.set(id, waiter)
+		browser.stdio[3].write(JSON.stringify({id, method, params, sessionId}) + '\0')
+		return waiter.promise
+	}
+
+	browser.stdio[4].setEncoding('utf8').on('data', read)
+	let {targetInfos} = await command('Target.getTargets')
+	let target = targetInfos.find(item => item.url === url)
+	let {sessionId} = await command('Target.attachToTarget', {targetId: target.targetId, flatten: true})
+	for (let y of [30, 160]) {
+		for (let [type, x, buttons] of [
+			['mouseMoved', 30, 0],
+			['mousePressed', 30, 1],
+			['mouseMoved', 320, 1],
+			['mouseReleased', 320, 0],
+		]) {
+			await command('Input.dispatchMouseEvent', {type, x, y, buttons, button: 'left', clickCount: 1}, sessionId)
+		}
+	}
+	await command('Target.detachFromTarget', {sessionId})
+	browser.stdio[4].off('data', read)
 }
 
 

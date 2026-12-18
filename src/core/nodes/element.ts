@@ -1,3 +1,4 @@
+import type {PaintHitTestMode, PaintInteractEvents} from '../../events'
 import {PaintElementFlags, PaintElementType} from '../paint-types'
 import type {Circle, Ellipse, Image, Path, Rect, Shape, TextBlock} from '../../elements'
 import {PaintTransitionState, TransitionFrame} from '../../transitions/transition-state'
@@ -23,11 +24,11 @@ export interface PaintTransitionEvents {
 
 
 /** Share the structural operations of PaintNode with comments. */
-export interface PaintElement<E = any> extends PaintNode {}
+export interface PaintElement<E = {}> extends PaintNode {}
 
 
 /** An element participates in measurement, placement and scene presentation. */
-export abstract class PaintElement<E = any> extends EventFirer<E & PaintTransitionEvents> {
+export abstract class PaintElement<E = {}> extends EventFirer<E & PaintTransitionEvents & PaintInteractEvents> {
 
 	/** Built-in representation used for exact renderer dispatch. */
 	get elementType(): PaintElementType {
@@ -296,7 +297,21 @@ export abstract class PaintElement<E = any> extends EventFirer<E & PaintTransiti
 	set disabled(value: boolean) {
 		if (this._disabled !== value) {
 			this._disabled = value
-			this.invalidatePaint()
+			this.invalidate(PaintDirty.Interaction)
+		}
+	}
+
+	/** Select the hit geometry without changing the drawing. */
+	private _hitTestMode: PaintHitTestMode = 'auto'
+
+	get hitTestMode() {
+		return this._hitTestMode
+	}
+
+	set hitTestMode(value: PaintHitTestMode) {
+		if (this._hitTestMode !== value) {
+			this._hitTestMode = value
+			this.invalidate(PaintDirty.Interaction)
 		}
 	}
 
@@ -310,7 +325,7 @@ export abstract class PaintElement<E = any> extends EventFirer<E & PaintTransiti
 	set cursor(value: string) {
 		if (this._cursor !== value) {
 			this._cursor = value
-			this.invalidatePaint()
+			this.invalidate(PaintDirty.Interaction)
 		}
 	}
 

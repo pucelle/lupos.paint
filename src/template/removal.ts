@@ -1,3 +1,4 @@
+import {PaintDirty} from '../core/dirty'
 import {disconnectParts, getTemplatePartParameter, DIRECT_PART_CHANGE, UpdateQueue} from 'lupos'
 import {paintParts} from '../bindings/connection'
 import type {PaintNode} from '../core/nodes/node'
@@ -16,6 +17,8 @@ export function isLeaving(node: PaintNode) {
 /** Reactivate the same instance, including its original binding objects. */
 export function resumePaintNode(node: PaintNode) {
 	if (LEAVING.delete(node) && node.connected && node.isElement()) {
+		node.invalidate(PaintDirty.Interaction)
+		
 		for (let [part, position] of paintParts(node)) {
 			part.afterConnectCallback(getTemplatePartParameter(DIRECT_PART_CHANGE, position))
 		}
@@ -52,6 +55,7 @@ export function removePaintNode(node: PaintNode): Promise<void> | void {
 
 			pending = wait.finally(finish)
 			LEAVING.set(node, pending)
+			node.invalidate(PaintDirty.Interaction)
 			scene.transitions.$waitForRemoval(pending)
 			return pending
 		}

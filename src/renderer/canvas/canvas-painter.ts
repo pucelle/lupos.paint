@@ -43,7 +43,7 @@ export class CanvasPainter {
 	private pool: CanvasSurfacePool
 
 	/** Each resource scene has its own native dependencies. */
-	private resources = new CanvasResources((surface, root, view) => {
+	readonly resources = new CanvasResources((surface, root, view) => {
 		let painter = new CanvasPainter(this.pool)
 		try {
 			painter.snapshot(surface, root, view)

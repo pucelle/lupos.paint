@@ -1,5 +1,6 @@
-import {Box, ResizeWatcher} from 'ff-kit'
-import type {LayoutSpacing, PaintRenderer, PaintScene} from '../core'
+import {PaintInteraction} from './interaction/interaction'
+import {Box, Coord, Point, ResizeWatcher} from 'ff-kit'
+import type {LayoutSpacing, PaintElement, PaintRenderer, PaintScene} from '../core'
 import type {PaintExportOptions} from './export-options'
 import {FitBounds} from './helpers/fit-bounds'
 import {fitContentBounds} from './helpers/export-bounds'
@@ -9,6 +10,9 @@ import {PaintViewport} from './viewport'
 
 /** Presentation options local to one visual target. */
 export interface PaintViewRendererOptions {
+
+	/** Delegate native input on this host. */
+	interactable?: boolean
 
 	/** Logical width, independent of bitmap resolution. */
 	width?: number
@@ -104,6 +108,7 @@ export abstract class PaintViewRenderer<E extends ViewHost = ViewHost> implement
 		this.simplified = options.simplifyDetails ?? false
 		this.fitting = options.fitContent ?? false
 		this.padding = options.padding ?? 0
+		this.enabled = options.interactable ?? false
 
 		let width = options.width ?? (Number(el.getAttribute('width')) || el.clientWidth)
 		let height = options.height ?? (Number(el.getAttribute('height')) || el.clientHeight)
@@ -113,6 +118,89 @@ export abstract class PaintViewRenderer<E extends ViewHost = ViewHost> implement
 			this.managedSize = true
 			this.viewport.$resize(width, height)
 		}
+	}
+
+	/** Enable native delegation independently of manual hit testing. */
+	private enabled: boolean
+
+	/** Active root connection for this view only. */
+	private input?: PaintInteraction
+
+	/** A deferred or failed frame cannot safely resolve live targets. */
+	private ready = false
+
+	get interactable() {
+		return this.enabled
+	}
+
+	set interactable(value: boolean) {
+		this.enabled = value
+		this.connectInput()
+	}
+
+	/** Bind only once, including reattachment to a different scene. */
+	private connectInput() {
+		if (this.owner && this.enabled) {
+			this.input ??= new PaintInteraction(this)
+		}
+		else {
+			this.input?.disconnect()
+			this.input = undefined
+		}
+	}
+
+	/** @internal Suspend input until this view presents the latest scene. */
+	$deferInput() {
+		if (this.ready) {
+			this.ready = false
+			this.input?.reset(true)
+		}
+	}
+
+	/** @internal No interaction against stale or collapsed views. */
+	get $readyForInput() {
+		return this.ready && !this.failed && !!this.viewport.transform.getDeterminant()
+	}
+
+	/** Convert a browser client position into logical view coordinates. */
+	abstract clientToView(point: Coord): Point | null
+
+	/** Convert a logical position to browser client coordinates. */
+	abstract viewToClient(point: Coord): Point | null
+
+	/** Frontmost painted element at a logical view position. */
+	abstract hitTest(point: Coord): PaintElement | null
+
+	/** @internal Include the scene root for empty space inside this view. */
+	$targetAt(point: Coord): PaintElement | null {
+		if (!this.$readyForInput || !this.localBox.containsPoint(new Point(point.x, point.y))) {
+			return null
+		}
+
+		return this.hitTest(point) ?? this.owner!.root
+	}
+
+	/** @internal Map native input or a boundary's related target. */
+	$resolveEventTarget(target: EventTarget | null, point: Coord): PaintElement | null {
+		return target === this.el ? this.$targetAt(point) : null
+	}
+
+	/** Capture a pointer on this view for a mounted element. */
+	setPointerCapture(pointerId: number, element: PaintElement) {
+		if (!this.input) {
+			throw new Error('Pointer capture requires an interactive renderer.')
+		}
+		this.input.capture(pointerId, element)
+	}
+
+	/** Release a captured pointer if it is still held. */
+	releasePointerCapture(pointerId: number) {
+		this.input?.release(pointerId)
+	}
+
+	/** Logical capture target for a single pointer. */
+	getPointerCapture(pointerId: number) {
+		return this.input?.getCapture(pointerId) ?? null
 	}
 
 	/** Current attachment, or null when detached. */
@@ -165,6 +253,7 @@ export abstract class PaintViewRenderer<E extends ViewHost = ViewHost> implement
 
 	/** Stop observing the parent while retaining the scene attachment. */
 	remove() {
+		this.input?.reset()
 		this.el.remove()
 		this.watchContainer()
 	}
@@ -279,6 +368,7 @@ export abstract class PaintViewRenderer<E extends ViewHost = ViewHost> implement
 		}
 
 		this.owner = scene
+		this.connectInput()
 		this.watchContainer()
 	}
 
@@ -327,10 +417,20 @@ export abstract class PaintViewRenderer<E extends ViewHost = ViewHost> implement
 
 		this.draw(scene, changes)
 		this.failed = false
+		this.ready = true
+		if (this.$readyForInput) {
+			this.input?.refresh()
+		}
+		else {
+			this.input?.reset()
+		}
 	}
 
 	/** Release native state and observers without removing the supplied host. */
 	clear() {
+		this.ready = false
+		this.input?.disconnect()
+		this.input = undefined
 		this.owner = null
 		this.watchContainer()
 		this.fitted.clear()

@@ -154,6 +154,9 @@ export class PaintPresentation {
 			}
 
 			if (waiting && this.deferDuringTransitions.has(renderer)) {
+				if (this.deferred.has(renderer)) {
+					renderer.$deferInput?.()
+				}
 				continue
 			}
 

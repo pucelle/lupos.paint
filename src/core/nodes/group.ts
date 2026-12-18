@@ -8,7 +8,7 @@ import {PaintNode, PaintNodeType} from './node'
 
 
 /** A container with structural children for templates and element children for layout. */
-export class PaintGroup<E = any> extends PaintElement<E> {
+export class PaintGroup<E = {}> extends PaintElement<E> {
 
 	/** Components retain group behavior and report their own kind. */
 	override get nodeType(): PaintNodeType.Group | PaintNodeType.Component {

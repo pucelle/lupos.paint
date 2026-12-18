@@ -6,9 +6,9 @@ import {createSVG, setAttribute} from '../helpers/attributes'
 export function updateImage(el: SVGElement, image: Image) {
 	let placeholder = el.children[0] ?? el.appendChild(createSVG(el, 'rect'))
 	let bitmap = el.children[1] ?? el.appendChild(createSVG(el, 'image'))
-	let box = image.localBox
-
+	let destination = image.placement?.destination
 	for (let layer of [placeholder, bitmap]) {
+		let box = layer === bitmap && destination ? destination : image.localBox
 		setAttribute(layer, 'x', box?.x ?? 0)
 		setAttribute(layer, 'y', box?.y ?? 0)
 		setAttribute(layer, 'width', box?.width ?? 0)

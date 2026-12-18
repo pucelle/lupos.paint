@@ -94,7 +94,7 @@ describe('Direct component rendering', () => {
 		expect(renderer.items).toEqual([rect])
 		rect.disabled = true
 		rect.cursor = 'pointer'
-		expect(rect.dirty).toBe(PaintDirty.Style)
+		expect(rect.dirty).toBe(PaintDirty.Interaction)
 		scene.dispose()
 	})
 

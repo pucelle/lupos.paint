@@ -7,7 +7,7 @@ import {registerPaintConnection, unregisterPaintConnection} from './connection'
 export class PaintEventBinding implements Part {
 
 	/** Element owning the connection. */
-	private element: PaintElement
+	private element: PaintElement<any>
 
 	/** Event name checked by the template compiler. */
 	private name: string
@@ -18,7 +18,7 @@ export class PaintEventBinding implements Part {
 	/** Dynamic listener used by the forwarding function. */
 	handler: ((...args: any[]) => unknown) | null | undefined
 
-	constructor(element: PaintElement, name: string, context: unknown) {
+	constructor(element: PaintElement<any>, name: string, context: unknown) {
 		this.element = element
 		this.name = name
 		this.context = context

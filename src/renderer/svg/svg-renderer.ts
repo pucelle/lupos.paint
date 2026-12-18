@@ -1,3 +1,4 @@
+import {Coord, Matrix} from 'ff-kit'
 import type {PaintElement, PaintScene} from '../../core'
 import {ViewDirty} from '../view-dirty'
 import {PaintViewRenderer, PaintViewRendererOptions} from '../view-renderer'
@@ -33,6 +34,51 @@ export class SVGRenderer extends PaintViewRenderer<SVGSVGElement> {
 		this.layer = createSVG(this.el, 'g')
 		this.resources = new SVGResources(this.defs)
 		this.tree = new SVGTree(this.layer, this.resources)
+	}
+
+	/** Preserve the host viewBox, CSS transforms and aspect ratio. */
+	clientToView(point: Coord) {
+		let matrix = this.el.getScreenCTM?.()
+		if (!matrix || matrix.a * matrix.d === matrix.b * matrix.c) {
+			return null
+		}
+
+		return Matrix.fromMatrixLike(matrix).inverse().transformPoint(point)
+	}
+
+	/** Map a user-space point through the outer SVG only. */
+	viewToClient(point: Coord) {
+		let matrix = this.el.getScreenCTM?.()
+		return matrix ? Matrix.fromMatrixLike(matrix).transformPoint(point) : null
+	}
+
+	/** Native picking requires a displayed SVG in the document. */
+	hitTest(point: Coord) {
+		let target = this.$targetAt(point)
+		return target === this.scene?.root ? null : target
+	}
+
+	/** @internal Resolve a stationary pointer or manual query in the owning document. */
+	override $targetAt(point: Coord): PaintElement | null {
+		let client = this.$readyForInput && this.viewToClient(point)
+		if (client && this.el.isConnected) {
+			for (let el of this.el.ownerDocument.elementsFromPoint(client.x, client.y)) {
+				if (el === this.el || this.el.contains(el)) {
+					return this.$resolveEventTarget(el)
+				}
+			}
+		}
+		
+		return null
+	}
+
+	/** @internal The browser already picked the topmost native element. */
+	override $resolveEventTarget(target: EventTarget | null) {
+		if (target === this.el || target === this.backgroundRect) {
+			return this.scene?.root ?? null
+		}
+
+		return this.tree.resolve(target)
 	}
 
 	/** Find a native element currently retained by this view. */

@@ -30,13 +30,19 @@ export function paintShape(
 		if (stroke) {
 			context.globalAlpha = shape.strokeOpacity
 			context.strokeStyle = stroke
-			context.lineWidth = shape.strokeWidth
-			context.lineCap = shape.strokeLineCap
-			context.lineJoin = shape.strokeLineJoin
-			context.miterLimit = shape.strokeMiterLimit
-			context.setLineDash([...shape.strokeDashArray])
-			context.lineDashOffset = shape.strokeDashOffset
+			applyStroke(context, shape)
 			context.stroke(path)
 		}
 	}
+}
+
+
+/** Keep painting and native stroke picking identical. */
+export function applyStroke(context: CanvasRenderingContext2D, shape: Shape) {
+	context.lineWidth = shape.strokeWidth
+	context.lineCap = shape.strokeLineCap
+	context.lineJoin = shape.strokeLineJoin
+	context.miterLimit = shape.strokeMiterLimit
+	context.setLineDash([...shape.strokeDashArray])
+	context.lineDashOffset = shape.strokeDashOffset
 }
