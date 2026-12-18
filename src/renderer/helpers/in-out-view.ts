@@ -14,6 +14,7 @@ export class ViewportCuller {
 	update(view: Box | null) {
 		let previous = this.view
 		this.view = view?.clone() ?? null
+		
 		if (!previous || !view) {
 			this.safeDistance = Infinity
 			return !!previous !== !!view

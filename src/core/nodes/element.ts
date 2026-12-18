@@ -1,6 +1,6 @@
 import {applyMixins, Box, Matrix, MatrixLike, ObjectUtils, Point} from 'ff-kit'
 import {EventFirer} from 'lupos'
-import {connectPaintBindings, disconnectPaintBindings} from '../../template/event'
+import {connectPaintBindings, disconnectPaintBindings} from '../../bindings/event'
 import type {ClipPath} from '../../elements/clip-path'
 import type {Mask} from '../../elements/mask'
 import {LayoutOptions, snapshotLayoutOptions} from '../layout-options'
@@ -428,6 +428,7 @@ export abstract class PaintElement<E = any> extends EventFirer<E> {
 	/** @internal Translate in parent space so local scaling cannot scale the layout offset. */
 	$placedTransform() {
 		let shift = this._layout?.shift
+		
 		return this.localTransform.translate(
 			this._layoutOffset.x + (shift?.x ?? 0),
 			this._layoutOffset.y + (shift?.y ?? 0)

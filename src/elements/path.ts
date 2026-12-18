@@ -131,6 +131,7 @@ function mapPaths(source: ShapePath, apply: (path: CurvePath) => CurvePath | Cur
 	}
 
 	let result = new CurvePathGroup()
+	
 	for (let path of source.curvePaths) {
 		let output = apply(path)
 		result.addCurvePaths(output instanceof CurvePath ? [output] : output.curvePaths)

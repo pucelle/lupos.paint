@@ -56,8 +56,10 @@ export async function exportSVG(
 
 	svg.appendChild(layer)
 	setAttribute(layer, 'transform', view.isI() ? null : view.toString())
+	
 	let resources = new SVGResources(defs)
 	resources.setView(view)
+
 	new SVGTree(layer, resources).sync(root, view)
 
 	if (options.embedImages) {

@@ -24,6 +24,8 @@
 		"src/index.ts",
 		"src/core/*.ts",
 		"src/template/*.ts",
+		"src/blocks/*.ts",
+		"src/bindings/*.ts",
 		"src/renderer/index.ts",
 		"src/core/nodes/index.ts",
 		"src/core/nodes/node.ts",
@@ -40,7 +42,7 @@
 		"src/elements/index.ts",
 		"src/elements/shapes/*.ts",
 		"src/elements/curves/*.ts",
-		"src/font-text/*.ts",
+		"src/elements/helpers/font-text/*.ts",
 		"src/geometry/**/*.ts",
 		"src/math/**/*.ts"
 	]

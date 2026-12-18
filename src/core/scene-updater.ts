@@ -114,6 +114,7 @@ export class PaintSceneUpdater {
 
 		if (flags & MEASUREMENT_INPUTS) {
 			this.layoutDirty = true
+
 			for (let current: PaintElement | null = node; current; current = current.parent) {
 				current.$invalidateMeasurement()
 
@@ -188,9 +189,11 @@ export class PaintSceneUpdater {
 	/** Drop stale work as each node leaves this scene, including subtree descendants. */
 	detach(node: PaintElement) {
 		this.measurements.delete(node)
+
 		if (node.isGroup()) {
 			this.arrangements.delete(node)
 		}
+
 		this.bounds.delete(node)
 		this.world.delete(node)
 		this.presentation.detach(node)
@@ -234,6 +237,7 @@ export class PaintSceneUpdater {
 			// Give already settled slot promises a chance to enqueue before an idle completion.
 			if (!this.scheduled) {
 				let completion = this.completion
+
 				queueMicrotask(() => {
 					if (this.completion === completion && !this.scheduled) {
 						UpdateQueue.whenComplete(() => {
@@ -292,6 +296,7 @@ export class PaintSceneUpdater {
 			this.passes = 0
 
 			this.onFailure?.(error)
+
 			if (completion) {
 				completion.reject(error)
 			}
@@ -329,6 +334,7 @@ export class PaintSceneUpdater {
 
 		// A child receiving a new allocation can join this pass ahead of its descendants.
 		let heap = this.arranging = new MiniHeap<PaintGroup>(PaintNode.compareTreeOrder)
+		
 		for (let group of this.arrangements) {
 			heap.add(group)
 		}

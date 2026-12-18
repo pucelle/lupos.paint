@@ -15,10 +15,12 @@ export class PaintRangeMarker extends PaintComment {
 /** Expand independently updated ranges only at the owning group's mutation boundary. */
 export function physicalNodes(nodes: readonly PaintNode[]): readonly PaintNode[] {
 	let result: PaintNode[] | undefined
+
 	for (let i = 0; i < nodes.length; i++) {
 		let node = nodes[i]
 		if (node instanceof PaintRangeMarker) {
 			result ??= nodes.slice(0, i)
+
 			for (let child of node.range.walkNodes()) {
 				result.push(child)
 			}
@@ -104,6 +106,7 @@ export class PaintSlotRange {
 	/** Reconcile membership only when identities or order have changed. */
 	replace(next: readonly PaintNode[]) {
 		let parent = this.parent ?? this.before?.parent
+
 		if (this.wholeGroup) {
 			let roots = physicalNodes(next)
 			if (!sameItems(parent!.childNodes, roots)) {
@@ -129,6 +132,7 @@ export class PaintSlotRange {
 	/** Stable siblings remain untouched. Move other nodes directly between live parents. */
 	private sync(parent: PaintGroup, next: readonly PaintNode[]) {
 		let previous = this.members
+		
 		if (new Set(next).size !== next.length) {
 			throw new Error('A child can only occur once in a paint slot.')
 		}

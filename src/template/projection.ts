@@ -1,12 +1,12 @@
 import type {PaintGroup} from '../core/nodes/group'
 import {PaintSlotRange} from './slot-range'
 import type {PaintNode} from '../core/nodes/node'
-import type {PaintTemplateResult} from './template'
+import type {PaintCompiledTemplateResult} from './template-result-compiled'
 import {PaintTemplateSlot} from './template-slot'
 
 
 /** Consecutive runs preserve the evaluation order of interleaved named and default children. */
-export type PaintProjectionInput = PaintTemplateResult | readonly (readonly [string, PaintTemplateResult])[]
+export type PaintProjectionInput = PaintCompiledTemplateResult | readonly (readonly [string, PaintCompiledTemplateResult])[]
 
 
 /** Caller-owned content, instantiated only when the receiving component uses it. */
@@ -22,7 +22,7 @@ export class PaintProjection {
 	private slots = new Map<string, PaintTemplateSlot>()
 
 	/** Inputs are evaluated by the caller and materialized only for used names. */
-	private results = new Map<string, PaintTemplateResult[]>()
+	private results = new Map<string, PaintCompiledTemplateResult[]>()
 
 	/** Reuse the last collected roots across receiver-only updates. */
 	private nodes = new Map<string, PaintNode[]>()
@@ -69,9 +69,11 @@ export class PaintProjection {
 
 		if (this.direct) {
 			let nodes: PaintNode[] = []
+
 			for (let name of this.results.keys()) {
 				nodes.push(...this.resolve(name)!)
 			}
+
 			this.direct.replace(nodes)
 		}
 		else if (this.target.isComponent()) {
@@ -104,6 +106,7 @@ export class PaintProjection {
 			slot.collect(nodes)
 			this.nodes.set(name, nodes)
 		}
+
 		return nodes
 	}
 
@@ -112,9 +115,11 @@ export class PaintProjection {
 		for (let slot of this.slots.values()) {
 			slot.dispose()
 		}
+
 		this.slots.clear()
 		this.results.clear()
 		this.nodes.clear()
+
 		if (this.target.isComponent()) {
 			this.target.$projection = null
 		}

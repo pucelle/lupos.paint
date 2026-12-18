@@ -33,6 +33,8 @@
 		"out/index.d.ts",
 		"out/core",
 		"out/template",
+		"out/blocks",
+		"out/bindings",
 		"out/renderer",
 		"out/elements",
 		"out/components/layouts",

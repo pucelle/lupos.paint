@@ -50,6 +50,7 @@ export class SVGResources {
 	setView(view: Readonly<Matrix>) {
 		let old = this.view
 		this.view = view
+
 		if (old.a !== view.a || old.b !== view.b || old.c !== view.c || old.d !== view.d) {
 			for (let entry of this.entries.values()) {
 				entry.tree?.resample(view)
@@ -60,6 +61,7 @@ export class SVGResources {
 	/** Fill and stroke using the same resource on a node count as one consumer. */
 	update(el: SVGElement, node: PaintElement) {
 		let previous = this.references.get(el)
+
 		if (!node.$resources?.size) {
 			if (previous) {
 				this.release(el)
@@ -86,6 +88,7 @@ export class SVGResources {
 				this.unused.delete(resource)
 			}
 		}
+
 		this.references.set(el, next)
 	}
 
@@ -104,10 +107,13 @@ export class SVGResources {
 		let entry = this.entries.get(resource)
 		if (!entry) {
 			let el = this.create(resource)
+
 			do {
 				el.id = `paint-${getIncrementalId()}`
 			} while (this.defs.ownerDocument.getElementById(el.id))
+
 			this.defs.appendChild(el)
+
 			entry = {el, users: 0, version: -1}
 			this.entries.set(resource, entry)
 			this.unused.add(resource)
@@ -174,6 +180,7 @@ export class SVGResources {
 			for (let resource of previous) {
 				this.drop(resource)
 			}
+
 			this.references.delete(el)
 		}
 	}
@@ -193,6 +200,7 @@ export class SVGResources {
 			entry.el.remove()
 			this.entries.delete(resource)
 		}
+		
 		this.unused.clear()
 	}
 

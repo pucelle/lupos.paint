@@ -1,6 +1,6 @@
-import {beginTrack, Connectable, endTrack, getIncrementalId, Observed, promisify, untrack, Updatable, UpdateQueue} from 'lupos'
+import {Connectable, runTracked, getIncrementalId, Observed, promisify, untrack, Updatable, UpdateQueue} from 'lupos'
 import type {PaintProjection} from '../template/projection'
-import {PaintContent, PaintTemplateSlot} from '../template/template-slot'
+import {PaintRenderResult, PaintTemplateSlot} from '../template/template-slot'
 import {LayoutAxis, LayoutConstraints} from './layout-types'
 import type {PaintElement} from './nodes/element'
 import {PaintGroup} from './nodes/group'
@@ -8,8 +8,8 @@ import {PaintNodeType} from './nodes/node'
 import {MAX_UPDATE_PASSES} from './scene-updater'
 
 
-/** Undefined preserves manually managed children, including layout content. */
-export type PaintRenderResult = PaintContent | void
+export type {PaintRenderResult} from '../template/template-slot'
+
 
 /** Events scoped to lifecycle of a component. */
 export interface PaintComponentEvents {
@@ -102,7 +102,7 @@ export class PaintComponent<E = {}> extends PaintGroup<E & PaintComponentEvents>
 	}
 
 	/** Lazily allocated only for components that supply a render result. */
-	private contentSlot: PaintTemplateSlot | null = null
+	protected $contentSlot: PaintTemplateSlot | null = null
 
 	/** Lifecycle state independent of the current scene connection. */
 	private lifecycleState = 0
@@ -179,21 +179,7 @@ export class PaintComponent<E = {}> extends PaintGroup<E & PaintComponentEvents>
 	/** Track only render inputs. Child reconciliation runs outside the tracker. */
 	protected updateRendering(this: PaintComponent) {
 		let scene = this.scene
-		let result: PaintRenderResult
-		let failed = true
-		let tracker = beginTrack(this)
-
-		try {
-			result = this.render()
-			failed = false
-		}
-		finally {
-			if (!failed && tracker.dependencies.keyCount() === 0) {
-				untrack(this)
-			}
-
-			endTrack(failed || this.scene !== scene)
-		}
+		let result = runTracked(this, () => this.render(), () => this.scene === scene)
 
 		if (this.scene === scene) {
 			if (result === undefined && this.$projection) {
@@ -201,10 +187,20 @@ export class PaintComponent<E = {}> extends PaintGroup<E & PaintComponentEvents>
 			}
 
 			if (result !== undefined) {
-				this.contentSlot ??= new PaintTemplateSlot(this)
-				this.contentSlot.update(result)
+				this.$contentSlot ??= this.initContentSlot()
+				this.$contentSlot.update(result)
 			}
 		}
+	}
+
+	/** Create the content slot lazily so manually managed children remain untouched. */
+	protected initContentSlot() {
+		return new PaintTemplateSlot(this)
+	}
+
+	/** Whether this component's template currently supplies any content. */
+	hasContentRendered() {
+		return this.$contentSlot?.hasContent() ?? false
 	}
 
 	/** Complete this component's update before layout and renderer presentation. */
@@ -219,7 +215,7 @@ export class PaintComponent<E = {}> extends PaintGroup<E & PaintComponentEvents>
 	}
 
 	/** Return paint content, null to clear it, or undefined to manage children manually. */
-	protected render(): PaintRenderResult {}
+	protected render(): PaintRenderResult | void {}
 
 	/** Initialize once after inputs are assigned and before the first render. */
 	onCreated() {}
@@ -238,19 +234,7 @@ export class PaintComponent<E = {}> extends PaintGroup<E & PaintComponentEvents>
 
 	/** Wait for a pending update, allowing observed inputs to enqueue one this turn. */
 	whenUpdated(this: PaintComponent, callback: () => void) {
-		if (UpdateQueue.hasEnqueued(this)) {
-			this.once('updated', callback)
-		}
-		else {
-			queueMicrotask(() => {
-				if (UpdateQueue.hasEnqueued(this)) {
-					this.once('updated', callback)
-				}
-				else {
-					callback()
-				}
-			})
-		}
+		UpdateQueue.whenUpdated(this, handler => this.once('updated', handler), callback)
 	}
 
 	/** Run once on the next scene connection. */

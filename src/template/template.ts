@@ -1,104 +1,66 @@
-import {physicalNodes} from './slot-range'
+import {Template} from 'lupos'
 import type {PaintElement} from '../core/nodes/element'
 import type {PaintGroup} from '../core/nodes/group'
 import type {PaintNode} from '../core/nodes/node'
-import type {PaintTemplateSlot} from './template-slot'
-
-
-/** A compiler-created fragment can include top-level dynamic content. */
-export interface PaintTemplateInstance {
-
-	/** Static roots and dynamic ranges in source order. */
-	roots: readonly (PaintNode | PaintTemplateSlot)[]
-
-	/** Apply dynamic inputs after render tracking has ended. */
-	update?(values: readonly unknown[], previous: readonly unknown[] | undefined): void
-
-	/** Release event handlers and nested slots when this instance is discarded. */
-	parts?: readonly {dispose(): void}[]
-}
-
-
-/** Shared initialization code, hoisted once per compiled template literal. */
-export class PaintTemplateMaker {
-
-	/** Create a fresh detached subtree for each use of the literal. */
-	readonly init: (context: unknown, element?: PaintElement) => PaintTemplateInstance
-
-	constructor(init: PaintTemplateMaker['init']) {
-		this.init = init
-	}
-}
-
-
-/** A single render's expression values and lexical owner. */
-export class PaintTemplateResult {
-
-	/** Shared initialization code for this template. */
-	readonly maker: PaintTemplateMaker
-
-	/** Dynamic inputs evaluated in the render tracker. */
-	readonly values: readonly unknown[]
-
-	/** Receiver for event handlers and identity of the original rendering scope. */
-	readonly context: unknown
-
-	constructor(maker: PaintTemplateMaker, values: readonly unknown[], context: unknown) {
-		this.maker = maker
-		this.values = values
-		this.context = context
-	}
-}
-
-
-/** Compile a paint literal with luc so tags can resolve lexical constructors. */
-export function paint(_strings: TemplateStringsArray, ..._values: unknown[]): PaintTemplateResult {
-	throw new Error('Uncompiled paint template. Compile this file with the Lupos compiler (luc -e).')
-}
+import {physicalNodes} from './slot-range'
+import type {PaintTemplateMaker, PaintTemplateInitResult} from './template-maker'
+import {isPaintCompiledTemplateResult, PaintCompiledTemplateResult} from './template-result-compiled'
 
 
 /** Retain generated nodes and bindings across renders of one template site. */
-export class PaintTemplate {
-
-	/** Literal site shared by compatible results. */
-	readonly maker: PaintTemplateMaker
-
-	/** Original receiver for all bindings in this instance. */
-	readonly context: unknown
+export class PaintTemplate extends Template<PaintTemplateMaker> {
 
 	/** Only a successful update can serve as the next comparison baseline. */
 	private previous: readonly unknown[] | undefined
 
 	/** Per-use closures over actual scene nodes. */
-	private instance: PaintTemplateInstance
+	private instance: PaintTemplateInitResult
 
-	constructor(result: PaintTemplateResult, element?: PaintElement) {
-		this.maker = result.maker
-		this.context = result.context
-		this.instance = this.maker.init(this.context, element)
+	constructor(instance: PaintTemplateInitResult, maker: PaintTemplateMaker, context: unknown)
+	constructor(result: PaintCompiledTemplateResult, element?: PaintElement)
+	constructor(
+		input: PaintTemplateInitResult | PaintCompiledTemplateResult,
+		target?: PaintTemplateMaker | PaintElement,
+		context?: unknown
+	) {
+		let result = isPaintCompiledTemplateResult(input) ? input : null
+		super(result ? result.maker : target as PaintTemplateMaker, result ? result.context : context)
 
+		if (result) {
+			this.instance = result.maker.init(result.context, target as PaintElement | undefined)
+			this.initialize(result.values)
+		}
+		else {
+			this.instance = input as PaintTemplateInitResult
+		}
+	}
+
+	/** Clean up newly created parts on first-update failure. */
+	initialize(values: readonly unknown[]) {
 		try {
-			this.update(result)
+			this.update(values)
 		}
 		catch (error) {
 			this.dispose()
 			throw error
 		}
+		return this
 	}
 
-	/** Reuse only within the same rendering context. */
-	canUpdateBy(result: PaintTemplateResult) {
-		return this.maker === result.maker && this.context === result.context
-	}
-
-	/** Apply changed values without recreating the static subtree. */
-	update(result: PaintTemplateResult) {
+	/** Keep the last successful inputs for generated equality checks. */
+	update(input: readonly unknown[] | PaintCompiledTemplateResult) {
+		let values = isPaintCompiledTemplateResult(input) ? input.values : input
 		let previous = this.previous
 
-		// A later setter may throw after earlier writes. Replay every input on retry.
+		// A failed setter may have already changed earlier fields. Replay all inputs on retry.
 		this.previous = undefined
-		this.instance.update?.(result.values, previous)
-		this.previous = result.values
+		this.instance.update?.(values, previous)
+		this.previous = values
+	}
+
+	/** First physical node, including the current contents of a marker. */
+	getFirstNode() {
+		return this.getNodes()[0] ?? null
 	}
 
 	/** A static root list never requires sibling reconciliation for property updates. */
@@ -119,11 +81,38 @@ export class PaintTemplate {
 		}
 	}
 
-	/** Move a multi-root instance intact, including any dynamic content boundaries. */
-	moveBefore(parent: PaintGroup, before: PaintNode | null) {
+	/** Expand dynamic ranges at the moment of placement or removal. */
+	private getNodes() {
+		let roots = this.fixedRoots
+		if (roots) {
+			return physicalNodes(roots)
+		}
+
 		let nodes: PaintNode[] = []
 		this.collect(nodes)
-		parent.$insertNodes(physicalNodes(nodes), before)
+		return physicalNodes(nodes)
+	}
+
+	/** Insert a new or recycled instance as one group of siblings. */
+	insertNodesBefore(parent: PaintGroup, before: PaintNode | null) {
+		parent.$insertNodes(this.getNodes(), before)
+	}
+
+	/** Detach the owned roots while retaining the instance for another insertion. */
+	recycleNodes() {
+		for (let node of this.getNodes()) {
+			node.remove()
+		}
+	}
+
+	/** Moving within a scene preserves existing connections. */
+	moveNodesBefore(parent: PaintGroup, before: PaintNode | null) {
+		this.insertNodesBefore(parent, before)
+	}
+
+	/** Preserve earlier imperative callers. */
+	moveBefore(parent: PaintGroup, before: PaintNode | null) {
+		this.moveNodesBefore(parent, before)
 	}
 
 	/** Release only bindings belonging to this template. */

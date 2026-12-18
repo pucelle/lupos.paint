@@ -84,6 +84,7 @@ export class PaintPresentation {
 		this.replay.delete(renderer)
 		this.requested.delete(renderer)
 		this.missed.delete(renderer)
+
 		if (!this.scene.renderers.length) {
 			this.pending.removed.clear()
 		}
@@ -100,6 +101,7 @@ export class PaintPresentation {
 		let changes = this.pending
 		let replay = this.replay
 		let requested = this.requested
+		
 		if (changes.empty && !requested.size && !replay.size && !this.missed.size) {
 			return
 		}

@@ -46,14 +46,18 @@ export class SVGTree {
 		}
 
 		let previous = this.view
+
 		let scaled = previous.a !== view.a || previous.b !== view.b
 			|| previous.c !== view.c || previous.d !== view.d
+			
 		this.view = view
 
 		let changes = scene.dirtyNodes
 		let retest = this.culler.update(bounds) && this.elements.has(scene.root)
+
 		if (replay || retest || scaled && this.tapered.size) {
 			let expanded = new Map(changes)
+
 			if (replay || retest) {
 				for (let node of scene.walkElements()) {
 					if (replay) {
@@ -64,11 +68,13 @@ export class SVGTree {
 					}
 				}
 			}
+
 			if (scaled) {
 				for (let node of this.tapered) {
 					expanded.set(node, (expanded.get(node) ?? 0) | PaintDirty.Transform)
 				}
 			}
+
 			changes = expanded
 		}
 
@@ -78,6 +84,7 @@ export class SVGTree {
 	/** Ordinary definition graphics already inherit zoom from their consumer. */
 	resample(view: Readonly<Matrix>) {
 		this.view = view
+
 		for (let node of this.tapered) {
 			let el = this.elements.get(node)!
 			updateElement(el, node, PaintDirty.Transform, this.resources, view)
@@ -92,6 +99,7 @@ export class SVGTree {
 		/** Collect the live elements of this subtree only. */
 		function visit(node: PaintElement) {
 			changes.set(node, PaintDirty.All)
+
 			if (node.isGroup()) {
 				for (let child of node.children) {
 					visit(child)
@@ -100,6 +108,7 @@ export class SVGTree {
 		}
 
 		visit(root)
+
 		for (let node of this.elements.keys()) {
 			if (!changes.has(node)) {
 				this.remove(node)
@@ -112,6 +121,7 @@ export class SVGTree {
 	/** Create every required element before reconciling parents in arbitrary dirty order. */
 	private apply(root: PaintGroup, changes: ReadonlyMap<PaintElement, PaintDirty>, cull: boolean) {
 		let parents = new Set<PaintGroup>()
+
 		for (let [node, flags] of changes) {
 			let el = this.elements.get(node)
 			if (cull && node instanceof PaintGraphic && !this.culler.includes(getGraphicBounds(node, this.view))) {
@@ -141,6 +151,7 @@ export class SVGTree {
 					parents.add(node)
 				}
 			}
+
 			if (flags & PaintDirty.Geometry && node instanceof Path) {
 				if (isTapered(node)) {
 					this.tapered.add(node)
@@ -149,6 +160,7 @@ export class SVGTree {
 					this.tapered.delete(node)
 				}
 			}
+
 			if (flags) {
 				updateElement(el, node, flags, this.resources, this.view)
 			}
@@ -168,6 +180,7 @@ export class SVGTree {
 
 		let previous = Array.from(parent.children)
 		let next: Element[] = []
+
 		for (let child of group.children) {
 			let el = this.elements.get(child)
 			if (el) {
@@ -193,8 +206,10 @@ export class SVGTree {
 		let el = this.elements.get(node)
 		if (el) {
 			el.remove()
+
 			this.elements.delete(node)
 			this.resources.release(el)
+
 			if (node instanceof Path) {
 				this.tapered.delete(node)
 			}
@@ -206,6 +221,7 @@ export class SVGTree {
 		for (let node of this.elements.keys()) {
 			this.remove(node)
 		}
+
 		this.culler = new ViewportCuller()
 		this.view = Matrix.i()
 	}

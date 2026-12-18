@@ -6,6 +6,7 @@ import {createSVG, setAttribute, trimChildren} from '../helpers/attributes'
 export function updateText(el: SVGElement, block: TextBlock) {
 	setAttribute(el, 'xml:space', 'preserve')
 	setAttribute(el, 'style', 'white-space:pre')
+
 	let index = 0
 	for (let line of block.lines) {
 		for (let run of line.runs) {

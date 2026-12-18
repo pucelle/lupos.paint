@@ -74,6 +74,7 @@ export class Rect extends Shape<CurvePath> {
 	get cornerRadii() {
 		let rx = Math.max(0, Math.min(this.rx || this.ry, this.width / 2))
 		let ry = Math.max(0, Math.min(this.ry || this.rx, this.height / 2))
+		
 		return rx && ry ? {rx, ry} : {rx: 0, ry: 0}
 	}
 

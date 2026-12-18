@@ -99,6 +99,7 @@ export class SVGRenderer implements PaintRenderer {
 		}
 
 		await scene.untilRendered()
+
 		if (this.scene !== scene) {
 			throw new Error('The renderer was detached during export.')
 		}
@@ -110,6 +111,7 @@ export class SVGRenderer implements PaintRenderer {
 	async exportString(options?: SVGExportOptions) {
 		let svg = await this.exportSVG(options)
 		let Serializer = svg.ownerDocument.defaultView?.XMLSerializer ?? XMLSerializer
+		
 		return new Serializer().serializeToString(svg)
 	}
 

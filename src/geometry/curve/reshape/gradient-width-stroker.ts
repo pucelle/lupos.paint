@@ -64,6 +64,7 @@ export class GradientWidthStroker {
 		this.dashArrayGenerator = dashArray?.some(length => length > 0)
 			? new DashArrayGenerator(dashArray, dashOffset)
 			: null
+			
 		this.initGradientLengths()
 	}
 

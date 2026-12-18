@@ -5,8 +5,6 @@ node_modules
 /src/of-lupos
 /src/renderer/base/
 /src/renderer/canvas/
-/src/renderer/define.ts
-/src/renderer/types.ts
 /src/layouts
 /src/tools
 /src/utils

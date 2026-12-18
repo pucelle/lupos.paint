@@ -76,6 +76,7 @@ export class PaintGroup<E = any> extends PaintElement<E> {
 
 		if (before && nodes.includes(before)) {
 			let moving = new Set(nodes)
+			
 			do {
 				before = before.nextSibling
 			} while (before && moving.has(before))

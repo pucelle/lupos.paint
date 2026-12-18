@@ -116,6 +116,7 @@ export class Ellipse extends CenteredShape {
 
 		let cos = Math.cos(this.xAxisAngle)
 		let sin = Math.sin(this.xAxisAngle)
+		
 		return this.centeredBox(Math.hypot(this.rx * cos, this.ry * sin), Math.hypot(this.rx * sin, this.ry * cos))
 	}
 

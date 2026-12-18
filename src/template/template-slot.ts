@@ -1,37 +1,34 @@
-import {trackGet} from 'lupos'
+import {CacheableKeyedBlock, KeyedBlock, SlotContentType, TemplateListOperations, trackGet, updateTemplateResultList} from 'lupos'
 import type {PaintComponent} from '../core/component'
 import type {PaintGroup} from '../core/nodes/group'
 import type {PaintNode} from '../core/nodes/node'
 import {Text} from '../elements/text'
-import {PaintAwaitBlock} from './await-block'
+import {PaintAwaitBlock} from '../blocks/await'
 import {PaintRangeMarker, PaintSlotRange, sameItems} from './slot-range'
-import {PaintTemplate, PaintTemplateResult} from './template'
-
-
-/** A known category remains valid across a temporary null or undefined. */
-export enum PaintSlotContentType {
-	Text,
-	Node,
-	TemplateResult,
-	NodeList,
-	TemplateResultList,
-}
+import {PaintTemplate} from './template'
+import type {PaintTemplateMaker} from './template-maker'
+import {isPaintCompiledTemplateResult, PaintCompiledTemplateResult} from './template-result-compiled'
 
 
 /** Promise results may contain nested ranges, including independently pending entries. */
-export type PaintContent = PaintResolvedContent | Promise<PaintResolvedContent>
+export type PaintRenderResult = PaintPrimitiveRenderResult | Promise<PaintPrimitiveRenderResult>
 
 
 /** Synchronous values accepted in a dynamic content position. */
-export type PaintResolvedContent =
-	| PaintTemplateResult
+export type PaintPrimitiveRenderResult =
+	| PaintCompiledTemplateResult
 	| PaintNode
 	| string
 	| number
 	| boolean
 	| null
 	| undefined
-	| readonly PaintContent[]
+	| readonly PaintRenderResult[]
+
+
+/** Compatibility names for pre-refactor paint renderers. */
+export type PaintContent = PaintRenderResult
+export type PaintResolvedContent = PaintPrimitiveRenderResult
 
 
 /** @internal Track array mutations without registering null or primitive union members. */
@@ -57,59 +54,62 @@ export class PaintTemplateSlot {
 	/** Positional content from the last successful application. */
 	private items: SlotItem[] = []
 
-	/** Only cached controls retain detached alternatives. */
-	private branches?: Map<unknown, PaintTemplate>
+	/** Explicitly managed templates use the common keyed block selection rules. */
+	private block?: KeyedBlock<PaintCompiledTemplateResult, PaintTemplate>
 
-	/** The active key for an uncached keyed block. */
-	private key?: unknown
+	/** Lazily allocated on the first homogeneous template list. */
+	private listOperations?: TemplateListOperations<PaintTemplate, PaintCompiledTemplateResult>
+
+	/** Externally managed branches own their instances independently of this slot. */
+	private external: PaintTemplate | null = null
 
 	/** Optional compiler hint for homogeneous inputs. */
-	readonly knownContentType: PaintSlotContentType | null
+	readonly knownContentType: SlotContentType | null
 
 	constructor(
 		parent: PaintGroup | null = null,
 		before: PaintNode | null = null,
-		knownContentType: PaintSlotContentType | null = null
+		knownContentType: SlotContentType | null = null
 	) {
 		this.knownContentType = knownContentType
 		this.range = !parent && before instanceof PaintRangeMarker ? before.range : new PaintSlotRange(parent, before)
 	}
 
 	/** Reuse compatible entries and commit structural changes after evaluating inputs. */
-	update(content: PaintContent) {
+	update(content: PaintRenderResult) {
 		if (content == null || typeof content === 'boolean') {
 			this.clear()
 			return
 		}
 
 		switch (this.knownContentType) {
-			case PaintSlotContentType.Text:
+			case SlotContentType.Text:
 				this.updateText(content as string | number)
 				return
 
-			case PaintSlotContentType.Node:
+			case SlotContentType.Node:
 				this.updateNode(content as PaintNode)
 				return
 
-			case PaintSlotContentType.NodeList:
-				this.updateNodes(content as readonly PaintNode[])
+			case SlotContentType.NodeList:
+				this.updateNodeList(content as readonly PaintNode[])
 				return
 
-			case PaintSlotContentType.TemplateResult:
-				this.updateTemplate(content as PaintTemplateResult)
+			case SlotContentType.TemplateResult:
+				this.updateTemplateResult(content as PaintCompiledTemplateResult)
 				return
 
-			case PaintSlotContentType.TemplateResultList:
-				this.updateTemplates(content as readonly PaintTemplateResult[])
+			case SlotContentType.TemplateResultList:
+				this.updateTemplateResultList(content as readonly PaintCompiledTemplateResult[])
 				return
 		}
 
 		// The common component update needs no temporary lists or structural work.
 		let current = this.items.length === 1 ? this.items[0] : null
-		if (current instanceof PaintTemplate && content instanceof PaintTemplateResult && current.canUpdateBy(content)) {
+		if (current instanceof PaintTemplate && isPaintCompiledTemplateResult(content) && current.canUpdateBy(content)) {
 			let roots = current.fixedRoots
 			if (roots) {
-				current.update(content)
+				current.update(content.values)
 				this.range.replace(roots)
 				return
 			}
@@ -154,7 +154,7 @@ export class PaintTemplateSlot {
 	}
 
 	/** Snapshot membership because an observed array can be edited in place. */
-	private updateNodes(nodes: readonly PaintNode[]) {
+	private updateNodeList(nodes: readonly PaintNode[]) {
 		if (!sameItems(this.items, nodes)) {
 			let copy = nodes.slice()
 			this.range.replace(copy)
@@ -163,10 +163,10 @@ export class PaintTemplateSlot {
 	}
 
 	/** Reuse a single template without allocating lists or checking each value kind. */
-	private updateTemplate(result: PaintTemplateResult) {
+	private updateTemplateResult(result: PaintCompiledTemplateResult) {
 		let current = this.items[0] as PaintTemplate | undefined
 		if (current?.canUpdateBy(result)) {
-			current.update(result)
+			current.update(result.values)
 			if (!current.fixedRoots) {
 				let nodes: PaintNode[] = []
 				current.collect(nodes)
@@ -174,56 +174,58 @@ export class PaintTemplateSlot {
 			}
 		}
 		else {
-			this.updateTemplates([result])
+			this.updateTemplateResultList([result])
 		}
 	}
 
 	/** Positional template lists can update their inputs without revisiting fixed root membership. */
-	private updateTemplates(results: readonly PaintTemplateResult[]) {
-		let previous = this.items as PaintTemplate[]
-		let next = previous
-		let changed = previous.length !== results.length
-		try {
-			for (let i = 0; i < results.length; i++) {
-				let current = previous[i]
-				let result = results[i]
-				if (current?.canUpdateBy(result)) {
-					current.update(result)
-					changed ||= !current.fixedRoots
-				}
-				else {
-					if (next === previous) {
-						next = previous.slice(0, results.length)
+	private updateTemplateResultList(results: readonly PaintCompiledTemplateResult[]) {
+		this.listOperations ??= {
+			replace: result => this.makeTemplate(result.maker, result.context).initialize(result.values),
+			remove: template => template.dispose(),
+			commit: (templates, changed) => {
+				if (changed || templates.some(template => !template.fixedRoots)) {
+					let nodes: PaintNode[] = []
+					for (let template of templates) {
+						template.collect(nodes)
 					}
-					next[i] = new PaintTemplate(result)
-					changed = true
+					this.range.replace(nodes)
 				}
-			}
+			},
+		}
 
-			if (changed) {
-				if (next.length !== results.length) {
-					next = next.slice(0, results.length)
-				}
+		this.items = updateTemplateResultList(this.items as PaintTemplate[], results, this.listOperations)
+	}
+
+	/** Initialize a detached instance. Its owner applies the first inputs. */
+	makeTemplate(maker: PaintTemplateMaker, context: unknown) {
+		return maker.make(context)
+	}
+
+	/** A cached block controls lifetime while the slot controls placement. */
+	updateExternalTemplate(template: PaintTemplate | null, values: readonly unknown[]) {
+		if (template) {
+			template.update(values)
+			if (template !== this.external || !template.fixedRoots) {
 				let nodes: PaintNode[] = []
-				for (let template of next) {
-					template.collect(nodes)
-				}
+				template.collect(nodes)
 				this.range.replace(nodes)
 			}
 		}
-		catch (error) {
-			this.release(next, previous)
-			throw error
+		else {
+			this.range.remove()
 		}
 
-		if (previous !== next) {
-			this.release(previous, next)
-			this.items = next
-		}
+		this.external = template
+	}
+
+	/** A slot may own a regular list or display an externally managed branch. */
+	hasContent() {
+		return !!this.external || this.items.length > 0
 	}
 
 	/** Show the pending template until this particular promise settles. */
-	updateAwait(promise: Promise<PaintResolvedContent>, pending: PaintTemplateResult | null) {
+	updateAwait(promise: Promise<PaintPrimitiveRenderResult>, pending: PaintCompiledTemplateResult | null) {
 		let current = this.items[0]
 		if (this.items.length === 1 && current && 'block' in current && !('nodeType' in current) && current.block.promise === promise) {
 			current.block.pending(pending)
@@ -245,65 +247,23 @@ export class PaintTemplateSlot {
 	}
 
 	/** A slot places caller-owned nodes without adding a layout container. */
-	project(owner: PaintComponent | undefined, fallback: PaintTemplateResult | null, name = '') {
+	project(owner: PaintComponent | undefined, fallback: PaintCompiledTemplateResult | null, name = '') {
 		this.update(owner?.$projection?.resolve(name) ?? fallback)
 	}
 
 	/** Reconnect a previously selected cached branch after refreshing its inputs. */
-	updateBranch(result: PaintTemplateResult | null | undefined) {
+	updateBranch(result: PaintCompiledTemplateResult | null | undefined) {
 		this.updateKeyed(result?.maker, result, true)
 	}
 
 	/** Reset uncached state at a key change, or restore the instance saved for this key. */
-	updateKeyed(key: unknown, result: PaintTemplateResult | null | undefined, cache = false) {
-		if (result == null) {
-			this.range.remove()
-			if (!cache) {
-				this.dispose()
-			}
-			return
-		}
-
-		let previous = cache ? this.branches?.get(key) : this.items[0]
-		let template: PaintTemplate
-		if (previous instanceof PaintTemplate && (cache || key === this.key) && previous.canUpdateBy(result)) {
-			template = previous
-			template.update(result)
-		}
-		else {
-			template = new PaintTemplate(result)
-		}
-
-		let nodes: PaintNode[] = []
-		template.collect(nodes)
-		try {
-			this.range.replace(nodes)
-		}
-		catch (error) {
-			if (template !== previous) {
-				template.dispose()
-			}
-			throw error
-		}
-
-		if (template !== previous) {
-			if (previous instanceof PaintTemplate) {
-				previous.dispose()
-			}
-
-			if (cache) {
-				this.branches ??= new Map()
-				this.branches.set(key, template)
-			}
-			else {
-				this.items = [template]
-				this.key = key
-			}
-		}
+	updateKeyed(key: unknown, result: PaintCompiledTemplateResult | null | undefined, cache = false) {
+		this.block ??= cache ? new CacheableKeyedBlock(this) : new KeyedBlock(this)
+		this.block.update(key, result)
 	}
 
 	/** Flatten nested content in source order without flattening the scene. */
-	private resolve(content: PaintContent, next: SlotItem[], nodes: PaintNode[]) {
+	private resolve(content: PaintRenderResult, next: SlotItem[], nodes: PaintNode[]) {
 		if (content == null || typeof content === 'boolean') {
 			return
 		}
@@ -318,14 +278,14 @@ export class PaintTemplateSlot {
 			next.push(item)
 			nodes.push(item.text)
 		}
-		else if (content instanceof PaintTemplateResult) {
+		else if (isPaintCompiledTemplateResult(content)) {
 			let template: PaintTemplate
 			if (previous instanceof PaintTemplate && previous.canUpdateBy(content)) {
 				template = previous
-				template.update(content)
+				template.update(content.values)
 			}
 			else {
-				template = new PaintTemplate(content)
+				template = this.makeTemplate(content.maker, content.context).initialize(content.values)
 			}
 
 			next.push(template)
@@ -335,6 +295,7 @@ export class PaintTemplateSlot {
 			let item = previous && 'block' in previous && !('nodeType' in previous) && previous.block.promise === content
 				? previous
 				: {block: new PaintAwaitBlock(content)}
+
 			next.push(item)
 			nodes.push(item.block)
 		}
@@ -382,13 +343,8 @@ export class PaintTemplateSlot {
 	dispose() {
 		this.release(this.items, [])
 		this.items = []
-		this.key = undefined
-
-		if (this.branches) {
-			for (let template of this.branches.values()) {
-				template.dispose()
-			}
-			this.branches.clear()
-		}
+		this.external = null
+		this.block?.dispose()
+		this.block = undefined
 	}
 }

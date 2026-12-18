@@ -211,6 +211,9 @@ export abstract class Shape<P extends ShapePath = ShapePath> extends PaintGraphi
 	/** Basic centered stroke extent, independent of layout. */
 	override get paintedBox() {
 		let box = this.localBox
-		return box && this.stroke !== null ? box.expand(this.strokeWidth / 2) : box
+		
+		return box && this.stroke !== null
+			? box.expand(this.strokeWidth / 2)
+			: box
 	}
 }

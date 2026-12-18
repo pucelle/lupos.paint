@@ -1,5 +1,5 @@
 import {ObjectUtils} from 'ff-kit'
-import type {TextRun} from '../font-text'
+import type {TextRun} from './helpers/font-text'
 import {TextBlock} from './text'
 
 

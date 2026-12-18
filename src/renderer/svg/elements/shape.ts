@@ -38,6 +38,7 @@ export function updateShape(
 			let path = tapered && shape instanceof Path
 				? shape.getRenderPath(getRenderScale(shape.worldTransform.preMultiply(view)))
 				: shape.getPath()
+				
 			setAttribute(el, 'd', path?.toSVGPathD() ?? '')
 		}
 	}

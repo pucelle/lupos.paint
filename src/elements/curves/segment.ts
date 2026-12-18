@@ -75,6 +75,7 @@ export abstract class Segment extends GeneratedPath {
 		let path = new CurvePath()
 		path.moveTo(this.x1, this.y1)
 		this.drawTo(path)
+		
 		return path
 	}
 

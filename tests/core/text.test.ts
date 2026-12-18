@@ -1,6 +1,7 @@
 import './setup'
 import {describe, expect, test, vi} from 'vitest'
-import {MemoryRenderer, PaintDirty, PaintGroup, PaintScene, RichText, Text, TextFont} from '../../out/index.js'
+import {MemoryRenderer, PaintDirty, PaintGroup, PaintScene, RichText, Text} from '../../out/index.js'
+import type {TextFont} from '../../out/elements/helpers/font-text/index.js'
 
 
 /** Give each grapheme a deterministic half-em advance. */

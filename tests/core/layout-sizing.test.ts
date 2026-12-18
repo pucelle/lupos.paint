@@ -2,8 +2,9 @@ import './setup'
 import {describe, expect, test, vi} from 'vitest'
 import {
 	Column, Image, LayoutConstraints, MemoryRenderer, PaintDirty, PaintScene,
-	Rect, RichText, Row, Text, TextFont,
+	Rect, RichText, Row, Text,
 } from '../../out/index.js'
+import type {TextFont} from '../../out/elements/helpers/font-text/index.js'
 
 
 /** Ten-unit advances and twenty-unit line height by default. */

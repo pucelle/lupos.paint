@@ -2,7 +2,7 @@ import {Box} from 'ff-kit'
 import {IntrinsicSizes, LayoutAxis, LayoutConstraints} from '../core/layout-types'
 import {PaintDirty} from '../core/dirty'
 import {PaintGraphic} from '../core/nodes/graphic'
-import {measureText, TextAlign, TextFont, TextLayoutOptions, TextMeasurement, TextMeasurer, TextRun} from '../font-text'
+import {measureText, TextAlign, TextFont, TextLayoutOptions, TextMeasurement, TextMeasurer, TextRun} from './helpers/font-text'
 
 
 /** Shared font, constraints and renderer-visible lines for plain and rich text. */

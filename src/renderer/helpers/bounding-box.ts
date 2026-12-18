@@ -14,6 +14,7 @@ export function getGraphicBounds(node: PaintGraphic, view?: Readonly<MatrixLike>
 	if (node instanceof Path && node.reshape?.gradientStroking) {
 		let transform = view ? node.worldTransform.preMultiply(view) : node.worldTransform
 		let box = node.getRenderBounds(getRenderScale(transform))
+
 		return box ? node.worldTransform.transformBox(box) : null
 	}
 
@@ -35,12 +36,14 @@ export function getGraphicBounds(node: PaintGraphic, view?: Readonly<MatrixLike>
 /** Accumulate the drawn extent of live leaves without allocating a flattened render tree. */
 export function getPaintedBounds(root: PaintElement, view?: Readonly<MatrixLike>) {
 	let bounds: Box | null = null
+
 	visitGraphics(root, graphic => {
 		let box = graphic.worldVisible && graphic.worldOpacity > 0 ? getGraphicBounds(graphic, view) : null
 		if (box) {
 			bounds = bounds ? bounds.unionSelf(box) : box
 		}
 	})
+	
 	return bounds as Box | null
 }
 

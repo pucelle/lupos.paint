@@ -1,7 +1,7 @@
 import './setup'
 import {describe, expect, test, vi} from 'vitest'
-import {UpdateQueue} from 'lupos'
-import {PaintBinding, PaintComponent, PaintGroup, PaintScene, PaintSlotContentType, PaintTemplateResult, PaintTemplateSlot, Rect, Row, Text, paint} from 'lupos.paint'
+import {UpdateQueue, SlotContentType} from 'lupos'
+import {PaintBinding, PaintComponent, PaintGroup, PaintScene, PaintTemplateResult, PaintTemplateSlot, Rect, Row, Text, paint} from 'lupos.paint'
 
 
 /** A distinct fallback for each physical outlet. */
@@ -146,9 +146,9 @@ describe('Specialized content', () => {
 			view.count++
 			await scene.untilRendered()
 			let types = update.mock.contexts.map(slot => (slot as PaintTemplateSlot).knownContentType)
-			expect(types).not.toContain(PaintSlotContentType.Text)
-			expect(types).not.toContain(PaintSlotContentType.Node)
-			expect(types).toContain(PaintSlotContentType.NodeList)
+			expect(types).not.toContain(SlotContentType.Text)
+			expect(types).not.toContain(SlotContentType.Node)
+			expect(types).toContain(SlotContentType.NodeList)
 			view.label = 'new'
 			view.list = []
 			await scene.untilRendered()
@@ -174,7 +174,7 @@ describe('Specialized content', () => {
 
 	test('a positional list retains compatible templates and replaces changed or removed roots', () => {
 		let group = new PaintGroup()
-		let slot = new PaintTemplateSlot(group, null, PaintSlotContentType.TemplateResultList)
+		let slot = new PaintTemplateSlot(group, null, SlotContentType.TemplateResultList)
 		let make = (name: string) => paint`<Text>${name}</Text>`
 		let values = [make('A'), make('B')]
 		slot.update(values)

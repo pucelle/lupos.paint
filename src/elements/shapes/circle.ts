@@ -26,7 +26,9 @@ export class Circle extends CenteredShape {
 
 	/** Natural bounds independent of stroke properties. */
 	protected override measure() {
-		return this.r > 0 ? this.centeredBox(this.r, this.r) : null
+		return this.r > 0
+			? this.centeredBox(this.r, this.r)
+			: null
 	}
 
 	/** The same curve representation as an ellipse with equal radii. */
