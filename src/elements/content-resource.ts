@@ -1,8 +1,14 @@
+import {PaintResourceFlags} from '../core/paint-types'
 import {PaintGroup, PaintNode, PaintResource, PaintScene} from '../core'
 
 
 /** An isolated subtree with one shared layout, regardless of the number of consumers. */
 export abstract class ContentResource extends PaintResource {
+
+	/** Shared resource category. */
+	override get resourceFlags(): PaintResourceFlags {
+		return PaintResourceFlags.Content
+	}
 
 	/** Content stays intact between uses, outside the visible scene. */
 	override readonly content = new PaintGroup()

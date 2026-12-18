@@ -1,8 +1,14 @@
+import {PaintResourceType} from '../core/paint-types'
 import {ContentResource} from './content-resource'
 
 
 /** A repeating tile. Tile dimensions are independent of the consumer's layout. */
 export class Pattern extends ContentResource {
+
+	/** Built-in renderer type. */
+	override get resourceType(): PaintResourceType {
+		return PaintResourceType.Pattern
+	}
 
 	/** Horizontal origin of the tile. */
 	private _x: number = 0

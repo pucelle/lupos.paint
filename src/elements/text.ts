@@ -1,3 +1,4 @@
+import {PaintElementFlags, PaintElementType} from '../core/paint-types'
 import {Box} from 'ff-kit'
 import {IntrinsicSizes, LayoutAxis, LayoutConstraints} from '../core/layout-types'
 import {PaintDirty} from '../core/dirty'
@@ -7,6 +8,10 @@ import {measureText, TextAlign, TextFont, TextLayoutOptions, TextMeasurement, Te
 
 /** Shared font, constraints and renderer-visible lines for plain and rich text. */
 export abstract class TextBlock extends PaintGraphic implements TextLayoutOptions {
+
+	static {
+		this.defineElementType(PaintElementType.None, PaintElementFlags.TextBlock)
+	}
 
 	/** Measurement with authored constraints, independent of the parent's allocation. */
 	private natural: TextMeasurement | null = null
@@ -335,6 +340,10 @@ export abstract class TextBlock extends PaintGraphic implements TextLayoutOption
 
 /** Plain text retains its own lines even when wrapped. */
 export class Text extends TextBlock {
+
+	static {
+		this.defineElementType(PaintElementType.Text)
+	}
 
 	/** Text including explicit line breaks. */
 	private value: string

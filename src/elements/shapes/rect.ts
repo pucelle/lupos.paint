@@ -1,3 +1,4 @@
+import {PaintElementType} from '../../core/paint-types'
 import {Box} from 'ff-kit'
 import {CurvePath} from '../../geometry'
 import {PaintSource, Shape} from './shape'
@@ -5,6 +6,10 @@ import {PaintSource, Shape} from './shape'
 
 /** A filled rectangle with its origin at the top left. */
 export class Rect extends Shape<CurvePath> {
+
+	static {
+		this.defineElementType(PaintElementType.Rect)
+	}
 
 	/** Width in scene units before transforms. */
 	private rectWidth: number

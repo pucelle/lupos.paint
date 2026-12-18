@@ -1,3 +1,4 @@
+import {PaintElementType} from '../../core/paint-types'
 import type {CurvePath} from '../../geometry'
 import type {PaintSource} from '../shapes/shape'
 import {ArcSegment} from './arc'
@@ -5,6 +6,10 @@ import {ArcSegment} from './arc'
 
 /** An elliptical arc with independently sized, rotated axes. */
 export class EllipticalArc extends ArcSegment {
+
+	static {
+		this.defineElementType(PaintElementType.EllipticalArc)
+	}
 
 	constructor(
 		x1 = 0, y1 = 0,

@@ -1,3 +1,7 @@
+export * from './view-renderer'
+export * from './view-dirty'
+export * from './export-options'
 export * from './viewport'
 export * from './helpers'
 export * from './svg'
+export * from './canvas'

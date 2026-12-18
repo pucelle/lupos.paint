@@ -1,4 +1,4 @@
-import {graphemes, TextMeasurer} from './font-measurement'
+import {graphemes, TextFont, TextMeasurer} from './font-measurement'
 
 
 /** Created lazily so importing the package works without a DOM. */
@@ -15,8 +15,7 @@ export const measureText: TextMeasurer = (text, font) => {
 		return {width: graphemes(text).length * font.fontSize * 0.6}
 	}
 
-	let {fontStyle, fontWeight, fontSize, fontFamily} = font
-	context.font = `${fontStyle} ${fontWeight} ${fontSize}px ${fontFamily}`
+	context.font = canvasFont(font)
 	let metrics = context.measureText(text)
 
 	return {
@@ -24,4 +23,10 @@ export const measureText: TextMeasurer = (text, font) => {
 		ascent: metrics.fontBoundingBoxAscent,
 		descent: metrics.fontBoundingBoxDescent,
 	}
+}
+
+
+/** Use exactly the same font shorthand for measurement and painting. */
+export function canvasFont({fontStyle, fontWeight, fontSize, fontFamily}: TextFont) {
+	return `${fontStyle} ${fontWeight} ${fontSize}px ${fontFamily}`
 }

@@ -1,4 +1,4 @@
-import {PaintGraphic} from './nodes/graphic'
+import type {PaintGraphic} from './nodes/graphic'
 import {PaintNode} from './nodes/node'
 import type {PaintScene} from './scene'
 
@@ -55,7 +55,7 @@ export class MemoryRenderer implements PaintRenderer {
 		let graphics: PaintGraphic[] = []
 		if (this.scene) {
 			for (let node of this.scene.walkElements()) {
-				if (node instanceof PaintGraphic && node.worldVisible) {
+				if (node.isGraphic() && node.worldVisible) {
 					graphics.push(node)
 				}
 			}
@@ -82,13 +82,13 @@ export class MemoryRenderer implements PaintRenderer {
 		let removed: number[] = []
 
 		for (let node of scene.dirtyNodes.keys()) {
-			if (node instanceof PaintGraphic) {
+			if (node.isGraphic()) {
 				changed.push(node)
 			}
 		}
 
 		for (let node of scene.removedNodes) {
-			if (node instanceof PaintGraphic) {
+			if (node.isGraphic()) {
 				removed.push(this.getGraphicId(node))
 			}
 		}

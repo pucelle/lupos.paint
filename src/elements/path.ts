@@ -1,3 +1,4 @@
+import {PaintElementFlags, PaintElementType} from '../core/paint-types'
 import {ObjectUtils} from 'ff-kit'
 import {CurvePath, CurvePathGroup, PathReshapeOptions, reshapeCurvePath} from '../geometry'
 import {PaintSource, Shape, ShapePath} from './shapes/shape'
@@ -5,6 +6,10 @@ import {PaintSource, Shape, ShapePath} from './shapes/shape'
 
 /** A retained curve or compound path. Each subpath is reshaped independently. */
 export class Path extends Shape {
+
+	static {
+		this.defineElementType(PaintElementType.Path, PaintElementFlags.Path)
+	}
 
 	/** Authored curves remain unchanged by shaping and renderer sampling. */
 	private source: ShapePath

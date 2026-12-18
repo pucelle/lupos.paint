@@ -1,7 +1,7 @@
 import {Matrix} from 'ff-kit'
 import {getIncrementalId} from 'lupos'
-import {PaintElement, PaintResource} from '../../core'
-import {ClipPath, Gradient, LinearGradient, Mask, PaintSource, Pattern, RadialGradient} from '../../elements'
+import type {PaintElement, PaintResource} from '../../core'
+import type {PaintSource} from '../../elements'
 import {createSVG, setAttribute} from './helpers/attributes'
 import {updateGradient} from './resources/gradient'
 import {SVGTree} from './svg-tree'
@@ -124,17 +124,17 @@ export class SVGResources {
 		}
 
 		let el = entry.el
-		if (resource instanceof Gradient) {
+		if (resource.isGradient()) {
 			updateGradient(el, resource)
 		}
-		else if (resource instanceof ClipPath) {
+		else if (resource.isClipPath()) {
 			let path = el.firstElementChild ?? el.appendChild(createSVG(el, 'path'))
 			setAttribute(el, 'clipPathUnits', 'userSpaceOnUse')
 			setAttribute(path, 'd', resource.path?.toSVGPathD() ?? '')
 			setAttribute(path, 'clip-rule', resource.fillRule)
 		}
-		else if (resource instanceof Mask || resource instanceof Pattern) {
-			if (resource instanceof Mask) {
+		else if (resource.isMask() || resource.isPattern()) {
+			if (resource.isMask()) {
 				setAttribute(el, 'maskContentUnits', 'userSpaceOnUse')
 				setAttribute(el, 'mask-type', resource.mode)
 			}
@@ -154,19 +154,19 @@ export class SVGResources {
 
 	/** Only paint resources with a native representation may enter defs. */
 	private create(resource: PaintResource) {
-		if (resource instanceof LinearGradient) {
+		if (resource.isLinearGradient()) {
 			return createSVG(this.defs, 'linearGradient')
 		}
-		else if (resource instanceof RadialGradient) {
+		else if (resource.isRadialGradient()) {
 			return createSVG(this.defs, 'radialGradient')
 		}
-		else if (resource instanceof ClipPath) {
+		else if (resource.isClipPath()) {
 			return createSVG(this.defs, 'clipPath')
 		}
-		else if (resource instanceof Mask) {
+		else if (resource.isMask()) {
 			return createSVG(this.defs, 'mask')
 		}
-		else if (resource instanceof Pattern) {
+		else if (resource.isPattern()) {
 			return createSVG(this.defs, 'pattern')
 		}
 

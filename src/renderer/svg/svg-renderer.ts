@@ -1,25 +1,20 @@
-import type {PaintElement, PaintRenderer, PaintScene} from '../../core'
-import {PaintViewport} from '../viewport'
+import type {PaintElement, PaintScene} from '../../core'
+import {ViewDirty} from '../view-dirty'
+import {PaintViewRenderer, PaintViewRendererOptions} from '../view-renderer'
 import {createSVG, setAttribute} from './helpers/attributes'
-import {exportSVG, SVGExportOptions} from './svg-export'
+import {exportSVG, rasterizeSVG, SVGCanvasOptions, SVGExportOptions} from './svg-export'
 import {SVGResources} from './svg-resources'
 import {SVGTree} from './svg-tree'
 
 
 /** Retained SVG target. Application-owned content in the host is left intact. */
-export class SVGRenderer implements PaintRenderer {
-
-	/** Supplied or automatically created SVG host. */
-	readonly el: SVGSVGElement
-
-	/** View changes request a presentation only on this target. */
-	readonly viewport = new PaintViewport(() => this.scene?.invalidateRenderer(this))
-
-	/** The scene owning the current native handles. */
-	private scene: PaintScene | null = null
+export class SVGRenderer extends PaintViewRenderer<SVGSVGElement> {
 
 	/** Renderer-owned definition container. */
 	private defs: SVGDefsElement
+
+	/** Optional backdrop in view coordinates, outside the transformed layer. */
+	private backgroundRect: SVGRectElement
 
 	/** Scene-to-view transform lives above the root group. */
 	private layer: SVGGElement
@@ -30,24 +25,14 @@ export class SVGRenderer implements PaintRenderer {
 	/** Native handles for the main scene. */
 	private tree: SVGTree
 
-	/** Replay from live elements after an interrupted DOM update. */
-	private failed = false
+	constructor(el?: SVGSVGElement, options?: PaintViewRendererOptions) {
+		super(el ?? document.createElementNS('http://www.w3.org/2000/svg', 'svg'), options)
 
-	constructor(el?: SVGSVGElement) {
-		this.el = el ?? document.createElementNS('http://www.w3.org/2000/svg', 'svg')
 		this.defs = createSVG(this.el, 'defs')
+		this.backgroundRect = createSVG(this.el, 'rect')
 		this.layer = createSVG(this.el, 'g')
 		this.resources = new SVGResources(this.defs)
 		this.tree = new SVGTree(this.layer, this.resources)
-	}
-
-	/** Reject accidental sharing before the second scene schedules a frame. */
-	attach(scene: PaintScene) {
-		if (this.scene && this.scene !== scene) {
-			throw new Error('This SVG renderer is already attached to another scene.')
-		}
-
-		this.scene = scene
 	}
 
 	/** Find a native element currently retained by this view. */
@@ -55,68 +40,90 @@ export class SVGRenderer implements PaintRenderer {
 		return this.tree.getElement(node)
 	}
 
-	/** Apply a scene presentation and any coalesced viewport changes. */
-	render(scene: PaintScene) {
-		this.attach(scene)
-		let replay = this.failed
+	/** Apply only the changes local to this view and the current scene batch. */
+	protected draw(scene: PaintScene, changes: ViewDirty) {
+		let replay = !!(changes & ViewDirty.Redraw) && !!this.layer.parentNode
 		if (replay) {
 			this.reset()
 		}
 
-		this.failed = true
 		if (!this.layer.parentNode) {
 			this.el.append(this.defs, this.layer)
 		}
 
+		if (changes & ViewDirty.Size && this.managedSize) {
+			setAttribute(this.el, 'width', this.width)
+			setAttribute(this.el, 'height', this.height)
+		}
+
+		if (changes & (ViewDirty.Background | ViewDirty.Size | ViewDirty.Redraw)) {
+			this.updateBackground()
+		}
+
 		let view = this.viewport.transform
 		setAttribute(this.layer, 'transform', view.isI() ? null : view.toString())
+		
 		this.resources.setView(view)
-		this.tree.render(scene, view, this.viewport.visibleBox, replay)
+		this.tree.simplified = this.simplifyDetails
+		this.tree.render(scene, view, this.culling ? this.viewport.visibleBox : null, replay)
 		this.resources.flush()
-		this.failed = false
 	}
 
-	/** Release only renderer-owned content, keeping the viewport for reuse. */
-	clear() {
-		this.reset()
-		this.layer.remove()
-		this.defs.remove()
-		this.scene = null
-		this.failed = false
+	/** Respect an application-provided viewBox without changing its origin. */
+	private updateBackground() {
+		let rect = this.backgroundRect
+		if (this.background === null) {
+			rect.remove()
+			return
+		}
+
+		let box = this.el.viewBox?.baseVal
+		let hasBox = box && box.width > 0 && box.height > 0
+		setAttribute(rect, 'x', hasBox ? box.x : 0)
+		setAttribute(rect, 'y', hasBox ? box.y : 0)
+		setAttribute(rect, 'width', hasBox ? box.width : '100%')
+		setAttribute(rect, 'height', hasBox ? box.height : '100%')
+		setAttribute(rect, 'fill', this.background)
+		setAttribute(rect, 'pointer-events', 'none')
+
+		if (!rect.parentNode) {
+			this.el.insertBefore(rect, this.layer)
+		}
 	}
 
-	/** Discard incomplete or detached native state. */
-	private reset() {
+	/** Release only renderer-owned native content. */
+	protected reset() {
 		this.tree.clear()
 		this.resources.clear()
+		this.layer.remove()
+		this.backgroundRect.remove()
+		this.defs.remove()
 	}
 
-	/** Render an independent SVG, including any graphics culled from the live view. */
+	/** Render a full-detail snapshot, including any graphics culled from the live view. */
 	async exportSVG(options: SVGExportOptions = {}) {
-		let scene = this.scene
-		if (!scene) {
-			throw new Error('SVG export requires an attached scene.')
-		}
+		let root = await this.prepareExport(options)
+		let background = options.background === undefined ? this.background : options.background
 
-		await scene.untilRendered()
-
-		if (this.scene !== scene) {
-			throw new Error('The renderer was detached during export.')
-		}
-
-		return exportSVG(this.el, scene.root, this.viewport, options)
+		return exportSVG(this.el, root, this.viewport, {...options, background})
 	}
 
 	/** Serialize in the host document's DOM environment. */
 	async exportString(options?: SVGExportOptions) {
 		let svg = await this.exportSVG(options)
 		let Serializer = svg.ownerDocument.defaultView?.XMLSerializer ?? XMLSerializer
-		
+
 		return new Serializer().serializeToString(svg)
 	}
 
 	/** Produce a downloadable SVG file. */
 	async exportBlob(options?: SVGExportOptions) {
 		return new Blob([await this.exportString(options)], {type: 'image/svg+xml'})
+	}
+
+	/** Rasterize a self-contained snapshot at the requested pixel density. */
+	async exportCanvas(options: SVGCanvasOptions = {}) {
+		let svg = await this.exportSVG({...options, embedImages: true, embedFonts: true})
+		return rasterizeSVG(svg, options.pixelRatio ?? 1)
 	}
 }

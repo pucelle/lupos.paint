@@ -1,3 +1,4 @@
+import {PaintElementFlags, PaintElementType} from '../../core/paint-types'
 import {ObjectUtils} from 'ff-kit'
 import {PaintDirty, PaintGraphic} from '../../core'
 import type {CurvePath, CurvePathGroup} from '../../geometry'
@@ -15,6 +16,10 @@ export type ShapePath = CurvePath | CurvePathGroup | null
 
 /** Vector graphic with shared styling and lazily constructed geometry. */
 export abstract class Shape<P extends ShapePath = ShapePath> extends PaintGraphic {
+
+	static {
+		this.defineElementType(PaintElementType.None, PaintElementFlags.Shape)
+	}
 
 	/** Generated only on demand, shared by renderers. */
 	private geometry: P | undefined

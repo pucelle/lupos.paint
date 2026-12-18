@@ -1,10 +1,10 @@
 import {Box, Matrix} from 'ff-kit'
 import {EditType, getEditRecord} from 'lupos'
-import {PaintDirty, PaintElement, PaintGraphic, PaintGroup, PaintScene} from '../../core'
-import {Path} from '../../elements'
+import {PaintDirty, PaintElement, PaintGroup, PaintScene} from '../../core'
+import type {Path} from '../../elements'
 import {getGraphicBounds, ViewportCuller} from '../helpers'
 import {createElement, updateElement} from './elements/element'
-import {isTapered} from './elements/shape'
+import {isTapered} from '../helpers/shape'
 import type {SVGResources} from './svg-resources'
 
 
@@ -28,6 +28,9 @@ export class SVGTree {
 
 	/** Last applied view snapshot. */
 	private view: Readonly<Matrix> = Matrix.i()
+
+	/** Overview rendering applies only to the live view, never to masks or exports. */
+	simplified = false
 
 	constructor(host: SVGElement, resources: SVGResources) {
 		this.host = host
@@ -63,7 +66,7 @@ export class SVGTree {
 					if (replay) {
 						expanded.set(node, PaintDirty.All)
 					}
-					else if (node instanceof PaintGraphic && !expanded.has(node)) {
+					else if (node.isGraphic() && !expanded.has(node)) {
 						expanded.set(node, PaintDirty.None)
 					}
 				}
@@ -92,7 +95,7 @@ export class SVGTree {
 	}
 
 	/** Resource content and independent exports use an explicit full synchronization. */
-	sync(root: PaintGroup, view: Readonly<Matrix>) {
+	sync(root: PaintElement, view: Readonly<Matrix>) {
 		let changes = new Map<PaintElement, PaintDirty>()
 		this.view = view
 
@@ -119,20 +122,22 @@ export class SVGTree {
 	}
 
 	/** Create every required element before reconciling parents in arbitrary dirty order. */
-	private apply(root: PaintGroup, changes: ReadonlyMap<PaintElement, PaintDirty>, cull: boolean) {
+	private apply(root: PaintElement, changes: ReadonlyMap<PaintElement, PaintDirty>, cull: boolean) {
 		let parents = new Set<PaintGroup>()
 
 		for (let [node, flags] of changes) {
 			let el = this.elements.get(node)
-			if (cull && node instanceof PaintGraphic && !this.culler.includes(getGraphicBounds(node, this.view))) {
+			if (cull && node.isGraphic() && !this.culler.includes(getGraphicBounds(node, this.view))) {
 				this.remove(node)
 				continue
 			}
 
 			if (!el) {
-				el = createElement(this.host, node)
+				el = createElement(this.host, node, this.simplified)
 				this.elements.set(node, el)
+
 				flags = PaintDirty.All
+
 				if (node === root) {
 					this.host.appendChild(el)
 				}
@@ -142,17 +147,19 @@ export class SVGTree {
 			}
 
 			if (flags & PaintDirty.Structure) {
+
 				// A group can become the child of its former descendant in a single frame.
 				if (el.parentNode && node !== root && node.parent && el.parentNode !== this.elements.get(node.parent)) {
 					el.remove()
 					parents.add(node.parent)
 				}
+				
 				if (node.isGroup()) {
 					parents.add(node)
 				}
 			}
 
-			if (flags & PaintDirty.Geometry && node instanceof Path) {
+			if (flags & PaintDirty.Geometry && node.isPath()) {
 				if (isTapered(node)) {
 					this.tapered.add(node)
 				}
@@ -162,7 +169,7 @@ export class SVGTree {
 			}
 
 			if (flags) {
-				updateElement(el, node, flags, this.resources, this.view)
+				updateElement(el, node, flags, this.resources, this.view, this.simplified)
 			}
 		}
 
@@ -210,7 +217,7 @@ export class SVGTree {
 			this.elements.delete(node)
 			this.resources.release(el)
 
-			if (node instanceof Path) {
+			if (node.isPath()) {
 				this.tapered.delete(node)
 			}
 		}

@@ -36,6 +36,8 @@ const PAGE = `<!doctype html>
 <script type="module">
 	try {
 		await import('/test/svg.mjs')
+		await import('/test/canvas.mjs')
+		${process.argv.includes('--benchmark') ? "await import('/test/benchmark.mjs')" : ''}
 		await fetch('/result', {method: 'POST', body: 'passed'})
 	}
 	catch (error) {
@@ -56,13 +58,17 @@ async function run() {
 		if (url === '/') {
 			response.writeHead(200, {'Content-Type': 'text/html'}).end(PAGE)
 		}
-		else if (url === '/result' && request.method === 'POST' && request.headers.origin === 'http://' + request.headers.host) {
+		else if ((url === '/result' || url === '/metrics' && process.argv.includes('--benchmark'))
+			&& request.method === 'POST' && request.headers.origin === 'http://' + request.headers.host) {
 			let value = ''
 			for await (let chunk of request) {
 				value += chunk
 			}
 			response.end()
-			if (value === 'passed') {
+			if (url === '/metrics') {
+				console.table(JSON.parse(value))
+			}
+			else if (value === 'passed') {
 				result.resolve()
 			}
 			else {
@@ -94,9 +100,9 @@ async function run() {
 		], {windowsHide: true, stdio: 'ignore'})
 		browser.once('error', result.reject)
 		browser.once('exit', code => result.reject(new Error('Browser exited early with code ' + code)))
-		timer = setTimeout(() => result.reject(new Error('SVG browser test timed out')), 30000)
+		timer = setTimeout(() => result.reject(new Error('SVG browser test timed out')), process.argv.includes('--benchmark') ? 120000 : 30000)
 		await result.promise
-		console.log('Chromium SVG integration and pixel checks passed.')
+		console.log('Chromium SVG and Canvas integration and pixel checks passed.')
 	}
 	finally {
 		clearTimeout(timer)

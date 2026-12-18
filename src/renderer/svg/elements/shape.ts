@@ -1,15 +1,9 @@
 import type {MatrixLike} from 'ff-kit'
 import {PaintDirty} from '../../../core'
-import {Circle, Path, Rect, Shape} from '../../../elements'
-import {getRenderScale} from '../../helpers'
+import type {Shape} from '../../../elements'
+import {getShapeRenderPath, isTapered} from '../../helpers/shape'
 import {setAttribute} from '../helpers/attributes'
 import type {SVGResources} from '../svg-resources'
-
-
-/** A tapered path is a filled outline, including its caps, joins and dash intervals. */
-export function isTapered(node: Shape) {
-	return node instanceof Path && !!node.reshape?.gradientStroking
-}
 
 
 /** Keep primitive geometry native and serialize all other curves through the geometry API. */
@@ -22,29 +16,26 @@ export function updateShape(
 ) {
 	let tapered = isTapered(shape)
 	if (flags & (PaintDirty.Geometry | PaintDirty.RenderGeometry) || tapered && flags & (PaintDirty.Transform | PaintDirty.Style)) {
-		if (shape instanceof Rect) {
+		if (shape.isRect()) {
 			let {rx, ry} = shape.cornerRadii
 			setAttribute(el, 'width', Math.max(0, shape.width))
 			setAttribute(el, 'height', Math.max(0, shape.height))
 			setAttribute(el, 'rx', rx || null)
 			setAttribute(el, 'ry', ry || null)
 		}
-		else if (shape instanceof Circle) {
+		else if (shape.isCircle()) {
 			setAttribute(el, 'cx', shape.cx)
 			setAttribute(el, 'cy', shape.cy)
 			setAttribute(el, 'r', Math.max(0, shape.r))
 		}
 		else {
-			let path = shape instanceof Path
-				? shape.getRenderPath(getRenderScale(shape.worldTransform.preMultiply(view)))
-				: shape.getPath()
-				
+			let path = getShapeRenderPath(shape, view)
 			setAttribute(el, 'd', path?.toSVGPathD() ?? '')
 		}
 	}
 
 	// Reshaping can switch the roles of fill and stroke without a style mutation.
-	if (flags & PaintDirty.Style || shape instanceof Path && flags & PaintDirty.Geometry) {
+	if (flags & PaintDirty.Style || shape.isPath() && flags & PaintDirty.Geometry) {
 		updatePaint(el, shape, resources, tapered)
 	}
 }

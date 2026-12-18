@@ -1,2 +1,2 @@
 export * from './svg-renderer'
-export type {SVGExportOptions} from './svg-export'
+export type {SVGExportOptions, SVGCanvasOptions} from './svg-export'

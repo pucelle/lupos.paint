@@ -1,3 +1,5 @@
+import {PaintElementFlags} from '../paint-types'
+import type {PaintGraphic} from './graphic'
 import {forgetPaintRemoval, isLeaving} from '../../template/removal'
 import type {PaintComponent} from '../component'
 import type {PaintScene} from '../scene'
@@ -102,6 +104,16 @@ export abstract class PaintNode {
 	/** Whether this node participates in layout and painting. */
 	isElement(): this is PaintElement {
 		return (this.nodeType & ELEMENT_TYPES) !== 0
+	}
+
+	/** Structural nodes have no drawing categories. */
+	get elementFlags(): PaintElementFlags {
+		return PaintElementFlags.None
+	}
+
+	/** Whether this is a PaintGraphic instance or a subclass. */
+	isGraphic(): this is PaintGraphic {
+		return (this.elementFlags & PaintElementFlags.Graphic) !== 0
 	}
 
 	/** Whether this node is a plain group or a component. */

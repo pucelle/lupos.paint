@@ -1,3 +1,5 @@
+import {PaintElementFlags, PaintElementType} from '../paint-types'
+import type {Circle, Ellipse, Image, Path, Rect, Shape, TextBlock} from '../../elements'
 import {PaintTransitionState, TransitionFrame} from '../../transitions/transition-state'
 import {applyMixins, Box, Matrix, MatrixLike, ObjectUtils, Point} from 'ff-kit'
 import {EventFirer} from 'lupos'
@@ -26,6 +28,56 @@ export interface PaintElement<E = any> extends PaintNode {}
 
 /** An element participates in measurement, placement and scene presentation. */
 export abstract class PaintElement<E = any> extends EventFirer<E & PaintTransitionEvents> {
+
+	/** Built-in representation used for exact renderer dispatch. */
+	get elementType(): PaintElementType {
+		return PaintElementType.None
+	}
+
+	/** Store renderer constants once per prototype and inherit parent categories. */
+	protected static defineElementType(type: PaintElementType, flag = PaintElementFlags.None) {
+		Object.defineProperty(this.prototype, 'elementType', {value: type})
+
+		if (flag) {
+			let value = this.prototype.elementFlags | flag
+			Object.defineProperty(this.prototype, 'elementFlags', {value})
+		}
+	}
+
+	/** Whether this is a Shape instance or a subclass. */
+	isShape(): this is Shape {
+		return (this.elementFlags & PaintElementFlags.Shape) !== 0
+	}
+
+	/** Whether this is a Path instance or a subclass. */
+	isPath(): this is Path {
+		return (this.elementFlags & PaintElementFlags.Path) !== 0
+	}
+
+	/** Whether this is a TextBlock instance or a subclass. */
+	isTextBlock(): this is TextBlock {
+		return (this.elementFlags & PaintElementFlags.TextBlock) !== 0
+	}
+
+	/** Whether this is a Rect instance or a subclass. */
+	isRect(): this is Rect {
+		return this.elementType === PaintElementType.Rect
+	}
+
+	/** Whether this is a Circle instance or a subclass. */
+	isCircle(): this is Circle {
+		return this.elementType === PaintElementType.Circle
+	}
+
+	/** Whether this is an Ellipse instance or a subclass. */
+	isEllipse(): this is Ellipse {
+		return this.elementType === PaintElementType.Ellipse
+	}
+
+	/** Whether this is an Image instance or a subclass. */
+	isImage(): this is Image {
+		return this.elementType === PaintElementType.Image
+	}
 
 	/** Groups and components override the default element kind. */
 	get nodeType(): PaintNodeType.Element | PaintNodeType.Group | PaintNodeType.Component {

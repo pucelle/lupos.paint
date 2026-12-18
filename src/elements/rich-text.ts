@@ -1,3 +1,4 @@
+import {PaintElementType} from '../core/paint-types'
 import {ObjectUtils} from 'ff-kit'
 import type {TextRun} from './helpers/font-text'
 import {TextBlock} from './text'
@@ -5,6 +6,10 @@ import {TextBlock} from './text'
 
 /** Styled text runs sharing a common line layout. No HTML parsing is required. */
 export class RichText extends TextBlock {
+
+	static {
+		this.defineElementType(PaintElementType.RichText)
+	}
 
 	/** Inline overrides are immutable snapshots. */
 	private pieces: readonly TextRun[] = []

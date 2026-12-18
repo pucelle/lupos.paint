@@ -1,9 +1,14 @@
+import {PaintElementType} from '../../core/paint-types'
 import {CenteredShape} from './ellipse'
 import type {PaintSource} from './shape'
 
 
 /** A circle with a single radius in local coordinates. */
 export class Circle extends CenteredShape {
+
+	static {
+		this.defineElementType(PaintElementType.Circle)
+	}
 
 	constructor(r = 0, fill: PaintSource = 'black') {
 		super(fill)

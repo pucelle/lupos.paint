@@ -1,3 +1,5 @@
+import {PaintResourceFlags, PaintResourceType} from './paint-types'
+import type {ClipPath, Gradient, LinearGradient, Mask, Pattern, RadialGradient} from '../elements'
 import type {PaintElement} from './nodes/element'
 import type {PaintGroup} from './nodes/group'
 import type {PaintScene} from './scene'
@@ -9,6 +11,46 @@ const CONTENT_OWNERS = new WeakMap<PaintElement, PaintResource>()
 
 /** A shared paint input, independent of the main scene's layout and drawing order. */
 export abstract class PaintResource {
+
+	/** Custom resources have no built-in representation. */
+	get resourceType(): PaintResourceType {
+		return PaintResourceType.None
+	}
+
+	/** Resource categories inherited by concrete implementations. */
+	get resourceFlags(): PaintResourceFlags {
+		return PaintResourceFlags.None
+	}
+
+	/** Whether this is a Gradient instance or a subclass. */
+	isGradient(): this is Gradient {
+		return (this.resourceFlags & PaintResourceFlags.Gradient) !== 0
+	}
+
+	/** Whether this is a LinearGradient instance or a subclass. */
+	isLinearGradient(): this is LinearGradient {
+		return this.resourceType === PaintResourceType.LinearGradient
+	}
+
+	/** Whether this is a RadialGradient instance or a subclass. */
+	isRadialGradient(): this is RadialGradient {
+		return this.resourceType === PaintResourceType.RadialGradient
+	}
+
+	/** Whether this is a ClipPath instance or a subclass. */
+	isClipPath(): this is ClipPath {
+		return this.resourceType === PaintResourceType.ClipPath
+	}
+
+	/** Whether this is a Mask instance or a subclass. */
+	isMask(): this is Mask {
+		return this.resourceType === PaintResourceType.Mask
+	}
+
+	/** Whether this is a Pattern instance or a subclass. */
+	isPattern(): this is Pattern {
+		return this.resourceType === PaintResourceType.Pattern
+	}
 
 	/** A consumer may use the same resource for both fill and stroke. */
 	private users = new Map<PaintElement, number>()

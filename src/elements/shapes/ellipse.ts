@@ -1,3 +1,4 @@
+import {PaintElementType} from '../../core/paint-types'
 import {Box} from 'ff-kit'
 import {CurvePath} from '../../geometry'
 import {PaintSource, Shape} from './shape'
@@ -59,6 +60,10 @@ export abstract class CenteredShape extends Shape<CurvePath> {
 
 /** An ellipse rotated about its own center. */
 export class Ellipse extends CenteredShape {
+
+	static {
+		this.defineElementType(PaintElementType.Ellipse)
+	}
 
 	constructor(rx = 0, ry = 0, fill: PaintSource = 'black') {
 		super(fill)

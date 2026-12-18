@@ -1,4 +1,5 @@
 import {Box, BoxLike, Coord, Matrix, MatrixLike} from 'ff-kit'
+import {ViewDirty} from './view-dirty'
 
 
 /** Renderer-local coordinates and optional view-space limits for culling. */
@@ -8,12 +9,15 @@ export class PaintViewport {
 	private matrix = Matrix.i()
 
 	/** Null keeps every graphic, including graphics outside the host. */
-	private limits: Box | null = null
+	private limits: Box | null | undefined
+
+	/** Managed size only applies until the caller supplies explicit bounds. */
+	private automatic: Box | null = null
 
 	/** Schedule just the owning renderer. */
-	private changed?: () => void
+	private changed?: (flags: ViewDirty) => void
 
-	constructor(changed?: () => void) {
+	constructor(changed?: (flags: ViewDirty) => void) {
 		this.changed = changed
 	}
 
@@ -23,25 +27,38 @@ export class PaintViewport {
 	}
 
 	set transform(value: MatrixLike) {
-		if (!this.matrix.equals(value)) {
-			this.matrix = Matrix.fromMatrixLike(value)
-			this.changed?.()
-		}
+		let changed = this.$setTransform(value)
+		this.changed?.(changed ? ViewDirty.Transform : ViewDirty.None)
 	}
 
-	/** Explicit viewport in SVG user units, independent of CSS size and device pixels. */
+	/** @internal Fit during presentation without scheduling a second presentation. */
+	$setTransform(value: MatrixLike) {
+		if (this.matrix.equals(value)) {
+			return false
+		}
+
+		this.matrix = Matrix.fromMatrixLike(value)
+		return true
+	}
+
+	/** Explicit viewport in logical view units, independent of CSS size and device pixels. */
 	get bounds(): Readonly<Box> | null {
-		return this.limits
+		return this.limits === undefined ? this.automatic : this.limits
 	}
 
-	set bounds(value: BoxLike | null) {
-		let next = value ? Box.fromLike(value) : null
-		if (next && this.limits?.equals(next) || !next && !this.limits) {
-			return
+	set bounds(value: BoxLike | null | undefined) {
+		let before = this.bounds
+		this.limits = value ? Box.fromLike(value) : value
+		let after = this.bounds
+		
+		if (before ? !after || !before.equals(after) : after) {
+			this.changed?.(ViewDirty.Bounds)
 		}
+	}
 
-		this.limits = next
-		this.changed?.()
+	/** @internal Keep explicit limits, including null, independent of resize. */
+	$resize(width: number, height: number) {
+		this.automatic = new Box(0, 0, width, height)
 	}
 
 	/** Map a point to this target. */
@@ -65,11 +82,11 @@ export class PaintViewport {
 
 	/** Disable culling when the host has no specified extent or the view collapses. */
 	get visibleBox() {
-		return this.limits ? this.toSceneBox(this.limits) : null
+		return this.bounds ? this.toSceneBox(this.bounds) : null
 	}
 
 	/** Map all four corners before taking the enclosing rectangle. */
-	private toSceneBox(box: Box) {
+	private toSceneBox(box: Readonly<Box>) {
 		return this.matrix.getDeterminant() ? this.matrix.inverse().transformBox(box) : null
 	}
 }

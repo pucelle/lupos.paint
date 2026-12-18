@@ -1,3 +1,4 @@
+import {PaintElementType} from '../../core/paint-types'
 import type {CurvePath} from '../../geometry'
 import type {PaintSource} from '../shapes/shape'
 import {Segment} from './segment'
@@ -5,6 +6,10 @@ import {Segment} from './segment'
 
 /** A cubic Bézier segment with two control points. */
 export class CubicBezier extends Segment {
+
+	static {
+		this.defineElementType(PaintElementType.CubicBezier)
+	}
 
 	constructor(
 		x1 = 0, y1 = 0,

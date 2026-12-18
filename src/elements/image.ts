@@ -1,3 +1,4 @@
+import {PaintElementType} from '../core/paint-types'
 import {Box, SourceUtils} from 'ff-kit'
 import {LayoutAxis, LayoutConstraints, PaintDirty, PaintGraphic} from '../core'
 
@@ -35,6 +36,10 @@ const SOURCES = new WeakMap<ImageLoader, Map<string, ImageRequest>>()
 
 /** A bitmap with optional explicit dimensions and automatic intrinsic sizing. */
 export class Image extends PaintGraphic<ImageEvents> {
+
+	static {
+		this.defineElementType(PaintElementType.Image)
+	}
 
 	/** Current authored URL. */
 	private url: string

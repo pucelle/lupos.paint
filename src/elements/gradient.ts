@@ -1,3 +1,4 @@
+import {PaintResourceFlags} from '../core/paint-types'
 import {ObjectUtils} from 'ff-kit'
 import {PaintResource} from '../core'
 
@@ -18,6 +19,11 @@ export interface GradientStop {
 
 /** Both gradient kinds snapshot their stops and preserve repeated offsets. */
 export abstract class Gradient extends PaintResource {
+
+	/** Shared resource category. */
+	override get resourceFlags(): PaintResourceFlags {
+		return PaintResourceFlags.Gradient
+	}
 
 	/** Ordered, immutable stops used by all drawing targets. */
 	private stops: readonly GradientStop[] = []

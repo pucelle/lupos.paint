@@ -16,6 +16,7 @@
 		"watch": "luc -e -w",
 		"build-test": "cd tests/core && luc -e",
 		"test": "npm run build && npm run build-test && vitest run",
+		"benchmark:canvas": "npm run build && node tests/renderer/browser.mjs --benchmark",
 		"test:browser": "npm run build && node tests/renderer/browser.mjs",
 		"test:types": "npm run build && cd tests && luc -e"
 	},
@@ -36,6 +37,7 @@
 		"out/blocks",
 		"out/bindings",
 		"out/renderer",
+		"out/transitions",
 		"out/elements",
 		"out/components/layouts",
 		"out/components/index.js",

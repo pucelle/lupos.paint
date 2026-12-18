@@ -1,8 +1,14 @@
+import {PaintResourceType} from '../core/paint-types'
 import {Gradient} from './gradient'
 
 
 /** A radial gradient interpolating between two circles. */
 export class RadialGradient extends Gradient {
+
+	/** Built-in renderer type. */
+	override get resourceType(): PaintResourceType {
+		return PaintResourceType.RadialGradient
+	}
 
 	/** End center x. */
 	private _cx: number = 0

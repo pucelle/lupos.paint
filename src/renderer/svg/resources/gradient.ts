@@ -1,16 +1,16 @@
-import {Gradient, LinearGradient, RadialGradient} from '../../../elements'
+import type {Gradient} from '../../../elements'
 import {createSVG, setAttribute, trimChildren} from '../helpers/attributes'
 
 
 /** Coordinates are local user units. Keep duplicate stops in their authored order. */
 export function updateGradient(el: SVGElement, gradient: Gradient) {
 	setAttribute(el, 'gradientUnits', 'userSpaceOnUse')
-	if (gradient instanceof LinearGradient) {
+	if (gradient.isLinearGradient()) {
 		for (let key of ['x1', 'y1', 'x2', 'y2'] as const) {
 			setAttribute(el, key, gradient[key])
 		}
 	}
-	else if (gradient instanceof RadialGradient) {
+	else if (gradient.isRadialGradient()) {
 		for (let key of ['cx', 'cy', 'r', 'fx', 'fy', 'fr'] as const) {
 			setAttribute(el, key, gradient[key])
 		}

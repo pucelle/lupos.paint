@@ -14,13 +14,15 @@
 
 ## Current build
 
-The package exports compiled `paint` templates, a scene runtime, SVG and in-memory renderers, vector shapes, images, text, paint resources, layout components, curves and transforms.
+The package exports compiled `paint` templates, a scene runtime, SVG, Canvas 2D and in-memory renderers, vector shapes, images, text, paint resources, layout components, curves and transforms.
 Importing the package in Node does not require a DOM.
 
 - Run `npm run build` to emit ES modules and declarations into `out`.
 - Run `npm run test:types` to build the library and check the tests.
 - Run `npm test` to compile the component tests with `luc` and run the full Vitest suite.
-- Run `npm run test:browser` for Chromium SVG geometry and pixel checks. Set `CHROME_PATH` when the browser executable is outside the standard locations.
+- Run `npm run test:browser` for Chromium SVG and Canvas geometry, export and pixel checks. Set `CHROME_PATH` when the browser executable is outside the standard locations.
+
+- Run `npm run benchmark:canvas` for the 1,000 and 10,000 element grids. It reports synchronous draw time, fill calls, new paths and gradients. Only operation counts are asserted.
 
 Path coordinate queries return the parameter `t` used by `pointAt(t)`.
 Use `mapT2U(t)` when you need a fraction of total path length.
@@ -534,7 +536,8 @@ console.log(group.childNodes.length, group.children.length) // 2, 1
 
 - Compare `node.nodeType` with `PaintNodeType.Element` (1), `Group` (2), `Component` (4) or `Comment` (8) for the exact kind. For example, `node.nodeType === PaintNodeType.Group` matches plain groups only.
 - Use `isElement()`, `isGroup()`, `isComponent()` and `isComment()` to narrow a `PaintNode` in TypeScript. `isGroup()` includes components. `isElement()` includes graphics, groups and components.
-- Elements mix in tree operations, so `instanceof PaintNode` misses elements. Use `instanceof` for specific classes such as `Rect`.
+- Elements mix in tree operations, so `instanceof PaintNode` misses elements. Use `isGraphic()`, `isShape()`, `isPath()` and `isTextBlock()` for TypeScript narrowing.
+- A line matches both `element.elementType === PaintElementType.Line` and `element.elementFlags & PaintElementFlags.Path`. Subclasses inherit the nearest built-in type and its categories. Resources expose `resourceType` and `resourceFlags`.
 - Use `childNodes`, `firstChild`, `lastChild`, `previousSibling` and `nextSibling` for structural positions. Layout uses `children`, which skips comments.
 - Groups support `append`, `prepend`, `appendChild`, `insertBefore`, `removeChild` and `replaceChildren(array)`. A node can call `before`, `after`, `replaceWith` or `remove`. Moving within a scene preserves identity and connection.
 - Editing only comments leaves layout and renderers idle.
@@ -622,10 +625,33 @@ Pass an existing SVG to `new SVGRenderer(svg)` to keep its attributes and unrela
 
 Groups retain their native hierarchy, local placement, opacity and visibility. Comments produce no DOM. Reordering a keyed list moves native elements. Gradients, clip paths, masks and patterns share definitions within a target. Text uses the measured runs and alphabetic baselines from layout. Images display their placeholder until decoding succeeds.
 
+#### Shared view options
+
+`SVGRenderer` extends `PaintViewRenderer`. Each renderer owns its host, viewport, background and fitting settings. `ViewDirty` coalesces view changes independently of the scene's element flags.
+
+```ts
+let minimap = new SVGRenderer(undefined, {
+    width: 240,
+    height: 150,
+    background: '#fff',
+    fitContent: true,
+    padding: 8,
+    simplifyDetails: true,
+})
+
+minimap.appendTo(container)
+scene.addRenderer(minimap, {deferDuringTransitions: true})
+```
+
+- `resize(width, height)` manages dimensions in logical units. The native size changes on presentation. Without managed dimensions the SVG host keeps its own attributes.
+- `syncContainerSize: true` follows the parent while attached to a scene. Use `appendTo(container)` to move the host and `remove()` to stop observing and remove it from the DOM. Use `scene.removeRenderer(renderer)` to stop scene updates.
+- `fitContent: true` centers the full painted scene, including offscreen content. `padding` accepts one number or one to four values in CSS order. Assigning a manual transform ends automatic fitting. Call `fitToContent()` for a single fit after pending layout, then await `scene.untilRendered()`.
+- `simplifyDetails: true` displays text and images as colored blocks. Layout, other views and full-detail snapshots are unchanged.
+
 #### Viewport and culling
 
 - Assign `renderer.viewport.transform` to pan or zoom. `sceneToView(point)` and `viewToScene(point)` convert coordinates. A singular transform disables culling and makes point inversion unavailable.
-- Set `renderer.viewport.bounds = new Box(0, 0, 640, 360)` to cull graphics outside that rectangle in SVG user units. Update it when the host view changes. The default `null` retains every leaf. The host determines actual clipping.
+- Set `renderer.viewport.bounds = new Box(0, 0, 640, 360)` to cull graphics outside that rectangle in SVG user units. Explicit bounds survive resizing. Assign `undefined` to follow managed dimensions, or `null` to remove the limits. Setting `renderer.culling = false` skips visibility rejection while preserving the bounds for fitting and export. The host determines actual clipping.
 - `getElement(node)` returns `null` for culled or removed elements. A returning leaf gets a fresh native handle. Small pans that stay within the current visibility margin skip scene traversal.
 - View changes coalesce through `scene.invalidateRenderer(renderer)`. The target can receive an empty dirty map. Other renderers, component updates and layout remain idle for a view-only change.
 
@@ -636,6 +662,63 @@ Groups retain their native hierarchy, local placement, opacity and visibility. C
 - Supply scene-space `bounds` for a precise crop. Automatic bounds use transformed painted boxes and can include extra space around joins, rotations and clips. Use `padding` for additional clearance, including text overhang.
 - `useViewport: true` applies the current transform and uses the viewport bounds when available. Explicit bounds take priority. Padding and the optional background apply in output coordinates.
 - `embedImages: true` embeds decoded image URLs once per source. External URLs must be readable by the browser. Await `image.untilLoaded()` before export when image decoding is still in progress.
+
+- Export a branch with `root` to retain its ancestors' placement, opacity, clips and masks while excluding siblings. A crop with `bounds` alone includes overlapping siblings.
+- `width` and `height` include padding. Supply one to keep the aspect ratio, or both to center the artwork inside the requested dimensions. With neither dimension, `scale` multiplies the natural size before padding. Omit `background` to inherit the renderer backdrop or set it to `null` for transparency.
+
+#### Canvas snapshots and web fonts
+
+```ts
+let canvas = await renderer.exportCanvas({
+    root: row,
+    width: 400,
+    height: 150,
+    padding: [8, 12],
+    pixelRatio: 2,
+})
+
+let png = canvas.toDataURL('image/png')
+```
+
+`SVGRenderer.exportCanvas()` decodes a detached, self-contained SVG into an HTML canvas. The example produces an 800 × 300 bitmap. The default pixel ratio is 1. The live SVG stays in place.
+
+Canvas snapshots automatically embed images and referenced web fonts from readable stylesheets. For standalone SVG output, request `embedFonts: true` and `embedImages: true`. Font URLs must be readable by the browser. For programmatic fonts or stylesheets whose rules cannot be read, pass `fontCSS` with the relevant `@font-face` declarations and accessible URLs or data URLs. System fonts use the browser's installed faces.
+
+Load custom fonts before measuring text to ensure correct advances and line breaks. For example, await `document.fonts.load('16px "My Font"', 'Sample')` before mounting the text. Embedding preserves the positions already measured by the scene. Await `scene.transitions.untilEnd()` before export when the final transition state is required.
+
+### Canvas rendering
+
+`CanvasRenderer` draws the live tree to a Canvas 2D bitmap. It can share a scene with SVG, other Canvas targets and in-memory renderers. Each target owns its viewport, damage history, native paths, paint resources and compositing surfaces.
+
+```ts
+import {CanvasRenderer, PaintScene, Rect, SVGRenderer} from 'lupos.paint'
+
+let main = new CanvasRenderer(canvas, {width: 1200, height: 800})
+let minimap = new CanvasRenderer(undefined, {
+    width: 240,
+    height: 150,
+    fitContent: true,
+    padding: 8,
+    simplifyDetails: true,
+})
+
+minimap.appendTo(container)
+
+let scene = new PaintScene(main, new SVGRenderer(svg))
+scene.addRenderer(minimap, {deferDuringTransitions: true})
+scene.mount(new Rect(100, 50, 'royalblue'))
+await scene.untilRendered()
+
+let preview = await main.exportCanvas({width: 400, padding: 12})
+let file = await main.exportBlob({type: 'image/webp', quality: 0.9, pixelRatio: 2})
+```
+
+- Pass an existing canvas or use `renderer.el` to access the created host. The renderer owns its 2D context, CSS dimensions and bitmap. Provide the logical size explicitly or enable `syncContainerSize` to follow its parent.
+- `renderer.resize(width, height, pixelRatio?)` batches changes until presentation. The live pixel ratio defaults to the host device scale. Viewport coordinates and layout stay in logical units, including when the bitmap has twice the resolution.
+- `partialRendering` defaults to true. A local change repaints previous and current extents with overlapping siblings in tree order. The renderer expands the area around crossing curves to keep antialiasing consistent. Large or cascading changes, viewport changes and failure recovery use a complete redraw.
+- Canvas uses the same measured text runs, image sources, shaped paths and resources as SVG. Load web fonts before measuring text. Wait for `image.untilLoaded()` to include a decoded image. Export and luminance masking require readable image pixels. Cross-origin sources need an image loader and server configured for CORS.
+- Opacity and masks composite complete subtrees before blending. Nested layers reuse a bounded scratch pool. `scene.removeRenderer(renderer)` clears the bitmap and releases caches. `renderer.remove()` only removes the host from the DOM.
+- `exportCanvas()` draws a full-detail detached bitmap from the live tree. `exportBlob()` supports PNG (default), JPEG and WebP where available. Both accept the same crop, subtree, view, padding and output sizing as SVG. Export resolution defaults to one pixel per output unit. A deferred minimap continues to show its old frame while an export captures the current scene. Wait for `scene.transitions.untilEnd()` for a settled export.
 
 ### Direct rendering
 

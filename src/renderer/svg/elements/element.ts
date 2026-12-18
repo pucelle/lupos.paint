@@ -1,6 +1,6 @@
 import type {MatrixLike} from 'ff-kit'
-import {PaintDirty, PaintElement} from '../../../core'
-import {Circle, Image, Rect, Shape, TextBlock} from '../../../elements'
+import {PaintDirty, PaintElement, PaintElementFlags, PaintElementType} from '../../../core'
+import {getDetailBlock} from '../../helpers/details'
 import {createSVG, setAttribute} from '../helpers/attributes'
 import type {SVGResources} from '../svg-resources'
 import {updateImage} from './image'
@@ -9,20 +9,27 @@ import {updateText} from './text'
 
 
 /** One stable native root per paint element, including all layout components. */
-export function createElement(parent: SVGElement, node: PaintElement) {
-	if (node.isGroup() || node instanceof Image) {
-		return createSVG(parent, 'g')
-	}
-	else if (node instanceof Rect) {
+export function createElement(parent: SVGElement, node: PaintElement, simplified: boolean) {
+	let type = node.elementType
+	let flags = node.elementFlags
+
+	if (simplified && (type === PaintElementType.Image || flags & PaintElementFlags.TextBlock)) {
 		return createSVG(parent, 'rect')
 	}
-	else if (node instanceof Circle) {
+
+	if (node.isGroup() || type === PaintElementType.Image) {
+		return createSVG(parent, 'g')
+	}
+	else if (type === PaintElementType.Rect) {
+		return createSVG(parent, 'rect')
+	}
+	else if (type === PaintElementType.Circle) {
 		return createSVG(parent, 'circle')
 	}
-	else if (node instanceof Shape) {
+	else if (flags & PaintElementFlags.Shape) {
 		return createSVG(parent, 'path')
 	}
-	else if (node instanceof TextBlock) {
+	else if (flags & PaintElementFlags.TextBlock) {
 		return createSVG(parent, 'text')
 	}
 
@@ -36,7 +43,8 @@ export function updateElement(
 	node: PaintElement,
 	flags: PaintDirty,
 	resources: SVGResources,
-	view: MatrixLike
+	view: MatrixLike,
+	simplified = false
 ) {
 	if (flags & PaintDirty.Transform) {
 		let transform = node.$placedTransform()
@@ -56,14 +64,23 @@ export function updateElement(
 		setAttribute(el, 'pointer-events', node.disabled ? 'none' : null)
 	}
 
-	if (node instanceof Shape) {
+	if (node.isShape()) {
 		updateShape(el, node, flags, resources, view)
 	}
 	else if (flags & (PaintDirty.Geometry | PaintDirty.Layout | PaintDirty.Style)) {
-		if (node instanceof TextBlock) {
+		if (simplified && (node.isTextBlock() || node.isImage())) {
+			let {box, fill} = getDetailBlock(node)
+
+			for (let key of ['x', 'y', 'width', 'height'] as const) {
+				setAttribute(el, key, box?.[key] ?? 0)
+			}
+			
+			setAttribute(el, 'fill', fill)
+		}
+		else if (node.isTextBlock()) {
 			updateText(el, node)
 		}
-		else if (node instanceof Image) {
+		else if (node.isImage()) {
 			updateImage(el, node)
 		}
 	}

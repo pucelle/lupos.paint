@@ -1,0 +1,88 @@
+import {CurveType} from '../../../geometry'
+import type {Circle, Ellipse, Rect, ShapePath} from '../../../elements'
+
+
+/** Common primitives bypass curve allocation and serialization altogether. */
+export function primitivePath(shape: Rect | Circle | Ellipse) {
+	let path = new Path2D()
+	if (shape.isRect()) {
+		if (shape.width <= 0 || shape.height <= 0) {
+			return null
+		}
+
+		let {rx, ry} = shape.cornerRadii
+		if (!rx || !ry) {
+			path.rect(0, 0, shape.width, shape.height)
+		}
+		else if (path.roundRect) {
+			path.roundRect(0, 0, shape.width, shape.height, {x: rx, y: ry})
+		}
+		else {
+			return createCanvasPath(shape.getPath())
+		}
+	}
+	else if (shape.isCircle()) {
+		if (shape.r <= 0) {
+			return null
+		}
+
+		path.arc(shape.cx, shape.cy, shape.r, 0, 2 * Math.PI)
+		path.closePath()
+	}
+	else {
+		if (shape.rx <= 0 || shape.ry <= 0) {
+			return null
+		}
+		
+		path.ellipse(shape.cx, shape.cy, shape.rx, shape.ry, shape.xAxisAngle, 0, 2 * Math.PI)
+		path.closePath()
+	}
+
+	return path
+}
+
+
+/** Map the geometry library's cached absolute commands to a native path without SVG parsing. */
+export function createCanvasPath(geometry: ShapePath) {
+	let path = new Path2D()
+	if (!geometry) {
+		return path
+	}
+
+	for (let part of geometry.toJSON()) {
+		switch (part.type) {
+			case CurveType.MoveTo:
+				path.moveTo(part.x, part.y)
+				break
+
+			case CurveType.LineTo:
+				path.lineTo(part.x, part.y)
+				break
+
+			case CurveType.QuadraticBezierTo:
+				path.quadraticCurveTo(part.cx, part.cy, part.x, part.y)
+				break
+
+			case CurveType.CubicBezierTo:
+				path.bezierCurveTo(part.cx1, part.cy1, part.cx2, part.cy2, part.x, part.y)
+				break
+
+			case CurveType.ArcTo:
+				path.arc(part.cx!, part.cy!, part.r, part.startAngle!, part.endAngle!, !part.clockwiseFlag)
+				break
+
+			case CurveType.EllipseTo:
+				path.ellipse(
+					part.cx!, part.cy!, part.rx, part.ry, part.xAxisAngle,
+					part.startAngle!, part.endAngle!, !part.clockwiseFlag
+				)
+				break
+
+			case CurveType.Close:
+				path.closePath()
+				break
+		}
+	}
+
+	return path
+}

@@ -1,3 +1,4 @@
+import {PaintElementType} from '../../core/paint-types'
 import type {CurvePath} from '../../geometry'
 import type {PaintSource} from '../shapes/shape'
 import {Segment} from './segment'
@@ -84,6 +85,10 @@ export abstract class ArcSegment extends Segment {
 
 /** A circular arc between two endpoints. */
 export class Arc extends ArcSegment {
+
+	static {
+		this.defineElementType(PaintElementType.Arc)
+	}
 
 	constructor(
 		x1 = 0, y1 = 0,

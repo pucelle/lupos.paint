@@ -1,3 +1,4 @@
+import {PaintElementType} from '../../core/paint-types'
 import {Coord, Point} from 'ff-kit'
 import {CurvePath} from '../../geometry'
 import type {PaintSource} from '../shapes/shape'
@@ -47,6 +48,10 @@ export abstract class PointPath extends GeneratedPath {
 
 /** An open chain of line segments. */
 export class Polyline extends PointPath {
+
+	static {
+		this.defineElementType(PaintElementType.Polyline)
+	}
 
 	constructor(points: readonly Coord[] = [], stroke: PaintSource = 'black') {
 		super(points, false, null, stroke)

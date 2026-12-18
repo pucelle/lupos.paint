@@ -1,15 +1,7 @@
 node_modules
 /out
-/src/controls
 /src/data
-/src/of-lupos
-/src/renderer/base/
-/src/renderer/canvas/
-/src/layouts
 /src/tools
-/src/utils
-/src/types.tools
-/src/walker.ts
 /src/components/*
 !/src/components/index.ts
 !/src/components/layouts/

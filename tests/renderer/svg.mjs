@@ -1,6 +1,6 @@
 import {Box, Matrix} from 'ff-kit'
 import {
-	Arc, ClipPath, CurvePathGroup, Ellipse, Image as PaintImage, Line, LinearGradient,
+	Arc, CanvasRenderer, ClipPath, CurvePathGroup, Ellipse, Image as PaintImage, Line, LinearGradient,
 	Mask, PaintGroup, PaintScene, Path, Pattern, Rect, RichText, SVGRenderer, Text, Transition, fade, fly, pathGrow,
 } from 'lupos.paint'
 
@@ -17,7 +17,8 @@ function check(value, message) {
 async function testSVG() {
 	let main = new SVGRenderer()
 	let preview = new SVGRenderer()
-	let scene = new PaintScene(main, preview)
+	let raster = new CanvasRenderer(undefined, {width: 180, height: 100, pixelRatio: 1})
+	let scene = new PaintScene(main, preview, raster)
 	for (let target of [main, preview]) {
 		target.el.setAttribute('width', '180')
 		target.el.setAttribute('height', '100')
@@ -133,8 +134,11 @@ async function testSVG() {
 
 	/** Check interior samples with tolerance for channel rounding. */
 	function pixel(x, y, expected, label) {
-		let actual = ctx.getImageData(x, y, 1, 1).data
-		check(expected.every((value, i) => Math.abs(value - actual[i]) <= 3), label + ' got ' + actual.join(','))
+		for (let [name, context] of [['SVG', ctx], ['Canvas', raster.el.getContext('2d')]]) {
+			let actual = context.getImageData(x, y, 1, 1).data
+			check(expected.every((value, i) => Math.abs(value - actual[i]) <= 3),
+				name + ' ' + label + ' got ' + actual.join(','))
+		}
 	}
 }
 
@@ -211,6 +215,98 @@ async function testDeferredMinimap() {
 }
 
 
+/** A tiny synthetic TrueType face. The sole glyph X is a solid 1000 × 800 unit rectangle. */
+const BLOCK_FONT = 'AAEAAAAKAIAAAwAgT1MvMmCrYGgAAACsAAAATmNtYXAADACLAAAA/AAAACxnbHlmJ1M1xAAAASgAAAAYaGVhZGL+RAUAAAFAAAAANmhoZWEHCgMjAAABeAAAACRobXR4B9AAAAAAAZwAAAAIbG9jYQAMAAAAAAGkAAAABm1heHAABAAFAAABrAAAACBuYW1lAjISgAAAAcwAAABKcG9zdAADAAAAAAIYAAAAIAAAA+gBkAAFAAACigJYAAAASwKKAlgAAAFeADIBLAAAAAAAAAAAAAAAAAAAAAEAAAAAAAAAAAAAAABURVNUAEAAWABYAyD/OAAAAyAAyAAAAAAAAQADAAEAAAAMAAQAIAAAAAQABAABAAAAWP//AAAAWP///6kAAQAAAAAAAQAAAAAD6AMgAAMAADERIRED6AMg/OAAAQAAAAEAAK1IvIdfDzz1AAMD6AAAAAAAAAAAAAAAAAAAAAAAAAAAA+gDIAAAAAgAAgAAAAAAAAABAAADIP84AAAD6AAAAAAD6AABAAAAAAAAAAAAAAAAAAAAAgPoAAAD6AAAAAAAAAAMAAAAAQAAAAIABAABAAAAAAABAAAAAAAAAAAAAAAAAAAAAAAAAAQANgADAAEECQABABQAAAADAAEECQACABQAAAADAAEECQAEABQAAAADAAEECQAGABQAAABQAGEAaQBuAHQAQgBsAG8AYwBrAAAAAwAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=='
+
+
+/** Distinguish embedded font pixels from the thin diagonals of a fallback X. */
+async function testCanvasExport() {
+	let bytes = Uint8Array.from(atob(BLOCK_FONT), char => char.charCodeAt(0))
+	let url = URL.createObjectURL(new Blob([bytes], {type: 'font/ttf'}))
+	let css = '@font-face { font-family: PaintFixture; src: url("' + url + '") format("truetype") }'
+	let style = document.createElement('style')
+	style.textContent = css
+	document.head.appendChild(style)
+
+	let renderer = new SVGRenderer(undefined, {simplifyDetails: true, background: 'white'})
+	let native = new CanvasRenderer(undefined, {width: 60, height: 60, pixelRatio: 2})
+	let scene = new PaintScene(renderer, native)
+
+	try {
+		let faces = await document.fonts.load('40px PaintFixture', 'X')
+		check(faces.length === 1, 'The synthetic font should be available to the scene')
+		let text = new Text('X')
+		text.fontFamily = 'PaintFixture, sans-serif'
+		text.fontSize = 40
+		text.color = 'blue'
+		scene.mount(text)
+		await scene.untilRendered()
+		check(renderer.getElement(text).localName === 'rect', 'Live overview should remain simplified')
+
+		let options = {bounds: new Box(0, 0, 60, 60), pixelRatio: 2}
+		let embedded = await renderer.exportString({...options, embedFonts: true})
+		check(embedded.includes('data:font/ttf') && !embedded.includes(url), 'Inline the external web font')
+
+		let canvas = await renderer.exportCanvas(options)
+		check(canvas.width === 120 && canvas.height === 120, 'Rasterize at requested physical resolution')
+		let context = canvas.getContext('2d')
+		let top = Math.round(2 * text.lines[0].y) - 60
+		for (let target of [canvas, native.el, await native.exportCanvas(options)]) {
+			let pixels = target.getContext('2d').getImageData(4, top, 72, 54).data
+			for (let i = 0; i < pixels.length; i += 4) {
+				check(pixels[i] === 0 && pixels[i + 2] === 255 && pixels[i + 3] === 255,
+					'The web font should paint a solid blue X')
+			}
+		}
+		check(context.getImageData(110, 110, 1, 1).data[0] === 255, 'Inherit the renderer background')
+
+		style.remove()
+		let explicit = await renderer.exportCanvas({...options, fontCSS: css, background: null})
+		let ctx = explicit.getContext('2d')
+		check(ctx.getImageData(70, top + 25, 1, 1).data[3] === 255, 'Support explicit font CSS')
+		check(ctx.getImageData(110, 110, 1, 1).data[3] === 0, 'Allow transparent output')
+		check(!!explicit.toDataURL(), 'The exported bitmap must be readable')
+		check(renderer.getElement(text).localName === 'rect', 'Export must leave the live view untouched')
+	}
+	finally {
+		style.remove()
+		URL.revokeObjectURL(url)
+		scene.dispose()
+	}
+}
+
+
+/** Exercise actual ResizeObserver delivery and cleanup for reparented targets. */
+async function testContainerSize() {
+	let renderer = new SVGRenderer(undefined, {syncContainerSize: true})
+	let scene = new PaintScene(renderer)
+	let container = document.createElement('div')
+	container.style.cssText = 'width:200px;height:80px'
+	document.body.append(container)
+	renderer.appendTo(container)
+	await scene.untilRendered()
+	check(renderer.width === 200 && renderer.height === 80, 'Read the initial parent size')
+
+	container.style.width = '250px'
+	await frames()
+	await scene.untilRendered()
+	check(renderer.el.getAttribute('width') === '250', 'Follow parent resizes')
+	renderer.remove()
+	container.style.width = '300px'
+	await frames()
+	check(renderer.width === 250 && renderer.scene === scene, 'Stop observing when removed from the DOM')
+	container.remove()
+	scene.dispose()
+
+	/** Allow resize delivery and the coalesced scene presentation to finish. */
+	function frames() {
+		return new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))
+	}
+}
+
+
+await testCanvasExport()
+await testContainerSize()
 await testSVG()
 await testTransitions()
 await testDeferredMinimap()

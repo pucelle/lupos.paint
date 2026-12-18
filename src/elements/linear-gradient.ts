@@ -1,8 +1,14 @@
+import {PaintResourceType} from '../core/paint-types'
 import {Gradient} from './gradient'
 
 
 /** A linear gradient between two local points. */
 export class LinearGradient extends Gradient {
+
+	/** Built-in renderer type. */
+	override get resourceType(): PaintResourceType {
+		return PaintResourceType.LinearGradient
+	}
 
 	/** Start x. */
 	private _x1: number = 0
