@@ -38,6 +38,7 @@ const PAGE = `<!doctype html>
 		await import('/test/svg.mjs')
 		await import('/test/canvas.mjs')
 		await import('/test/interaction.mjs')
+		await import('/test/stroke-hit.mjs')
 		${process.argv.includes('--benchmark') ? "await import('/test/benchmark.mjs')" : ''}
 		await fetch('/result', {method: 'POST', body: 'passed'})
 	}

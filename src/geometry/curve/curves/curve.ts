@@ -1,4 +1,5 @@
-import {Box, Matrix, Point, Vector, IntegralLookup, ListUtils} from 'ff-kit'
+import {Box, Matrix, Point, Vector, IntegralLookup} from 'ff-kit'
+import {distanceSquared} from './helpers/closest-point'
 import {CurveData} from '../types'
 import {CubicBezierCurve} from './cubic-bezier'
 import {getCurvatureAdaptiveDivisions} from './helpers/curvature-adaptive'
@@ -326,54 +327,71 @@ export abstract class Curve {
 		return this.cachedBox = box
 	}
 
-	/** Find the closest point on the curve to specified `point`. */
+	/** Refine each sampled local minimum, including both endpoint neighborhoods. */
 	closestPointTo(point: Point): Readonly<Point> {
-		let points = this.getPoints()
+		let samples = this.getPoints()
+		let divisions = samples.length - 1
+		let closest = samples[0]
+		let before = Infinity
+		let current = distanceSquared(closest, point)
+		let best = current
 
-		// Find index of the minimum distance from sampling points.
-		let minIndex = ListUtils.minIndexOf(points, (p) => {
-			return Vector.fromDiff(p, point).getLengthSquare()
-		})
-
-		let minT = minIndex / points.length
-		let minPoint = points[minIndex]
-		let tangent = this.tangentAt(minT)
-
-		// `flag = 1` means should increase t to find next.
-		let flag = Vector.fromDiff(point, minPoint).dot(tangent) > 0 ? 1 : -1
-
-		// At edge, already end.
-		if (flag > 0 && minT === 1 || flag < 0 && minT === 0) {
-			return minPoint
-		}
-
-		let startT = minT
-		let endT = minT + flag / points.length
-		let closestAtStart = true
-		let closestPoint = minPoint
-		let closestDistance = Vector.fromDiff(minPoint, point).getLengthSquare()
-
-		// To precision 1/2^12, normally at most 0.5 pixel error.
-		for (let i = 0; i < 12; i++) {
-			let centerT = (startT + endT) / 2
-			let centerPoint = this.pointAt(centerT)
-			let centerDistance = Vector.fromDiff(centerPoint, point).getLengthSquare()
-
-			if (centerDistance < closestDistance) {
-				closestPoint = centerPoint
-				closestDistance = centerDistance
-				closestAtStart = !closestAtStart
+		for (let i = 0; i <= divisions; i++) {
+			if (current === 0) {
+				return samples[i]
 			}
 
-			if (closestAtStart) {
-				endT = centerT
+			let after = i < divisions ? distanceSquared(samples[i + 1], point) : Infinity
+			if (current <= before && current <= after) {
+				if (current < best) {
+					best = current
+					closest = samples[i]
+				}
+
+				let low = Math.max(0, i - 1) / divisions
+				let high = Math.min(divisions, i + 1) / divisions
+				let candidate = this.refineClosest(point, low, high)
+				let distance = distanceSquared(candidate, point)
+
+				if (distance < best) {
+					best = distance
+					closest = candidate
+				}
+			}
+
+			before = current
+			current = after
+		}
+
+		return closest
+	}
+
+	/** Golden-section search retains one interior sample when narrowing the interval. */
+	private refineClosest(point: Point, low: number, high: number) {
+		let ratio = (Math.sqrt(5) - 1) / 2
+		let left = this.pointAt(high - ratio * (high - low))
+		let right = this.pointAt(low + ratio * (high - low))
+		let a = distanceSquared(left, point)
+		let b = distanceSquared(right, point)
+
+		while (high - low > 1e-12) {
+			if (a <= b) {
+				high = low + ratio * (high - low)
+				right = left
+				b = a
+				left = this.pointAt(high - ratio * (high - low))
+				a = distanceSquared(left, point)
 			}
 			else {
-				startT = centerT
+				low = high - ratio * (high - low)
+				left = right
+				a = b
+				right = this.pointAt(low + ratio * (high - low))
+				b = distanceSquared(right, point)
 			}
 		}
 
-		return closestPoint
+		return a <= b ? left : right
 	}
 
 	/** Find parameters where the curve crosses the given X coordinate. */

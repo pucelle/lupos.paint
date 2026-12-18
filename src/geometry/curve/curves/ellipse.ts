@@ -1,7 +1,7 @@
 import {Matrix, MathUtils, Point, Vector} from 'ff-kit'
 import {Curve} from './curve'
 import {calcPathEllipseParameter} from './helpers/ellipse-parameter'
-import {arcExtremeTs, arcToCubics, transformEllipseAxes} from './helpers/arc-geometry'
+import {arcExtremeTs, arcToCubics, closestCircularPoint, transformEllipseAxes} from './helpers/arc-geometry'
 import {CurveType, EllipseData} from '../types'
 
 
@@ -47,6 +47,13 @@ export class EllipseCurve extends Curve {
 		this.center = parameters.center
 		this.startAngle = parameters.startAngle
 		this.endAngle = parameters.endAngle
+	}
+
+	/** Equal radii permit exact projection even for a rotated circular arc. */
+	override closestPointTo(point: Point): Readonly<Point> {
+		return this.radius.x === this.radius.y
+			? closestCircularPoint(this, point, this.xAxisAngle)
+			: super.closestPointTo(point)
 	}
 
 	override tangentAt(t: number): Vector {

@@ -43,36 +43,22 @@ export class LineCurve extends Curve {
 		return this.cachedBox = box
 	}
 
-	/** To get a closest point to `point` from current curve. */
+	/** Project onto the segment and clamp projections beyond either endpoint. */
 	override closestPointTo(point: Point): Readonly<Point> {
-
-		// Vector C = point - startPoint
-		// Vector S = endPoint - startPoint
-		// Get projection from C to S:
-		// PV = C · Normal(S)
-		// P = PV * Normal(S)
-		// Get distance from point to S: D = C - P
-
-		let s = Vector.fromDiff(this.endPoint, this.startPoint)
-		let sLength = s.getLength()
-		if (sLength === 0) {
-			return this.startPoint
+		let start = this.startPoint
+		let dx = this.endPoint.x - start.x
+		let dy = this.endPoint.y - start.y
+		let projection = (point.x - start.x) * dx + (point.y - start.y) * dy
+		if (projection <= 0) {
+			return start
 		}
 
-		let sNormal = s.normalizeSelf()
-
-		let c = Vector.fromDiff(point, this.startPoint)
-		let pValue = c.dot(sNormal)
-
-		if (pValue < 0) {
-			return this.startPoint
-		}
-		else if (pValue > sLength) {
+		let squared = dx * dx + dy * dy
+		if (projection >= squared) {
 			return this.endPoint
 		}
-		else {
-			return this.startPoint.add(sNormal.multiplyScalarSelf(pValue))
-		}
+
+		return this.pointAt(projection / squared)
 	}
 
 	override calcTsByX(x: number): number[] {

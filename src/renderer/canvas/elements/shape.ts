@@ -12,7 +12,7 @@ export function paintShape(
 	transform: Matrix,
 	resources: CanvasResources
 ) {
-	let path = resources.path(shape, view)
+	let path = resources.pathEntry(shape, view)?.path
 	if (!path) {
 		return
 	}

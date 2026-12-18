@@ -100,13 +100,14 @@ export class CanvasHitTester {
 		return false
 	}
 
-	/** Let the native path implementation handle winding, dashes, joins and caps. */
+	/** Use native winding for fills and tapered outlines, local geometry for regular strokes. */
 	private shape(shape: Shape, point: Point) {
-		let path = this.resources.path(shape, this.view)
-		if (!path) {
+		let entry = this.resources.pathEntry(shape, this.view)
+		if (!entry) {
 			return false
 		}
 
+		let {path} = entry
 		let mode = shape.hitTestMode
 		let stroke = mode === 'stroke'
 			|| mode === 'auto' && shape.stroke && shape.stroke !== 'none' && shape.strokeOpacity > 0
@@ -118,6 +119,13 @@ export class CanvasHitTester {
 			return true
 		}
 		if (!tapered && stroke && shape.strokeWidth > 0) {
+
+			// Primitives construct their local curves lazily on the first stroke query.
+			let geometry = entry.geometry ?? shape.getPath()
+			if (geometry?.$supportsStrokeHit(shape)) {
+				return geometry.isPointInStroke(point, shape.strokeWidth, shape)
+			}
+
 			applyStroke(this.context, shape)
 			return this.context.isPointInStroke(path, point.x, point.y)
 		}

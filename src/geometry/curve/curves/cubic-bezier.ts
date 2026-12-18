@@ -1,6 +1,7 @@
 import {Coord, MathUtils, Matrix, Point, Vector} from 'ff-kit'
 import {CubicBezierData, CurveType} from '../types'
 import {Curve} from './curve'
+import {closestBezierPoint} from './helpers/closest-point'
 
 
 export class CubicBezierCurve extends Curve {
@@ -47,6 +48,11 @@ export class CubicBezierCurve extends Curve {
 		return new Point(x, y)
 	}
 	
+	/** Check every distance minimum independently of the length sampling density. */
+	override closestPointTo(point: Point) {
+		return closestBezierPoint(this, point, this.controlPoint1, this.controlPoint2)
+	}
+
 	override tangentAt(t: number): Vector {
 		
 		// v = 1 - t

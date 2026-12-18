@@ -122,7 +122,12 @@ describe('Test Curve', () => {
 		expect(ell1.partOf(0.25, 0.75).endAngle).toBeCloseTo(Math.PI * 3/8)
 
 		expect(ell1.getBox()).toEqual({x: 0, y: 0, width: 2, height: 1})
-		expectCloseTo(ell1.closestPointTo(new Point(2, 1)), {x: 1.679531366454796, y: 0.5429489822014787})
+
+		// On x = 2 cos(t), y = sin(t), the nearest displacement is perpendicular to (-2y, x/2).
+		let nearest = ell1.closestPointTo(new Point(2, 1))
+		expectCloseTo(nearest, {x: 1.6649685472319564, y: 0.5540486749213259}, 7)
+		expect((nearest.x - 2) * -2 * nearest.y + (nearest.y - 1) * nearest.x / 2).toBeCloseTo(0, 7)
+
 		expectCloseTo(ell1.calcTsByX(0.5), [0.839111328125])
 		expectCloseTo(ell1.calcTsByY(0.5), [0.3333333333333333])
 

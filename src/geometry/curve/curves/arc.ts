@@ -2,7 +2,7 @@ import {Matrix, Vector, Point, MathUtils} from 'ff-kit'
 import {Curve} from './curve'
 import {calcPathArcParameter} from './helpers/arc-parameter'
 import {EllipseCurve} from './ellipse'
-import {arcExtremeTs, arcToCubics, transformEllipseAxes} from './helpers/arc-geometry'
+import {arcExtremeTs, arcToCubics, closestCircularPoint, transformEllipseAxes} from './helpers/arc-geometry'
 import {ArcData, CurveType} from '../types'
 
 
@@ -173,15 +173,9 @@ export class ArcCurve extends Curve {
 		return ts
 	}
 
+	/** Project onto the arc or its nearest endpoint. */
 	override closestPointTo(point: Point): Readonly<Point> {
-		let {startAngle, endAngle, center} = this
-		let angle = Vector.fromDiff(point, center).angle()
-		let min = Math.min(startAngle, endAngle)
-		let max = Math.max(startAngle, endAngle)
-		let sita = MathUtils.pickClosestPeriodicValueInRange(angle, Math.PI * 2, min, max)
-		let t = (sita - startAngle) / (endAngle - startAngle)
-
-		return this.pointAt(t)
+		return closestCircularPoint(this, point)
 	}
 	
 	/** Cosine has two symmetric solutions in each revolution. */

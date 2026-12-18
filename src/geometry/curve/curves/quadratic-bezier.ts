@@ -2,6 +2,7 @@ import {Coord, Matrix, Point, Vector} from 'ff-kit'
 import {CurveType, QuadraticBezierData} from '../types'
 import {CubicBezierCurve} from './cubic-bezier'
 import {Curve} from './curve'
+import {closestBezierPoint} from './helpers/closest-point'
 
 
 /** Nearly same as cubic bezier, except two control points collapse. */
@@ -13,6 +14,11 @@ export class QuadraticBezierCurve extends Curve {
 	constructor(start: Point, end: Point, control: Point) {
 		super(start, end)
 		this.controlPoint = control
+	}
+
+	/** Check every distance minimum independently of the length sampling density. */
+	override closestPointTo(point: Point) {
+		return closestBezierPoint(this, point, this.controlPoint)
 	}
 
 	override tangentAt(t: number): Vector {

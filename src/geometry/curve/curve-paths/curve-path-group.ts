@@ -1,3 +1,4 @@
+import type {StrokeHitOptions} from './helpers/stroke-tester'
 import {Box, MathUtils, Matrix, Point, Vector} from 'ff-kit'
 import {CurveData, CurveType} from '../types'
 import {CurvePath, isFilled} from './curve-path'
@@ -588,13 +589,15 @@ export class CurvePathGroup {
 		return isFilled(winding, fillRule)
 	}
 
-	/** 
-	 * Check whether a point inside the stroke.
-	 * Note it ignores stroke cap or stroke line join style.
-	 */
-	isPointInStroke(point: Point, strokeWidth: number): boolean {
+	/** A native fallback must test the complete compound path. */
+	$supportsStrokeHit(style: StrokeHitOptions) {
+		return this.curvePaths.every(path => path.$supportsStrokeHit(style))
+	}
+
+	/** Each subpath restarts the dash pattern and has its own caps. */
+	isPointInStroke(point: Point, strokeWidth: number, style?: StrokeHitOptions): boolean {
 		for (let path of this.curvePaths) {
-			if (path.isPointInStroke(point, strokeWidth)) {
+			if (path.isPointInStroke(point, strokeWidth, style)) {
 				return true
 			}
 		}

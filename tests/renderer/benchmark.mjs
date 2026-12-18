@@ -95,3 +95,6 @@ async function benchmark(count) {
 
 let results = [...await benchmark(1000), ...await benchmark(10000)]
 await fetch('/metrics', {method: 'POST', body: JSON.stringify(results)})
+
+await import('./benchmark-hit.mjs')
+await import('./benchmark-stroke.mjs')

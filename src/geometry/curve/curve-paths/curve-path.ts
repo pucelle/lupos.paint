@@ -1,3 +1,5 @@
+import {StrokeTester, type StrokeHitOptions} from './helpers/stroke-tester'
+import {distanceSquared} from '../curves/helpers/closest-point'
 import {Box, IntegralLookup, MathUtils, Matrix, Point, Vector} from 'ff-kit'
 import {CurveData, CurveType} from '../types'
 import {ArcCurve, Curve, CubicBezierCurve, LineCurve, QuadraticBezierCurve, EllipseCurve} from '../curves'
@@ -82,6 +84,9 @@ export class CurvePath {
 	/** Cached bounding rect. */
 	private cachedBox: Box | null = null
 
+	/** Local stroke topology and painted dash intervals. */
+	private strokeTester?: StrokeTester
+
 	/** Serialized commands for the current path. */
 	private cachedJson: Readonly<CurveData[]> | null = null
 
@@ -109,6 +114,7 @@ export class CurvePath {
 		this.cachedLengths = null
 		this.cachedBox = null
 		this.cachedJson = null
+		this.strokeTester = undefined
 	}
 
 	/** Add one curve to the end. */
@@ -849,7 +855,7 @@ export class CurvePath {
 
 		for (let curve of this.curves) {
 			let curveClosestPoint = curve.closestPointTo(point)
-			let pointDistance = Vector.fromDiff(curveClosestPoint, point).getLength()
+			let pointDistance = distanceSquared(curveClosestPoint, point)
 
 			if (pointDistance < distance) {
 				distance = pointDistance
@@ -927,30 +933,16 @@ export class CurvePath {
 		return winding
 	}
 
-	/** 
-	 * Check whether a point inside the stroke.
-	 * Note it ignores stroke cap or stroke line join style,
-	 * equals always choose rounded line cap/join style.
-	 */
-	isPointInStroke(point: Point, strokeWidth: number): boolean {
-		let halfStrokeWidth = strokeWidth / 2
+	/** Whether the renderer can use local geometry for this stroke style. */
+	$supportsStrokeHit(style: StrokeHitOptions) {
+		this.strokeTester ??= new StrokeTester(this)
+		return this.strokeTester.supports(style)
+	}
 
-		if (!this.getBox()?.containsPointAfterExpanded(point, halfStrokeWidth)) {
-			return false
-		}
-
-		for (let curve of this.curves) {
-			if (!curve.getBox()?.containsPointAfterExpanded(point, halfStrokeWidth)) {
-				continue
-			}
-
-			let closestPoint = curve.closestPointTo(point)
-			if (Vector.fromDiff(closestPoint, point).getLength() <= halfStrokeWidth) {
-				return true
-			}
-		}
-
-		return false
+	/** Omit style for the original round-cap, round-join distance test. */
+	isPointInStroke(point: Point, strokeWidth: number, style?: StrokeHitOptions): boolean {
+		this.strokeTester ??= new StrokeTester(this)
+		return this.strokeTester.contains(point, strokeWidth, style)
 	}
 
 	/** 
@@ -958,16 +950,8 @@ export class CurvePath {
 	 * Returns negative value if `considerFill=true` and point inside fill area of curve path.
 	 */
 	getDistance(point: Point, considerFill: boolean = true, fillRule: 'nonzero' | 'evenodd' = 'nonzero'): number {
-		let distance = Infinity
 		let inside = considerFill && this.isPointInside(point, fillRule)
-
-		for (let curve of this.curves) {
-			let closestPoint = curve.closestPointTo(point)
-			let pointDistance = Vector.fromDiff(closestPoint, point).getLength()
-
-			distance = Math.min(distance, Math.abs(pointDistance))
-		}
-
+		let distance = this.curves.length ? point.distanceTo(this.closestPointTo(point)) : Infinity
 		return inside ? -distance : distance
 	}
 

@@ -1,4 +1,4 @@
-import {MathUtils, Matrix, Vector} from 'ff-kit'
+import {MathUtils, Matrix, type Point, Vector} from 'ff-kit'
 import type {ArcCurve} from '../arc'
 import type {EllipseCurve} from '../ellipse'
 import {CubicBezierCurve} from '../cubic-bezier'
@@ -15,6 +15,27 @@ export function arcExtremeTs(curve: ArcCurve | EllipseCurve, angle: number, peri
 		.filter(t => t > 0 && t < 1)
 		.sort((a, b) => a - b)
 }
+
+
+/** Project onto a circular sweep, preserving exact endpoint objects for stroke caps. */
+export function closestCircularPoint(curve: ArcCurve | EllipseCurve, point: Point, rotation = 0) {
+	let {startAngle, endAngle, center} = curve
+	let angle = Math.atan2(point.y - center.y, point.x - center.x) - rotation
+	let min = Math.min(startAngle, endAngle)
+	let max = Math.max(startAngle, endAngle)
+	let closest = MathUtils.pickClosestPeriodicValueInRange(angle, Math.PI * 2, min, max)
+
+	if (closest === startAngle) {
+		return curve.startPoint
+	}
+	
+	if (closest === endAngle) {
+		return curve.endPoint
+	}
+
+	return curve.pointAt((closest - startAngle) / (endAngle - startAngle))
+}
+
 
 /** Match endpoints, tangents and midpoint on each arc of at most 120 degrees. */
 export function arcToCubics(curve: ArcCurve | EllipseCurve): CubicBezierCurve[] {

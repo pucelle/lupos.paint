@@ -107,19 +107,22 @@ export class CanvasResources {
 	}
 
 	/** Rebuild for changed geometry, including explicit in-place invalidation. */
-	path(shape: Shape, view: Matrix) {
+	pathEntry(shape: Shape, view: Matrix) {
 		let entry = this.paths.get(shape)
 		if (shape.isRect() || shape.isCircle() || shape.isEllipse()) {
 			if (entry) {
-				return entry.path
+				return entry
 			}
 
 			let path = primitivePath(shape)
-			if (path) {
-				this.paths.set(shape, {geometry: null, path})
+			if (!path) {
+				return null
 			}
 
-			return path
+			entry = {geometry: null, path}
+			this.paths.set(shape, entry)
+			
+			return entry
 		}
 
 		let geometry = getShapeRenderPath(shape, view)
@@ -132,7 +135,7 @@ export class CanvasResources {
 			this.paths.set(shape, entry)
 		}
 
-		return entry.path
+		return entry
 	}
 
 	/** Clip paths also support the empty path. */
@@ -188,7 +191,7 @@ export class CanvasResources {
 		let entry = this.rasters.get(source, () => ({
 			surface: new CanvasSurface(context.canvas.ownerDocument.createElement('canvas')),
 		}))
-		
+
 		let {surface} = entry
 		if (entry.view?.equals(view) && surface.x === area.x && surface.y === area.y
 			&& surface.el.width === area.width && surface.el.height === area.height) {
