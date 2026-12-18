@@ -64,6 +64,46 @@ Tags resolve to constructors in lexical scope, including aliases and local class
 
 A repeated render at the same template site and with the same owner retains the original nodes. Group text creates an implicit `Text` graphic. An explicit `<Text>` body sets its `text` property. Interpolated strings are never parsed as markup. Dynamic content can include nested templates, existing paint nodes, scalars and arrays. Nullish and boolean content produces no children.
 
+### References, events and property bags
+
+```ts
+return paint`
+	<Rect
+		:ref=${this.rect}
+		:props=${this.style}
+		.width=${80}
+		@click.left.self.stop.once=${this.select}
+		?:on=${this.enabled, this.eventName, this.handle}
+	/>
+`
+```
+
+Declare `rect: Rect | null = null` for an assignment or pass a callback accepting `Rect | null`. A reference receives its target on connection and clears on disconnection. A cached node publishes the same instance when it returns. Use `<Rect :resize=${size} :ref.binding=${this.resizeBinding} />` to capture the preceding binding instance. A conditional binding clears its reference when disabled.
+
+Use `PaintProps<Rect>` for a bag of writable public inputs. Explicit properties and a `Text` body take precedence in either attribute order. Removing a key, passing a null bag or disabling `?:props` restores the original value. Observed bags track changes to their own keys.
+
+All events accept `.once`. A filtered-out event leaves the listener active. Interaction events support `.self`, `.stop` and `.prevent`. Mouse and pointer events also accept button names such as `.left` and control keys such as `.Ctrl+`. Wheel events accept `.up` or `.down`.
+
+Use `:on=${name, handler, options, modifiers}` for a dynamic event. Both trailing arguments are optional. For example, `:on=${'wheel', this.zoom, {once: true}, ['up']}` handles the first upward wheel event on each connection. A conditional `?:on` evaluates the guard before any listener arguments.
+
+### Touch gestures
+
+With an interactive Canvas or SVG renderer, use the same gesture names as `lupos.html`. The first argument is a `PaintTouchEvent` with the initial hit target, current receiver, renderer, coordinates and original browser event.
+
+```ts
+return paint`
+	<Rect @tap.once=${this.select}
+		@slide:translate=${(event, moves) => this.preview(event.target, moves)}
+		@slide=${(event, direction, start) => this.commit(direction, start)}
+		?:on=${this.enabled, 'hold:start', this.openMenu, {becomeHoldAfterDuration: 350}}
+	/>
+`
+```
+
+Use `element.on('tap', handler, scope)` for default thresholds. Use `PaintGestureEvents.on(element, name, handler, scope, options)` for custom thresholds and the matching `PaintGestureEvents.off` to remove the registration. Each renderer tracks its own contacts. Gesture handlers support `.once`, `.self`, `.prevent` and `.stop`.
+
+The shared recognizers cover `tap`, `double-tap`, `hold:start`, `hold:end`, `slide`, `slide:translate` and the `:start`, `:transform` and `:end` phases of `pinch-zoom` and `pinch-transform`. Distances, slide deltas, start points and pinch matrices use client coordinates. Set `touch-action` on the host when the browser's default panning or zooming would interrupt a gesture.
+
 ### Conditions and repeated children
 
 ```ts

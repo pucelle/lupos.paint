@@ -1,3 +1,4 @@
+import type {PaintGestureEventMap} from './gesture-events'
 import type {PaintMouseEvent, PaintPointerEvent, PaintWheelEvent, PaintTouchEvent} from './element-event'
 
 
@@ -6,7 +7,7 @@ export type PaintHitTestMode = 'auto' | 'bounds' | 'fill' | 'stroke' | 'none'
 
 
 /** Input events delivered through the same listeners as component events. */
-export interface PaintInteractEvents {
+export interface PaintInteractEvents extends PaintGestureEventMap {
 	click(event: PaintMouseEvent): void
 	dblclick(event: PaintMouseEvent): void
 	contextmenu(event: PaintMouseEvent): void

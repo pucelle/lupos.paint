@@ -6,6 +6,7 @@ import {
 } from '../../events'
 import type {PaintViewRenderer} from '../view-renderer'
 import {ancestors, dispatch, eligible} from './dispatch'
+import {GestureInput} from './gesture-input'
 import {changeHover, commonTarget} from './hover'
 
 
@@ -36,6 +37,9 @@ export class PaintInteraction {
 
 	/** Logical pointer captures by active native pointer. */
 	private captures = new Map<number, PaintElement>()
+
+	/** Gesture history belongs only to this renderer. */
+	private gestures = new GestureInput(node => this.view.$readyForInput && this.valid(node))
 
 	/** Initial target for each changed touch. */
 	private touches = new Map<number, PaintElement>()
@@ -78,6 +82,8 @@ export class PaintInteraction {
 		else {
 			this.samples.clear()
 		}
+
+		this.gestures.reset()
 		this.touches.clear()
 		this.presses.clear()
 		this.clicks.clear()
@@ -88,6 +94,8 @@ export class PaintInteraction {
 
 	/** Recheck a stationary pointer after presentation, without scheduling a draw. */
 	refresh() {
+		this.gestures.refresh()
+
 		for (let [id, target] of this.captures) {
 			if (!this.valid(target)) {
 				this.release(id, false)
@@ -258,7 +266,10 @@ export class PaintInteraction {
 			if (target && this.valid(target)) {
 				let event = new PaintTouchEvent(this.view, input, type, target, position)
 				event.$touch = touch
-				dispatch(event)
+				
+				let path = ancestors(target)
+				this.gestures.feed(event, path)
+				dispatch(event, path)
 			}
 		}
 	}

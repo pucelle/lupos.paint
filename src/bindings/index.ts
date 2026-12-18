@@ -1,3 +1,5 @@
-export {PaintEventBinding} from './event'
+export * from './event'
+export * from './ref'
+export * from './props'
 export * from './binding'
 export * from './transition'

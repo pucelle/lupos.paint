@@ -1,3 +1,4 @@
+import {disconnect as disconnectGestures} from '../../events/gesture-events'
 import type {PaintHitTestMode, PaintInteractEvents} from '../../events'
 import {PaintElementFlags, PaintElementType} from '../paint-types'
 import type {Circle, Ellipse, Image, Path, Rect, Shape, TextBlock} from '../../elements'
@@ -23,12 +24,19 @@ export interface PaintTransitionEvents {
 }
 
 
+/** All listener signatures available on a concrete Paint element. */
+export type PaintElementEvents<E> = E & PaintTransitionEvents & PaintInteractEvents
+
+
 /** Share the structural operations of PaintNode with comments. */
 export interface PaintElement<E = {}> extends PaintNode {}
 
 
 /** An element participates in measurement, placement and scene presentation. */
-export abstract class PaintElement<E = {}> extends EventFirer<E & PaintTransitionEvents & PaintInteractEvents> {
+export abstract class PaintElement<E = {}> extends EventFirer<PaintElementEvents<E>> {
+
+	/** Retain custom event types for :on inference through subclasses without emitting a field. */
+	declare protected readonly $eventTypes: PaintElementEvents<E>
 
 	/** Built-in representation used for exact renderer dispatch. */
 	get elementType(): PaintElementType {
@@ -179,6 +187,7 @@ export abstract class PaintElement<E = {}> extends EventFirer<E & PaintTransitio
 	/** Stop pending work while the old scene is still available. */
 	protected onDetach() {
 		disconnectPaintBindings(this)
+		disconnectGestures(this)
 		this.transitionState = undefined
 
 		if (this.$resources) {

@@ -146,19 +146,27 @@ export class PaintSlotRange {
 			throw new Error('A child can only occur once in a paint slot.')
 		}
 
-		for (let node of next) {
-			resumePaintNode(node)
-		}
+		let edits = getEditRecord(previous, next)
 
-		for (let edit of getEditRecord(previous, next)) {
+		// Release outgoing refs before a replacement or returning cached branch publishes its own.
+		// Insertion boundaries always refer to stable siblings, never to deleted nodes.
+		for (let edit of edits) {
 			if (edit.type === EditType.Delete) {
 				let node = previous[edit.fromIndex]
 				if (node.parent === parent) {
 					removePaintNode(node)
 				}
 			}
-			else if (edit.type !== EditType.Leave) {
-				parent.insertBefore(next[edit.toIndex], previous[edit.insertIndex] ?? this.before)
+		}
+
+		for (let edit of edits) {
+			if (edit.type !== EditType.Delete) {
+				let node = next[edit.toIndex]
+				resumePaintNode(node)
+				
+				if (edit.type !== EditType.Leave) {
+					parent.insertBefore(node, previous[edit.insertIndex] ?? this.before)
+				}
 			}
 		}
 	}

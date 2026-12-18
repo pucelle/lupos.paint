@@ -1,6 +1,6 @@
 import {Matrix} from 'ff-kit'
 import {
-	CanvasRenderer, ClipPath, CurvePathGroup, Image as PaintImage, Line, PaintGroup, PaintScene, Path, Rect, SVGRenderer, Text,
+	CanvasRenderer, PaintGestureEvents, ClipPath, CurvePathGroup, Image as PaintImage, Line, PaintGroup, PaintScene, Path, Rect, SVGRenderer, Text,
 } from 'lupos.paint'
 
 
@@ -9,6 +9,101 @@ function check(ok, message) {
 	if (!ok) {
 		throw new Error(message)
 	}
+}
+
+
+/** Route real browser contacts through both hosts without sharing their gesture history. */
+async function testGestures(views, front, group) {
+	let [svg, canvas] = views
+	let taps = []
+	let doubles = []
+	let slides = []
+	let zoom = []
+	let rotated = []
+	let holds = 0
+	let source = new Map()
+
+	/** Use a stable native target even when moving beyond the original artwork. */
+	function touch(view, type, id, x, y = 15) {
+		let position = view.viewToClient({x, y})
+		let key = view.el.localName + id
+		if (type === 'start') {
+			source.set(key, document.elementFromPoint(position.x, position.y))
+		}
+		let target = source.get(key)
+		let changedTouches = [new Touch({identifier: id, target, clientX: position.x, clientY: position.y})]
+		let event = new TouchEvent('touch' + type, {bubbles: true, cancelable: true, changedTouches})
+		target.dispatchEvent(event)
+		return event
+	}
+
+	group.on('tap', e => {
+		check(e.target === front && e.currentTarget === group && e.type === 'tap', 'gesture target')
+		check(Math.abs(e.localPoint.x - 15) < 1 && e.touch.identifier === 1, 'gesture coordinates')
+		taps.push(e.renderer)
+	})
+	front.on('double-tap', e => doubles.push(e.renderer))
+	front.on('slide', (e, direction) => slides.push(direction))
+	front.on('pinch-zoom:transform', (e, matrix) => zoom.push(matrix.a))
+	front.on('pinch-transform:transform', (e, matrix) => rotated.push(matrix.b))
+
+	for (let view of views) {
+		touch(view, 'start', 1, 15)
+		touch(view, 'end', 1, 15)
+	}
+	check(taps.length === 2 && taps[0] === svg && taps[1] === canvas, 'one tap per view')
+	check(!doubles.length, 'no cross-view double tap')
+	touch(svg, 'start', 1, 15)
+	touch(svg, 'end', 1, 15)
+	check(doubles.length === 1 && doubles[0] === svg, 'same-view double tap')
+
+	touch(canvas, 'start', 1, 15)
+	touch(canvas, 'move', 1, 100)
+	touch(canvas, 'end', 1, 100)
+	check(slides.join() === 'right' && taps.length === 3, 'slide uses the original target')
+
+	for (let view of views) {
+		touch(view, 'start', 1, 10)
+		touch(view, 'start', 2, 20)
+		// Both changed fingers must produce one matrix for the complete pair.
+		let target = source.get(view.el.localName + 1)
+		let changedTouches = [2, 1].map(identifier => {
+			let point = view.viewToClient({x: 12, y: identifier === 1 ? 15 : 35})
+			return new Touch({identifier, target, clientX: point.x, clientY: point.y})
+		})
+		target.dispatchEvent(new TouchEvent('touchmove', {bubbles: true, changedTouches}))
+		touch(view, 'end', 2, 10, 35)
+		touch(view, 'end', 1, 10)
+	}
+	check(zoom.length === 2 && zoom.every(scale => Math.abs(scale - 2) < 0.01), 'pinch zoom')
+	check(rotated.length === 2 && rotated.every(scale => Math.abs(scale - 2) < 0.01), 'pinch rotation')
+	check(taps.length === 3, 'pinch is not a tap')
+
+	let hold = () => holds++
+	PaintGestureEvents.on(front, 'hold:start', hold, null, {becomeHoldAfterDuration: 5})
+	touch(canvas, 'start', 1, 15)
+	touch(canvas, 'cancel', 1, 15)
+	await new Promise(resolve => setTimeout(resolve, 20))
+	check(holds === 0, 'touchcancel clears pending hold')
+	touch(canvas, 'start', 1, 15)
+	await new Promise(resolve => setTimeout(resolve, 20))
+	touch(canvas, 'cancel', 1, 15)
+	check(holds === 1, 'configured hold duration')
+	touch(canvas, 'start', 1, 15)
+	PaintGestureEvents.off(front, 'hold:start', hold)
+	PaintGestureEvents.on(front, 'hold:start', hold, null, {becomeHoldAfterDuration: 5})
+	await new Promise(resolve => setTimeout(resolve, 20))
+	check(holds === 1, 'a replacement listener cannot inherit a pending hold')
+	touch(canvas, 'cancel', 1, 15)
+	PaintGestureEvents.off(front, 'hold:start', hold)
+
+	front.once('tap', e => {
+		e.preventDefault()
+		e.stopPropagation()
+	})
+	touch(canvas, 'start', 1, 15)
+	let end = touch(canvas, 'end', 1, 15)
+	check(taps.length === 3 && end.defaultPrevented, 'gesture propagation and native default')
 }
 
 
@@ -95,6 +190,8 @@ async function testInteraction() {
 		native.dispatchEvent(new MouseEvent('click', {bubbles: true, clientX: client.x, clientY: client.y}))
 	}
 	check(clicks.length === 2 && clicks[0] === svg && clicks[1] === canvas, 'one delegated click per view')
+
+	await testGestures(views, front, group)
 
 	let moves = []
 	front.on('pointerleave', e => moves.push(e.renderer))

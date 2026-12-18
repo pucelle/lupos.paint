@@ -1,3 +1,5 @@
+import {PaintOnBinding} from './event'
+import type {PaintRefBinding} from './ref'
 import {Binding, BindingConstructor, Disposable, Part, PartCallbackParameterMask, PartDelegator, TransitionBindingBase} from 'lupos'
 import type {PaintElement} from '../core/nodes/element'
 import {registerPaintConnection, unregisterPaintConnection} from './connection'
@@ -26,6 +28,9 @@ export class PaintPartDelegator extends PartDelegator implements Disposable {
 	/** Current lexical instance, including optional permanent cleanup. */
 	private instance?: PaintBinding<any>
 
+	/** A following :ref.binding observes the lexical instance, never the lifecycle adapter. */
+	private reference?: PaintRefBinding
+
 	constructor(type: BindingConstructor<PaintElement, unknown, PaintBinding<any>>, element: PaintElement, context: unknown, modifiers?: string[]) {
 		super(() => {
 			let instance = this.instance = new type(element, context, modifiers)
@@ -47,8 +52,15 @@ export class PaintPartDelegator extends PartDelegator implements Disposable {
 				},
 			}
 		})
+		
 		this.element = element
-		registerPaintConnection(element, this)
+		registerPaintConnection(element, this, type === PaintOnBinding)
+	}
+
+	/** @internal Attach the reference even if the guard is initially false. */
+	$setReference(reference?: PaintRefBinding) {
+		this.reference = reference
+		reference?.setRefValue(this.instance ?? null)
 	}
 
 	/** Conditional bindings can have a guard with zero arguments. */
@@ -69,7 +81,10 @@ export class PaintPartDelegator extends PartDelegator implements Disposable {
 			throw error
 		}
 
-		if (!activated) {
+		if (activated) {
+			this.reference?.setRefValue(this.instance!)
+		}
+		else {
 			this.release()
 		}
 	}
@@ -89,6 +104,7 @@ export class PaintPartDelegator extends PartDelegator implements Disposable {
 		let instance = this.instance
 		this.binding = null
 		this.instance = undefined
+		this.reference?.setRefValue(null)
 		instance?.dispose?.()
 	}
 
