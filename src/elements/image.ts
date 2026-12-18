@@ -163,8 +163,8 @@ export class Image extends PaintGraphic<ImageEvents> {
 	}
 
 	/** Load only for a live scene, including resource scenes. */
-	protected override onAttach() {
-		super.onAttach()
+	protected override onAttach(direct = true) {
+		super.onAttach(direct)
 		this.load()
 	}
 

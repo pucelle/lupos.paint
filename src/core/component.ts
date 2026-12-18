@@ -111,8 +111,8 @@ export class PaintComponent<E = {}> extends PaintGroup<E & PaintComponentEvents>
 	private updatePasses = 0
 
 	/** Queue the first update before connection hooks can wait for it. */
-	protected override onAttach(this: PaintComponent) {
-		super.onAttach()
+	protected override onAttach(this: PaintComponent, direct = true) {
+		super.onAttach(direct)
 
 		if (!(this.lifecycleState & ComponentState.Created)) {
 			this.lifecycleState |= ComponentState.Created
@@ -136,7 +136,7 @@ export class PaintComponent<E = {}> extends PaintGroup<E & PaintComponentEvents>
 
 	/** Share Lupos's deduplication and creation ordering with HTML components. */
 	willUpdate() {
-		if (this.connected && !this.disconnecting) {
+		if (this.connected && !this.$disconnecting) {
 			UpdateQueue.enqueue(this)
 		}
 	}
@@ -172,7 +172,7 @@ export class PaintComponent<E = {}> extends PaintGroup<E & PaintComponentEvents>
 		}
 		catch (error) {
 			this.lifecycleState |= ComponentState.Failed
-			scene.updater.componentFailed(error)
+			scene.$updater.componentFailed(error)
 		}
 	}
 

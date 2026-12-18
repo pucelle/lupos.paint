@@ -67,7 +67,7 @@ export class PaintAwaitBlock extends PaintRangeMarker implements Updatable {
 
 	/** The queue checks membership again after any parent replacements. */
 	willUpdate() {
-		if (this.connected && !this.disconnecting) {
+		if (this.connected && !this.$disconnecting) {
 			UpdateQueue.enqueue(this)
 		}
 	}
@@ -104,7 +104,7 @@ export class PaintAwaitBlock extends PaintRangeMarker implements Updatable {
 			this.slot.update(this.result.value)
 		}
 		catch (error) {
-			scene.updater.componentFailed(error)
+			scene.$updater.componentFailed(error)
 		}
 	}
 

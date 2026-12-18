@@ -26,6 +26,7 @@
 		"src/template/*.ts",
 		"src/blocks/*.ts",
 		"src/bindings/*.ts",
+		"src/transitions/*.ts",
 		"src/renderer/index.ts",
 		"src/core/nodes/index.ts",
 		"src/core/nodes/node.ts",

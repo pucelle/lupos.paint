@@ -1,6 +1,6 @@
 import './setup'
 import {describe, expect, test, vi} from 'vitest'
-import {MemoryRenderer, PaintDirty, PaintElement, PaintScene, Rect} from '../../out/index.js'
+import {fade, frameRange, MemoryRenderer, PaintDirty, PaintElement, PaintScene, Rect, Transition} from '../../out/index.js'
 
 
 /** Retain the actual input collections to check sharing across synchronous draws. */
@@ -320,5 +320,171 @@ describe('Multiple renderers per scene', () => {
 		expect(clear).toHaveBeenCalledTimes(1)
 		expect(other).toHaveBeenCalledTimes(1)
 		expect(scene.renderers).toHaveLength(0)
+	})
+})
+
+
+describe('Renderers deferred during transitions', () => {
+	/** Start with a delivered baseline for both targets. */
+	async function setupViews() {
+		let main = new Probe()
+		let minimap = new Probe()
+		let scene = new PaintScene(main)
+		scene.transitions.manual = true
+		scene.addRenderer(minimap, {deferDuringTransitions: true})
+		let a = new Rect(10, 10)
+		let b = new Rect(20, 20)
+		let c = new Rect(30, 30)
+		scene.root.append(a, b, c)
+		await scene.untilRendered()
+		return {scene, main, minimap, a, b, c}
+	}
+
+	test('combines edits and removals through overlapping effects, including delay and remount', async () => {
+		let {scene, main, minimap, a, b, c} = await setupViews()
+		let walk = vi.spyOn(scene, 'walkElements')
+		let restored = new Rect()
+		scene.mount(restored)
+		await scene.untilRendered()
+		expect(minimap.frames).toHaveLength(2)
+		expect(minimap.changes).toBe(main.changes)
+
+		new Transition(a).enter(fade({duration: 100}))
+		await scene.untilRendered()
+		scene.transitions.advance(50)
+		new Transition(b).enter(fade({duration: 100, delay: 100}))
+		a.fill = 'blue'
+		restored.remove()
+		c.remove()
+		await scene.untilRendered()
+		expect(main.removals.has(c)).toBe(true)
+		expect(minimap.frames).toHaveLength(2)
+		expect(scene.dirtyNodes.size).toBe(0)
+
+		scene.transitions.advance(50)
+		scene.mount(restored)
+		a.width = 16
+		await scene.untilRendered()
+		expect(scene.transitions.$pending).toBe(true)
+		expect(minimap.frames).toHaveLength(2)
+		scene.transitions.advance(100)
+		await scene.untilRendered()
+		expect(main.frames.length).toBeGreaterThan(minimap.frames.length)
+		expect(minimap.frames).toHaveLength(2)
+
+		scene.transitions.advance(50)
+		await scene.transitions.untilEnd()
+		expect(minimap.frames).toHaveLength(3)
+		expect(minimap.changes.get(a)! & PaintDirty.Style).toBe(PaintDirty.Style)
+		expect(minimap.changes.get(a)! & PaintDirty.Geometry).toBe(PaintDirty.Geometry)
+		expect(minimap.changes.get(a)! & PaintDirty.Opacity).toBe(PaintDirty.Opacity)
+		expect(minimap.changes.get(restored)).toBe(PaintDirty.All)
+		expect(minimap.changes.has(c)).toBe(false)
+		expect(minimap.removals).toEqual(new Set([c]))
+		expect(main.removals.size).toBe(0)
+		expect(main.changes.has(a)).toBe(false)
+		expect(walk).not.toHaveBeenCalled()
+		scene.dispose()
+	})
+
+	test('schedules a viewport-only draw even when finishing produces no dirty nodes', async () => {
+		let {scene, main, minimap, a} = await setupViews()
+		let controller = new Transition(a)
+		controller.enter(frameRange({duration: 100, perFrame() {}}))
+		scene.invalidateRenderer(minimap)
+		await scene.untilRendered()
+		scene.invalidateRenderer(minimap)
+		await scene.untilRendered()
+		expect(minimap.frames).toHaveLength(1)
+		scene.transitions.advance(100)
+		await scene.transitions.untilEnd()
+		expect(main.frames).toHaveLength(1)
+		expect(minimap.frames).toHaveLength(2)
+		expect(minimap.frames[1]).toEqual({changed: [], removed: []})
+
+		controller.enter(frameRange({duration: 100, perFrame() {}}))
+		await scene.untilRendered()
+		controller.cancel()
+		await scene.transitions.untilEnd()
+		expect(minimap.frames).toHaveLength(2)
+		scene.dispose()
+	})
+
+	test('defers initial replay until cancellation, forgets removed attachments and shares traversal', async () => {
+		let {scene, main, minimap, a, b} = await setupViews()
+		let walk = vi.spyOn(scene, 'walkElements')
+		let late = new Probe()
+		let other = new Probe()
+		new Transition(a).enter(fade({duration: 100}))
+		scene.addRenderer(late, {deferDuringTransitions: true})
+		scene.addRenderer(other, {deferDuringTransitions: true})
+		await scene.untilRendered()
+		scene.removeRenderer(minimap)
+		scene.addRenderer(minimap)
+		b.remove()
+		await scene.untilRendered()
+		expect(minimap.frames).toHaveLength(1)
+		expect(minimap.removals.size).toBe(0)
+		scene.transitions.advance(25)
+		await scene.untilRendered()
+		expect(minimap.frames).toHaveLength(2)
+		expect(late.frames).toHaveLength(0)
+		expect(other.frames).toHaveLength(0)
+		expect(walk).toHaveBeenCalledTimes(1)
+		scene.transitions.cancel()
+		await scene.transitions.untilEnd()
+		expect(late.frames).toHaveLength(1)
+		expect(late.changes.get(a)).toBe(PaintDirty.All)
+		expect(late.removals.size).toBe(0)
+		expect(late.changes).toBe(other.changes)
+		expect(walk).toHaveBeenCalledTimes(2)
+		expect(main.frames.length).toBeGreaterThan(1)
+		scene.dispose()
+	})
+
+	test('retains a failed deferred batch for retry without replaying it to other targets', async () => {
+		let {scene, main, minimap, a, b, c} = await setupViews()
+		new Transition(a).enter(fade({duration: 100}))
+		b.fill = 'red'
+		c.remove()
+		await scene.untilRendered()
+		vi.spyOn(minimap, 'render').mockImplementationOnce(() => {
+			throw new Error('Minimap failed')
+		})
+		scene.transitions.finish()
+		await expect(scene.untilRendered()).rejects.toThrow('Minimap failed')
+		let count = main.frames.length
+		scene.invalidateRenderer(minimap)
+		await scene.untilRendered()
+		expect(main.frames).toHaveLength(count)
+		expect(minimap.changes.get(b)).toBe(PaintDirty.Style)
+		expect(minimap.removals.has(c)).toBe(true)
+		expect(scene.dirtyNodes.size).toBe(0)
+		scene.dispose()
+	})
+
+	test('coalesces an interruption into the next transition and drops pending work on disposal', async () => {
+		let {scene, minimap, a} = await setupViews()
+		let draw = vi.spyOn(minimap, 'render')
+		let controller = new Transition(a)
+		controller.enter(fade({duration: 100}))
+		await scene.untilRendered()
+		scene.transitions.advance(50)
+		await scene.untilRendered()
+		controller.leave(fade({duration: 100}))
+		await scene.untilRendered()
+		expect(draw).not.toHaveBeenCalled()
+		scene.transitions.enabled = false
+		await scene.transitions.untilEnd()
+		expect(draw).toHaveBeenCalledOnce()
+		a.fill = 'green'
+		await scene.untilRendered()
+		expect(draw).toHaveBeenCalledTimes(2)
+		scene.transitions.enabled = true
+		controller.enter(fade())
+		await scene.untilRendered()
+		scene.dispose()
+		await scene.transitions.untilEnd()
+		expect(draw).toHaveBeenCalledTimes(2)
 	})
 })

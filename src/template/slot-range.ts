@@ -1,3 +1,4 @@
+import {isLeaving, removePaintNode, resumePaintNode} from './removal'
 import {EditType, getEditRecord} from 'lupos'
 import {PaintComment} from '../core/nodes/comment'
 import type {PaintGroup} from '../core/nodes/group'
@@ -109,8 +110,13 @@ export class PaintSlotRange {
 
 		if (this.wholeGroup) {
 			let roots = physicalNodes(next)
-			if (!sameItems(parent!.childNodes, roots)) {
-				parent!.replaceChildren(roots)
+			if (!sameItems(parent!.childNodes, roots) || roots.some(isLeaving)) {
+				if (parent!.connected) {
+					this.sync(parent!, roots)
+				}
+				else {
+					parent!.replaceChildren(roots)
+				}
 			}
 		}
 		else {
@@ -131,17 +137,24 @@ export class PaintSlotRange {
 
 	/** Stable siblings remain untouched. Move other nodes directly between live parents. */
 	private sync(parent: PaintGroup, next: readonly PaintNode[]) {
-		let previous = this.members
+		let previous = this.wholeGroup ? this.members.slice() : this.members
+		if (previous.some(isLeaving)) {
+			previous = previous.filter(node => !isLeaving(node))
+		}
 		
 		if (new Set(next).size !== next.length) {
 			throw new Error('A child can only occur once in a paint slot.')
+		}
+
+		for (let node of next) {
+			resumePaintNode(node)
 		}
 
 		for (let edit of getEditRecord(previous, next)) {
 			if (edit.type === EditType.Delete) {
 				let node = previous[edit.fromIndex]
 				if (node.parent === parent) {
-					node.remove()
+					removePaintNode(node)
 				}
 			}
 			else if (edit.type !== EditType.Leave) {

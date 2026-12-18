@@ -18,7 +18,7 @@ export abstract class ContentResource extends PaintResource {
 
 	/** Wait for layout in the isolated scene before sampling this resource. */
 	override get pending() {
-		return this.tree?.updater.pending ?? false
+		return this.tree?.$updater.pending ?? false
 	}
 
 	/** @internal Keep content out of the normal drawing tree. */
@@ -29,8 +29,8 @@ export abstract class ContentResource extends PaintResource {
 	/** Connect observers, nested resources and images on the first live reference. */
 	protected override onFirstUse() {
 		this.tree = new PaintScene()
-		this.tree.updater.onSchedule = () => this.invalidate()
-		this.tree.updater.onFailure = error => this.fail(error)
+		this.tree.$updater.onSchedule = () => this.invalidate()
+		this.tree.$updater.onFailure = error => this.fail(error)
 		this.tree.mount(this.content)
 	}
 

@@ -139,6 +139,41 @@ let card = paint`
 
 Children with the same name retain their source order. Each outlet evaluates its fallback only if that name is absent. Use one active outlet per name. The caller owns the nodes, including their original event context, when a wrapper or dynamic receiver changes.
 
+### Transitions
+
+The built-in `:transition` binding plays on direct insertion and waits for leave effects before removing a template root. Import the effect factories used in the template from `lupos.paint`.
+
+```ts
+import {fade, fly, paint, PaintComponent, Rect, scale} from 'lupos.paint'
+
+class Panel extends PaintComponent {
+    /** Reuse the same rectangle when the panel reopens. */
+    open = true
+
+    protected override render() {
+        return paint`
+            <lu:if ${this.open} cache>
+                <Rect .width=${120} .height=${60}
+                    :transition.enter=${[fade({duration: 150}), scale({from: 0.8})]}
+                    :transition.leave=${fly({y: 20, duration: 150})}
+                />
+            </lu:if>
+        `
+    }
+}
+```
+
+- Use `:transition=${fade()}` to play in both directions. A compatible effect reverses from its current progress when the same instance returns during leave.
+- Use `.global` for changes to ancestors, or `.local` for the default direct behavior. A function such as `${() => fade({duration: this.duration})}` reads the options at playback time. Passing `null` cancels the effect.
+- The built-ins are `fade`, `scale`, `fly`, `rotate`, `pathMove`, `pathGrow` and `frameRange`. Use `pathGrow` on a `Path` or a generated curve. Rotation uses radians. A custom `perFrame` callback can return an opacity multiplier, a local transform, parent-space offsets or a reveal fraction.
+- Listen for `@transition-enter-started`, `@transition-enter-ended`, `@transition-leave-started` and `@transition-leave-ended`. An interrupted phase skips its end event.
+
+Effects preserve authored properties and intrinsic measurements. Leaving nodes keep their layout space until they detach. Reordering existing keyed rows preserves their connections.
+
+Use `new Transition(element).enter(fade())` for imperative playback on a mounted element. `leave()` plays the effect alone. Use `await scene.removeWithTransition(element)` to run bound leave effects and remove the element. Ordinary `remove()`, `unmount()` and scene disposal remain immediate.
+
+The scene shares one clock across renderers. Set `scene.transitions.manual = true` before mounting for deterministic playback. Await `scene.untilRendered()` to prepare the first frame, then call `scene.transitions.advance(deltaMs)` and await `scene.untilRendered()` after each step. Use `scene.transitions.finish()` to seek to the end and `await scene.transitions.untilEnd()` to wait for playback, removal and presentation.
+
 ### Custom bindings
 
 A binding is a class in lexical scope. Its constructor receives the target paint element and the template's receiver. Either trailing argument may be omitted. A binding implements `update` and can optionally implement `connect`, `disconnect` and `dispose`.
@@ -540,6 +575,21 @@ scene.dispose()
 - `scene.renderer` returns the first target or `null`. Assigning a renderer selects it as the only target. Assigning `null` removes all targets.
 - `scene.dispose()` disconnects the tree and clears every remaining renderer.
 
+#### Deferring a minimap during transitions
+
+Attach a secondary renderer with `deferDuringTransitions` to keep its last frame while the main view animates.
+
+```ts
+let main = new SVGRenderer()
+let minimap = new SVGRenderer()
+let scene = new PaintScene(main)
+scene.addRenderer(minimap, {deferDuringTransitions: true})
+```
+
+Ordinary updates still draw immediately when the scene is idle. While transitions are preparing, delayed, playing or waiting for removals, the minimap holds all changes, including viewport requests. Once the last transition and removal settle, it draws the accumulated changes in one pass. Attaching during playback defers even the first draw. Continuous playback can therefore keep the minimap waiting indefinitely.
+
+Use `await scene.untilRendered()` for the current pass and `await scene.transitions.untilEnd()` for the settled frame. The option defaults to `false` and lasts until the renderer is removed.
+
 ### SVG rendering
 
 ```ts
@@ -630,7 +680,6 @@ A renderer that repaints pixels can own a `PaintDamage` instance. Call `damage.u
 - Easy to Use, developers have no need to know Graphic Algorithms well (but better to know)
 - Auto Resource Management, especially for texture or frame buffer in WebGL / WebGPU
 - Powerful Geometry Core, make it possible to implement complex geometry features like Path Transition
-- Transition System, imagine in a mindmap app, expanding a node like a branch grows
 - Shader-Based Effects (only for WebGL / WebGPU renderers)
 
 

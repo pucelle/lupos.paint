@@ -4,7 +4,7 @@ import type {PaintElement} from './nodes/element'
 import type {PaintGroup} from './nodes/group'
 import {PaintNode} from './nodes/node'
 import {PaintPresentation, throwPaintErrors} from './presentation'
-import type {PaintRenderer} from './renderer'
+import type {PaintRenderer, PaintRendererOptions} from './renderer'
 import type {PaintResource} from './resource'
 import type {PaintScene} from './scene'
 
@@ -188,6 +188,7 @@ export class PaintSceneUpdater {
 
 	/** Drop stale work as each node leaves this scene, including subtree descendants. */
 	detach(node: PaintElement) {
+		this.scene.transitions.$detach(node)
 		this.measurements.delete(node)
 
 		if (node.isGroup()) {
@@ -200,9 +201,16 @@ export class PaintSceneUpdater {
 	}
 
 	/** A new renderer needs a first draw even if the tree has settled. */
-	rendererAdded(renderer: PaintRenderer) {
-		this.presentation.add(renderer)
+	rendererAdded(renderer: PaintRenderer, options?: PaintRendererOptions) {
+		this.presentation.add(renderer, options)
 		this.requestPaint()
+	}
+
+	/** The final timer may end without a property write to schedule delivery. */
+	transitionsSettled() {
+		if (this.presentation.hasDeferredChanges) {
+			this.requestPaint()
+		}
 	}
 
 	/** A view change joins the same settled presentation as scene mutations. */
@@ -217,7 +225,7 @@ export class PaintSceneUpdater {
 	}
 
 	/** Let Lupos finish observers and other pending updates before each pass. */
-	private requestPaint() {
+	requestPaint() {
 		if (!this.scheduled && !this.scene.disposed) {
 			this.scheduled = true
 			this.onSchedule?.()
@@ -371,6 +379,12 @@ export class PaintSceneUpdater {
 			}
 
 			this.bounds.clear()
+		}
+
+		// Initial effects read settled bounds and may change their ancestors' visual bounds.
+		if (this.scene.transitions.$prepare()) {
+			UpdateQueue.whenComplete(() => this.flush())
+			return
 		}
 
 		if (this.world.size) {

@@ -38,7 +38,7 @@ export abstract class PaintResource {
 		}
 
 		if (this.pending) {
-			element.scene?.updater.waitFor(this)
+			element.scene?.$updater.waitFor(this)
 		}
 	}
 
@@ -67,7 +67,7 @@ export abstract class PaintResource {
 		this.revision++
 		for (let element of this.users.keys()) {
 			if (this.pending) {
-				element.scene?.updater.waitFor(this)
+				element.scene?.$updater.waitFor(this)
 			}
 
 			element.invalidatePaint()
@@ -84,7 +84,7 @@ export abstract class PaintResource {
 		}
 
 		for (let scene of scenes) {
-			scene.updater.componentFailed(error)
+			scene.$updater.componentFailed(error)
 		}
 	}
 

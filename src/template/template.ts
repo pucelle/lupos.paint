@@ -1,3 +1,4 @@
+import {disposeAfterRemoval, isLeaving} from './removal'
 import {Template} from 'lupos'
 import type {PaintElement} from '../core/nodes/element'
 import type {PaintGroup} from '../core/nodes/group'
@@ -63,6 +64,16 @@ export class PaintTemplate extends Template<PaintTemplateMaker> {
 		return this.getNodes()[0] ?? null
 	}
 
+	/** An outer slot may still be committing a physical edit. */
+	hasConnectedRoot() {
+		return this.getNodes().some(node => node.connected)
+	}
+
+	/** Only an interrupted exit can reuse an uncached instance. */
+	hasLeavingRoot() {
+		return this.getNodes().some(isLeaving)
+	}
+
 	/** A static root list never requires sibling reconciliation for property updates. */
 	get fixedRoots(): readonly PaintNode[] | null {
 		let roots = this.instance.roots
@@ -117,8 +128,13 @@ export class PaintTemplate extends Template<PaintTemplateMaker> {
 
 	/** Release only bindings belonging to this template. */
 	dispose() {
-		for (let part of this.instance.parts ?? []) {
-			part.dispose()
+		let parts = this.instance.parts
+		if (parts?.length) {
+			disposeAfterRemoval(this.getNodes(), () => {
+				for (let part of parts) {
+					part.dispose()
+				}
+			})
 		}
 	}
 }

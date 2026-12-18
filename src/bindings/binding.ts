@@ -1,6 +1,6 @@
-import {Binding, BindingConstructor, Disposable, Part, PartDelegator} from 'lupos'
+import {Binding, BindingConstructor, Disposable, Part, PartCallbackParameterMask, PartDelegator, TransitionBindingBase} from 'lupos'
 import type {PaintElement} from '../core/nodes/element'
-import {registerPaintConnection, unregisterPaintConnection} from './event'
+import {registerPaintConnection, unregisterPaintConnection} from './connection'
 
 
 /** A lexical binding receives its target element and the original template receiver. */
@@ -26,9 +26,9 @@ export class PaintPartDelegator extends PartDelegator implements Disposable {
 	/** Current lexical instance, including optional permanent cleanup. */
 	private instance?: PaintBinding<any>
 
-	constructor(type: BindingConstructor<PaintElement, unknown, PaintBinding<any>>, element: PaintElement, context: unknown) {
+	constructor(type: BindingConstructor<PaintElement, unknown, PaintBinding<any>>, element: PaintElement, context: unknown, modifiers?: string[]) {
 		super(() => {
-			let instance = this.instance = new type(element, context)
+			let instance = this.instance = new type(element, context, modifiers)
 
 			return {
 				afterConnectCallback: param => {
@@ -72,6 +72,16 @@ export class PaintPartDelegator extends PartDelegator implements Disposable {
 		if (!activated) {
 			this.release()
 		}
+	}
+
+	/** A cached exit can hold its last frame past the end of its Part promise. */
+	override beforeDisconnectCallback(param: PartCallbackParameterMask | 0) {
+		let wait = super.beforeDisconnectCallback(param)
+		if (param & PartCallbackParameterMask.MoveImmediately && this.instance instanceof TransitionBindingBase) {
+			this.instance.cancel()
+		}
+
+		return wait
 	}
 
 	/** Forget the delegate so reactivation constructs a fresh binding. */

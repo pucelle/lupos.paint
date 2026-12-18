@@ -1,6 +1,7 @@
+import {PaintTransitionState, TransitionFrame} from '../../transitions/transition-state'
 import {applyMixins, Box, Matrix, MatrixLike, ObjectUtils, Point} from 'ff-kit'
 import {EventFirer} from 'lupos'
-import {connectPaintBindings, disconnectPaintBindings} from '../../bindings/event'
+import {connectPaintBindings, disconnectPaintBindings} from '../../bindings/connection'
 import type {ClipPath} from '../../elements/clip-path'
 import type {Mask} from '../../elements/mask'
 import {LayoutOptions, snapshotLayoutOptions} from '../layout-options'
@@ -10,12 +11,21 @@ import {checkResourceCycle, PaintResource} from '../resource'
 import {PaintNode, PaintNodeType} from './node'
 
 
+/** Non-bubbling notifications emitted by the active playback controller. */
+export interface PaintTransitionEvents {
+	'transition-enter-started': () => void
+	'transition-enter-ended': () => void
+	'transition-leave-started': () => void
+	'transition-leave-ended': () => void
+}
+
+
 /** Share the structural operations of PaintNode with comments. */
 export interface PaintElement<E = any> extends PaintNode {}
 
 
 /** An element participates in measurement, placement and scene presentation. */
-export abstract class PaintElement<E = any> extends EventFirer<E> {
+export abstract class PaintElement<E = any> extends EventFirer<E & PaintTransitionEvents> {
 
 	/** Groups and components override the default element kind. */
 	get nodeType(): PaintNodeType.Element | PaintNodeType.Group | PaintNodeType.Component {
@@ -30,6 +40,35 @@ export abstract class PaintElement<E = any> extends EventFirer<E> {
 
 	/** Local alpha multiplier. */
 	private alpha = 1
+
+	/** Allocated only while an effect contributes to this element. */
+	private transitionState?: PaintTransitionState
+
+	/** @internal Update one effect without assigning observed inputs. */
+	$setTransitionFrame(key: object, frame: TransitionFrame | null) {
+		if (!frame && !this.transitionState?.frames.has(key)) {
+			return
+		}
+
+		let state = this.transitionState ??= new PaintTransitionState()
+		let flags = state.update(key, frame)
+
+		if (!state.frames.size) {
+			this.transitionState = undefined
+		}
+		
+		this.invalidate(flags)
+	}
+
+	/** @internal Local opacity for renderers that inherit their parent's opacity. */
+	get $effectiveOpacity() {
+		return this.alpha * (this.transitionState?.opacity ?? 1)
+	}
+
+	/** Currently visible path fraction. */
+	protected get transitionReveal() {
+		return this.transitionState?.reveal ?? 1
+	}
 
 	/** Intrinsic bounds measured before arrangement. */
 	private measured: Box | null | undefined
@@ -70,8 +109,8 @@ export abstract class PaintElement<E = any> extends EventFirer<E> {
 	}
 
 	/** Newly mounted elements need their initial geometry and inherited properties. */
-	protected onAttach() {
-		connectPaintBindings(this)
+	protected onAttach(direct = true) {
+		connectPaintBindings(this, direct)
 
 		if (this.$resources) {
 			for (let resource of this.$resources.values()) {
@@ -87,6 +126,7 @@ export abstract class PaintElement<E = any> extends EventFirer<E> {
 	/** Stop pending work while the old scene is still available. */
 	protected onDetach() {
 		disconnectPaintBindings(this)
+		this.transitionState = undefined
 
 		if (this.$resources) {
 			for (let resource of this.$resources.values()) {
@@ -94,7 +134,7 @@ export abstract class PaintElement<E = any> extends EventFirer<E> {
 			}
 		}
 
-		this.scene!.updater.detach(this)
+		this.scene!.$updater.detach(this)
 		this.removeAllListeners()
 	}
 
@@ -356,7 +396,7 @@ export abstract class PaintElement<E = any> extends EventFirer<E> {
 	invalidate(flags: PaintDirty) {
 		if (flags !== PaintDirty.None) {
 			if (this.scene) {
-				this.scene.updater.invalidate(this, flags)
+				this.scene.$updater.invalidate(this, flags)
 			}
 			else if (flags & (PaintDirty.Structure | PaintDirty.Geometry | PaintDirty.Layout)) {
 				for (let node: PaintElement | null = this; node; node = node.parent) {
@@ -375,7 +415,7 @@ export abstract class PaintElement<E = any> extends EventFirer<E> {
 
 	/** Request a placement pass without remeasuring the branch. */
 	invalidateArrangement() {
-		this.scene?.updater.arrange(this)
+		this.scene?.$updater.arrange(this)
 	}
 
 	/** Request measurement and placement before the next paint. */
@@ -421,7 +461,7 @@ export abstract class PaintElement<E = any> extends EventFirer<E> {
 		}
 
 		if (flags & PaintDirty.Opacity) {
-			this.combinedAlpha = (this.parent?.combinedAlpha ?? 1) * this.alpha
+			this.combinedAlpha = (this.parent?.combinedAlpha ?? 1) * this.$effectiveOpacity
 		}
 	}
 
@@ -429,9 +469,12 @@ export abstract class PaintElement<E = any> extends EventFirer<E> {
 	$placedTransform() {
 		let shift = this._layout?.shift
 		
-		return this.localTransform.translate(
-			this._layoutOffset.x + (shift?.x ?? 0),
-			this._layoutOffset.y + (shift?.y ?? 0)
+		let state = this.transitionState
+		let matrix = state?.transform ? this.localTransform.multiply(state.transform) : this.localTransform
+
+		return matrix.translate(
+			this._layoutOffset.x + (shift?.x ?? 0) + (state?.x ?? 0),
+			this._layoutOffset.y + (shift?.y ?? 0) + (state?.y ?? 0)
 		)
 	}
 }

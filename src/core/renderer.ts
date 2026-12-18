@@ -3,6 +3,14 @@ import {PaintNode} from './nodes/node'
 import type {PaintScene} from './scene'
 
 
+/** Scheduling policy for a single attachment to a scene. */
+export interface PaintRendererOptions {
+
+	/** Hold the previous frame until all scene transitions and their removals settle. */
+	deferDuringTransitions?: boolean
+}
+
+
 /** A renderer reads live nodes synchronously after the scene has settled. */
 export interface PaintRenderer {
 

@@ -43,7 +43,7 @@ export function updateElement(
 		setAttribute(el, 'transform', transform.isI() ? null : transform.toString())
 	}
 	if (flags & PaintDirty.Opacity) {
-		setAttribute(el, 'opacity', node.opacity === 1 ? null : node.opacity)
+		setAttribute(el, 'opacity', node.$effectiveOpacity === 1 ? null : node.$effectiveOpacity)
 	}
 	if (flags & PaintDirty.Visibility) {
 		setAttribute(el, 'display', node.visible ? null : 'none')

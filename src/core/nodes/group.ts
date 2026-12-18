@@ -1,3 +1,4 @@
+import {resumePaintNode} from '../../template/removal'
 import {Box, ListUtils} from 'ff-kit'
 import type {LayoutOptions} from '../layout-options'
 import {PaintDirty} from '../dirty'
@@ -103,6 +104,9 @@ export class PaintGroup<E = any> extends PaintElement<E> {
 		if (child.scene !== this.scene) {
 			child.$disconnect()
 		}
+		else {
+			resumePaintNode(child)
+		}
 
 		let oldIndex = -1
 		if (previous) {
@@ -139,7 +143,7 @@ export class PaintGroup<E = any> extends PaintElement<E> {
 		if (element && visualChange) {
 			this.elementsChanged()
 			if (this.scene && child.scene === this.scene) {
-				this.scene.updater.move(element, parentChanged)
+				this.scene.$updater.move(element, parentChanged)
 			}
 		}
 
@@ -150,7 +154,7 @@ export class PaintGroup<E = any> extends PaintElement<E> {
 
 	/** Reject cycles, scene roots and moves during disconnect callbacks. */
 	private validateChild(child: PaintNode) {
-		if (child.disconnecting || this.disconnecting) {
+		if (child.$disconnecting || this.$disconnecting) {
 			throw new Error('Cannot insert a node during disconnection.')
 		}
 
@@ -200,7 +204,7 @@ export class PaintGroup<E = any> extends PaintElement<E> {
 			throw new Error('The node must be a direct child.')
 		}
 
-		if (child.disconnecting) {
+		if (child.$disconnecting) {
 			return
 		}
 

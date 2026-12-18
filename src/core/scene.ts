@@ -1,9 +1,11 @@
+import {removePaintNode} from '../template/removal'
+import {PaintSceneTransitions} from './scene-transitions'
 import type {PaintElement} from './nodes/element'
 import {PaintGroup} from './nodes/group'
 import type {PaintNode} from './nodes/node'
 import type {PaintDirty} from './dirty'
 import {throwPaintErrors} from './presentation'
-import type {PaintRenderer} from './renderer'
+import type {PaintRenderer, PaintRendererOptions} from './renderer'
 import {PaintSceneUpdater} from './scene-updater'
 
 
@@ -14,7 +16,10 @@ export class PaintScene {
 	readonly root = new PaintGroup()
 
 	/** @internal Coordinates invalidation and the frame lifecycle for this scene. */
-	readonly updater: PaintSceneUpdater
+	readonly $updater: PaintSceneUpdater
+
+	/** Shared animation clock for every renderer of this scene. */
+	readonly transitions = new PaintSceneTransitions(this)
 
 	/** Replace the array only on membership changes so a pass can keep its original order. */
 	private targets: readonly PaintRenderer[] = []
@@ -24,7 +29,7 @@ export class PaintScene {
 
 	constructor(renderer: PaintRenderer | readonly PaintRenderer[] | null = null, ...others: PaintRenderer[]) {
 		let targets = renderer === null ? [] : 'render' in renderer ? [renderer] : renderer
-		this.updater = new PaintSceneUpdater(this)
+		this.$updater = new PaintSceneUpdater(this)
 		this.root.$connect(this)
 
 		try {
@@ -80,12 +85,12 @@ export class PaintScene {
 
 	/** Changes for this presentation. The values are flags, never copies of node properties. */
 	get dirtyNodes(): ReadonlyMap<PaintElement, PaintDirty> {
-		return this.updater.dirtyNodes
+		return this.$updater.dirtyNodes
 	}
 
 	/** Release renderer-owned resources for these nodes, including disconnected descendants. */
 	get removedNodes(): ReadonlySet<PaintElement> {
-		return this.updater.removedNodes
+		return this.$updater.removedNodes
 	}
 
 	/** Renderers in attachment order. The same instance can only be attached once. */
@@ -110,20 +115,20 @@ export class PaintScene {
 	}
 
 	/** Schedule a full first draw for this renderer only. */
-	addRenderer(renderer: PaintRenderer) {
+	addRenderer(renderer: PaintRenderer, options?: PaintRendererOptions) {
 		this.ensureLive()
 
 		if (!this.targets.includes(renderer)) {
 			renderer.attach?.(this)
 			this.targets = [...this.targets, renderer]
-			this.updater.rendererAdded(renderer)
+			this.$updater.rendererAdded(renderer, options)
 		}
 	}
 
 	/** Request a frame for a renderer-local change without invalidating the scene. */
 	invalidateRenderer(renderer: PaintRenderer) {
 		if (this.targets.includes(renderer)) {
-			this.updater.requestRenderer(renderer)
+			this.$updater.requestRenderer(renderer)
 		}
 	}
 
@@ -131,7 +136,7 @@ export class PaintScene {
 	removeRenderer(renderer: PaintRenderer) {
 		if (this.targets.includes(renderer)) {
 			this.targets = this.targets.filter(target => target !== renderer)
-			this.updater.rendererRemoved(renderer)
+			this.$updater.rendererRemoved(renderer)
 			renderer.clear()
 		}
 	}
@@ -169,6 +174,16 @@ export class PaintScene {
 		node.remove()
 	}
 
+	/** Play eligible leave bindings and wait for the final scene presentation. */
+	async removeWithTransition(node: PaintNode) {
+		if (node.scene !== this || node === this.root) {
+			throw new Error('The node must be mounted below this scene root.')
+		}
+
+		await removePaintNode(node)
+		await this.untilRendered()
+	}
+
 	/** Reject attempts to revive a disposed scene. */
 	private ensureLive() {
 		if (this.closed) {
@@ -178,7 +193,7 @@ export class PaintScene {
 
 	/** Wait for rendering, layout and the corresponding renderer changes. */
 	untilRendered() {
-		return this.updater.untilRendered()
+		return this.$updater.untilRendered()
 	}
 
 	/** Disconnect every mounted subtree and release each renderer exactly once. */
@@ -188,9 +203,10 @@ export class PaintScene {
 		}
 
 		this.closed = true
+		this.transitions.enabled = false
 		this.root.replaceChildren([])
 		this.root.$disconnect()
-		this.updater.dispose()
+		this.$updater.dispose()
 		this.clearRenderers(null)
 	}
 }

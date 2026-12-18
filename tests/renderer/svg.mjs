@@ -1,7 +1,7 @@
 import {Box, Matrix} from 'ff-kit'
 import {
 	Arc, ClipPath, CurvePathGroup, Ellipse, Image as PaintImage, Line, LinearGradient,
-	Mask, PaintGroup, PaintScene, Path, Pattern, Rect, RichText, SVGRenderer, Text,
+	Mask, PaintGroup, PaintScene, Path, Pattern, Rect, RichText, SVGRenderer, Text, Transition, fade, fly, pathGrow,
 } from 'lupos.paint'
 
 
@@ -139,4 +139,78 @@ async function testSVG() {
 }
 
 
+/** A shared manual clock must update live SVG targets and the detached export identically. */
+async function testTransitions() {
+	let main = new SVGRenderer()
+	let preview = new SVGRenderer()
+	let scene = new PaintScene(main, preview)
+	scene.transitions.manual = true
+	let line = new Line(0, 0, 100, 0)
+	let group = new PaintGroup()
+	group.opacity = 0.5
+	group.append(line)
+	scene.mount(group)
+
+	let timing = {duration: 100, easing: 'linear'}
+	new Transition(line).enter([fade(timing), fly({...timing, x: 20}), pathGrow(timing)])
+	await scene.untilRendered()
+	check(line.worldOpacity === 0, 'The first presentation should include the hidden frame')
+	scene.transitions.advance(50)
+	await scene.untilRendered()
+
+	for (let svg of [main.el, preview.el, await main.exportSVG()]) {
+		let path = svg.querySelector('path')
+		check(path?.getAttribute('opacity') === '0.5', 'Write local opacity only')
+		check(path.getAttribute('transform') === line.worldTransform.toString(), 'Write the placed effect transform')
+		check(path.getAttribute('d') === line.renderPath.toSVGPathD(), 'Write the revealed centerline')
+	}
+	check(line.worldOpacity === 0.25, 'Inherit group alpha exactly once')
+	scene.transitions.advance(50)
+	await scene.transitions.untilEnd()
+	let path = main.el.querySelector('path')
+	check(!path.hasAttribute('opacity') && !path.hasAttribute('transform'), 'Release temporary SVG properties')
+	check(path.getAttribute('d') === line.getPath().toSVGPathD(), 'Restore full geometry')
+	scene.dispose()
+}
+
+
+/** Hold the last SVG and its viewport until all changes can be applied together. */
+async function testDeferredMinimap() {
+	let main = new SVGRenderer()
+	let minimap = new SVGRenderer()
+	let scene = new PaintScene(main)
+	scene.addRenderer(minimap, {deferDuringTransitions: true})
+	scene.transitions.manual = true
+	let rect = new Rect(10, 10, 'red')
+	let removed = new Rect(20, 20)
+	scene.root.append(rect, removed)
+	await scene.untilRendered()
+	let previous = minimap.el.innerHTML
+	let original = minimap.getElement(rect)
+
+	new Transition(rect).enter(fade({duration: 100, easing: 'linear'}))
+	await scene.untilRendered()
+	scene.transitions.advance(50)
+	rect.fill = 'blue'
+	removed.remove()
+	minimap.viewport.transform = Matrix.i().scale(0.25)
+	await scene.untilRendered()
+	check(main.getElement(rect).getAttribute('opacity') === '0.5', 'Main SVG should animate')
+	check(!main.getElement(removed), 'Main SVG should release removed nodes immediately')
+	check(minimap.el.innerHTML === previous, 'The minimap should keep its last SVG and viewport')
+
+	scene.transitions.advance(50)
+	await scene.transitions.untilEnd()
+	check(original === minimap.getElement(rect), 'Reuse the original minimap element')
+	check(original.getAttribute('fill') === 'blue', 'Apply accumulated styles')
+	check(!original.hasAttribute('opacity'), 'Show the final opacity')
+	check(!minimap.getElement(removed), 'Remove departed graphics from the minimap')
+	check(minimap.el.querySelector('g').getAttribute('transform') === minimap.viewport.transform.toString(),
+		'Apply the deferred viewport')
+	scene.dispose()
+}
+
+
 await testSVG()
+await testTransitions()
+await testDeferredMinimap()

@@ -25,6 +25,9 @@ export enum PaintDirty {
 	/** Local visibility or an ancestor's visibility changed. */
 	Visibility = 1 << 6,
 
+	/** The rendered path changed without affecting intrinsic measurement. */
+	RenderGeometry = 1 << 7,
+
 	/** A newly mounted node or a renderer's first view of the scene. */
-	All = Structure | Geometry | Style | Transform | Opacity | Layout | Visibility,
+	All = Structure | Geometry | Style | Transform | Opacity | Layout | Visibility | RenderGeometry,
 }

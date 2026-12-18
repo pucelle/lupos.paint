@@ -1,6 +1,6 @@
 import {PaintDirty} from './dirty'
 import type {PaintElement} from './nodes/element'
-import type {PaintRenderer} from './renderer'
+import type {PaintRenderer, PaintRendererOptions} from './renderer'
 import type {PaintScene} from './scene'
 
 
@@ -24,6 +24,12 @@ export class PaintPresentation {
 
 	/** Viewport changes require a draw even without scene changes. */
 	private requested = new Set<PaintRenderer>()
+
+	/** Only these attachments skip intermediate transition frames. */
+	private deferDuringTransitions = new Set<PaintRenderer>()
+
+	/** Private batches preserve the main renderer's dirty flags and retry state. */
+	private deferred = new Map<PaintRenderer, PaintChanges>()
 
 	/** A failed renderer retains its own missed changes until the next pass. */
 	private missed = new Map<PaintRenderer, PaintChanges>()
@@ -70,8 +76,16 @@ export class PaintPresentation {
 	}
 
 	/** Remember a new attachment, including one made while another target is drawing. */
-	add(renderer: PaintRenderer) {
+	add(renderer: PaintRenderer, options?: PaintRendererOptions) {
 		this.replay.add(renderer)
+		if (options?.deferDuringTransitions) {
+			this.deferDuringTransitions.add(renderer)
+		}
+	}
+
+	/** First draws and viewport-only requests also need a final presentation. */
+	get hasDeferredChanges() {
+		return this.deferred.size > 0 || this.replay.size > 0
 	}
 
 	/** Coalesce view-only work independently of the scene dirty map. */
@@ -83,6 +97,8 @@ export class PaintPresentation {
 	remove(renderer: PaintRenderer) {
 		this.replay.delete(renderer)
 		this.requested.delete(renderer)
+		this.deferDuringTransitions.delete(renderer)
+		this.deferred.delete(renderer)
 		this.missed.delete(renderer)
 
 		if (!this.scene.renderers.length) {
@@ -102,8 +118,18 @@ export class PaintPresentation {
 		let replay = this.replay
 		let requested = this.requested
 		
-		if (changes.empty && !requested.size && !replay.size && !this.missed.size) {
+		if (changes.empty && !requested.size && !this.hasDeferredChanges && !this.missed.size) {
 			return
+		}
+
+		if (replay.size) {
+			this.replay = new Set()
+		}
+
+		// Snapshot all deferred work before a renderer callback can finish the last transition.
+		let waiting = this.scene.transitions.$pending && this.deferDuringTransitions.size > 0
+		if (waiting) {
+			this.deferChanges(replay)
 		}
 
 		let full: PaintChanges | null = null
@@ -114,8 +140,6 @@ export class PaintPresentation {
 			for (let node of this.scene.walkElements()) {
 				full.dirty.set(node, PaintDirty.All)
 			}
-
-			this.replay = new Set()
 		}
 
 		if (requested.size) {
@@ -129,9 +153,38 @@ export class PaintPresentation {
 				continue
 			}
 
+			if (waiting && this.deferDuringTransitions.has(renderer)) {
+				continue
+			}
+
 			let batch = replay.has(renderer) ? full! : changes
-			if (!batch.empty || requested.has(renderer) || this.missed.has(renderer)) {
-				this.draw(renderer, batch, errors)
+			let deferred = this.deferred.get(renderer)
+			if (deferred) {
+				this.deferred.delete(renderer)
+				deferred.merge(batch)
+				batch = deferred
+			}
+			else if (batch.empty && !requested.has(renderer) && !this.missed.has(renderer)) {
+				continue
+			}
+
+			this.draw(renderer, batch, errors)
+		}
+	}
+
+	/** Accumulate incremental changes once per target, including viewport-only requests. */
+	private deferChanges(replay: Set<PaintRenderer>) {
+		for (let renderer of this.deferDuringTransitions) {
+			if (replay.delete(renderer)) {
+				// Delay the first tree traversal until the attachment can actually draw.
+				this.replay.add(renderer)
+			}
+			else if (!this.pending.empty || this.requested.has(renderer) || this.missed.has(renderer)) {
+				let batch = this.deferred.get(renderer)
+				if (!batch) {
+					this.deferred.set(renderer, batch = new PaintChanges())
+				}
+				batch.merge(this.pending)
 			}
 		}
 	}
@@ -173,6 +226,8 @@ export class PaintPresentation {
 		this.pending.clear()
 		this.requested.clear()
 		this.replay.clear()
+		this.deferDuringTransitions.clear()
+		this.deferred.clear()
 		this.missed.clear()
 	}
 }

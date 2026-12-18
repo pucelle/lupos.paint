@@ -1,3 +1,4 @@
+import {forgetPaintRemoval, isLeaving} from '../../template/removal'
 import type {PaintComponent} from '../component'
 import type {PaintScene} from '../scene'
 import type {PaintComment} from './comment'
@@ -143,8 +144,8 @@ export abstract class PaintNode {
 		return this.mount !== null
 	}
 
-	/** Whether disconnect callbacks are running for this subtree. */
-	get disconnecting() {
+	/** @internal Whether disconnect callbacks are running for this subtree. */
+	get $disconnecting() {
 		return this.detaching
 	}
 
@@ -256,20 +257,20 @@ export abstract class PaintNode {
 	}
 
 	/** @internal Attach parent before children so inputs are available during connection. */
-	$connect(scene: PaintScene) {
+	$connect(scene: PaintScene, direct = true) {
 		if (this.mount) {
 			return
 		}
 
 		this.mount = scene
-		this.onAttach()
+		this.onAttach(direct)
 
 		if (this.mount !== scene) {
 			return
 		}
 
 		for (let child of this.childNodes) {
-			child.$connect(scene)
+			child.$connect(scene, false)
 		}
 	}
 
@@ -279,13 +280,23 @@ export abstract class PaintNode {
 			return
 		}
 
+		forgetPaintRemoval(this)
 		this.detaching = true
+		
 		try {
 			this.onDetach()
 			this.mount = null
 
 			for (let child of [...this.childNodes]) {
-				if (child.parentNode === this) {
+				if (child.parentNode !== this) {
+					continue
+				}
+
+				// Departing children are no longer owned by an active template range.
+				if (isLeaving(child)) {
+					child.remove()
+				}
+				else {
 					child.$disconnect()
 				}
 			}
@@ -296,7 +307,7 @@ export abstract class PaintNode {
 	}
 
 	/** Called once per connection. */
-	protected onAttach() {}
+	protected onAttach(_direct: boolean) {}
 
 	/** Release resources owned by this connection. */
 	protected onDetach() {}

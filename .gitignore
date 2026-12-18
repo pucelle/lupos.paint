@@ -10,7 +10,6 @@ node_modules
 /src/utils
 /src/types.tools
 /src/walker.ts
-/src/transitions
 /src/components/*
 !/src/components/index.ts
 !/src/components/layouts/

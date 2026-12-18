@@ -1,3 +1,4 @@
+import {disposeAfterRemoval} from '../template/removal'
 import {PaintElement} from '../core/nodes/element'
 import {PaintProjection, PaintProjectionInput} from '../template/projection'
 import type {PaintTemplate} from '../template/template'
@@ -72,7 +73,11 @@ export class PaintDynamicComponentBlock {
 			throw error
 		}
 
-		this.bindings?.dispose()
+		let previous = this.bindings
+		if (previous && this.element) {
+			disposeAfterRemoval([this.element], () => previous.dispose())
+		}
+		
 		this.bindings = bindings
 		this.type = type
 		this.element = element

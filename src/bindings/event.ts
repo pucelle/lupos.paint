@@ -1,52 +1,6 @@
-import {Part, PartCallbackParameterMask} from 'lupos'
+import type {Part} from 'lupos'
 import type {PaintElement} from '../core/nodes/element'
-
-
-/** Retain declarative bindings across the element's connection-scoped listener cleanup. */
-const BINDINGS = new WeakMap<PaintElement, Set<Part>>()
-
-
-/** Register a part before its element joins a scene. */
-export function registerPaintConnection(element: PaintElement, part: Part) {
-	let bindings = BINDINGS.get(element)
-	if (!bindings) {
-		BINDINGS.set(element, bindings = new Set())
-	}
-
-	bindings.add(part)
-
-	if (element.connected && !element.disconnecting) {
-		part.afterConnectCallback(PartCallbackParameterMask.FromOwnStateChange)
-	}
-}
-
-
-/** Forget a discarded template even when its former element is retained. */
-export function unregisterPaintConnection(element: PaintElement, part: Part) {
-	BINDINGS.get(element)?.delete(part)
-}
-
-
-/** Stop bindings before connection-scoped listeners are cleared. */
-export function disconnectPaintBindings(element: PaintElement) {
-	let bindings = BINDINGS.get(element)
-	if (bindings) {
-		for (let binding of bindings) {
-			binding.beforeDisconnectCallback(0)
-		}
-	}
-}
-
-
-/** Install handlers before connection hooks can emit events. */
-export function connectPaintBindings(element: PaintElement) {
-	let bindings = BINDINGS.get(element)
-	if (bindings) {
-		for (let binding of bindings) {
-			binding.afterConnectCallback(0)
-		}
-	}
-}
+import {registerPaintConnection, unregisterPaintConnection} from './connection'
 
 
 /** One stable event listener that reads the latest handler in the original context. */
@@ -69,7 +23,7 @@ export class PaintEventBinding implements Part {
 		this.name = name
 		this.context = context
 
-		registerPaintConnection(element, this)
+		registerPaintConnection(element, this, true)
 	}
 
 	/** Restore one listener on each new connection. */

@@ -12,6 +12,10 @@ export class Path extends Shape {
 	/** Snapshot of the shaping inputs. */
 	private options: PathReshapeOptions | null = null
 
+	/** Cache the temporary centerline independently from the measurement path. */
+	private rendered?: ShapePath
+	private revealed = 1
+
 	/** Tapered outlines depend on the sampling scale of each target. */
 	private outlines = new Map<number, ShapePath>()
 
@@ -47,6 +51,7 @@ export class Path extends Shape {
 	/** Invalidate both view-independent and scale-specific results. */
 	override invalidateGeometry() {
 		this.outlines.clear()
+		this.rendered = undefined
 		super.invalidateGeometry()
 	}
 
@@ -81,11 +86,37 @@ export class Path extends Shape {
 		return this.getRenderPath(1)
 	}
 
+	/** Clip the original interval before smoothing. Keep measurement and authored options intact. */
+	private get renderCenterline() {
+		let fraction = this.transitionReveal
+		if (fraction !== this.revealed) {
+			this.revealed = fraction
+			this.rendered = undefined
+			this.outlines.clear()
+		}
+
+		if (fraction >= 1) {
+			return this.reshapedPath
+		}
+		if (fraction <= 0) {
+			return null
+		}
+
+		if (this.rendered === undefined) {
+			let {partial: [start, end] = [0, 1], smooth} = this.options ?? {}
+			let partial: [number, number] = [start, start + (end - start) * fraction]
+			this.rendered = mapPaths(this.path, path => reshapeCurvePath(path, 1, {}, {partial, smooth}).continuous)
+		}
+
+		return this.rendered
+	}
+
 	/** Retain recent scales without accumulating every step of a zoom animation. */
 	getRenderPath(viewScaling: number): ShapePath {
 		let gradientStroking = this.options?.gradientStroking
-		if (!gradientStroking || !this.reshapedPath) {
-			return this.reshapedPath
+		let centerline = this.renderCenterline
+		if (!gradientStroking || !centerline) {
+			return centerline
 		}
 
 		if (this.outlines.has(viewScaling)) {
@@ -100,7 +131,7 @@ export class Path extends Shape {
 			dashOffset: this.strokeDashOffset,
 		}
 
-		let result = mapPaths(this.reshapedPath, path => {
+		let result = mapPaths(centerline, path => {
 			return reshapeCurvePath(path, viewScaling, style, {gradientStroking}).result
 		})
 
@@ -119,7 +150,16 @@ export class Path extends Shape {
 
 	/** Use the actual sampled outline for a specific renderer. */
 	getRenderBounds(viewScaling: number) {
-		return this.options?.gradientStroking ? pathBounds(this.getRenderPath(viewScaling)) : super.paintedBox
+		if (this.options?.gradientStroking) {
+			return pathBounds(this.getRenderPath(viewScaling))
+		}
+
+		if (this.transitionReveal === 1) {
+			return super.paintedBox
+		}
+
+		let box = pathBounds(this.renderCenterline)
+		return box && this.stroke !== null ? box.expand(this.strokeWidth / 2) : box
 	}
 }
 

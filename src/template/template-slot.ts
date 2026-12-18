@@ -1,3 +1,4 @@
+import {disposeAfterRemoval} from './removal'
 import {CacheableKeyedBlock, KeyedBlock, SlotContentType, TemplateListOperations, trackGet, updateTemplateResultList} from 'lupos'
 import type {PaintComponent} from '../core/component'
 import type {PaintGroup} from '../core/nodes/group'
@@ -32,7 +33,7 @@ export type PaintResolvedContent = PaintPrimitiveRenderResult
 
 
 /** @internal Track array mutations without registering null or primitive union members. */
-export function trackPaintList<T>(value: T) {
+export function $trackPaintList<T>(value: T) {
 	if (Array.isArray(value)) {
 		trackGet(value, '')
 	}
@@ -53,6 +54,9 @@ export class PaintTemplateSlot {
 
 	/** Positional content from the last successful application. */
 	private items: SlotItem[] = []
+
+	/** An uncached branch may still reverse while its physical roots are leaving. */
+	private departing?: Set<PaintTemplate>
 
 	/** Explicitly managed templates use the common keyed block selection rules. */
 	private block?: KeyedBlock<PaintCompiledTemplateResult, PaintTemplate>
@@ -199,6 +203,14 @@ export class PaintTemplateSlot {
 
 	/** Initialize a detached instance. Its owner applies the first inputs. */
 	makeTemplate(maker: PaintTemplateMaker, context: unknown) {
+		if (this.departing) {
+			for (let template of this.departing) {
+				if (template.maker === maker && template.context === context && template.hasLeavingRoot()) {
+					this.departing.delete(template)
+					return template
+				}
+			}
+		}
 		return maker.make(context)
 	}
 
@@ -336,6 +348,22 @@ export class PaintTemplateSlot {
 	/** Empty the slot while leaving its boundary intact. */
 	clear() {
 		this.range.remove()
+		let current = this.items[0]
+
+		if (this.items.length === 1 && current instanceof PaintTemplate && current.hasConnectedRoot()) {
+			(this.departing ??= new Set()).add(current)
+			this.items = []
+
+			let nodes: PaintNode[] = []
+			current.collect(nodes)
+
+			disposeAfterRemoval(nodes, () => {
+				if (this.departing?.delete(current)) {
+					current.dispose()
+				}
+			})
+		}
+
 		this.dispose()
 	}
 

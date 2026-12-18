@@ -21,7 +21,7 @@ export function updateShape(
 	view: MatrixLike
 ) {
 	let tapered = isTapered(shape)
-	if (flags & PaintDirty.Geometry || tapered && flags & (PaintDirty.Transform | PaintDirty.Style)) {
+	if (flags & (PaintDirty.Geometry | PaintDirty.RenderGeometry) || tapered && flags & (PaintDirty.Transform | PaintDirty.Style)) {
 		if (shape instanceof Rect) {
 			let {rx, ry} = shape.cornerRadii
 			setAttribute(el, 'width', Math.max(0, shape.width))
@@ -35,7 +35,7 @@ export function updateShape(
 			setAttribute(el, 'r', Math.max(0, shape.r))
 		}
 		else {
-			let path = tapered && shape instanceof Path
+			let path = shape instanceof Path
 				? shape.getRenderPath(getRenderScale(shape.worldTransform.preMultiply(view)))
 				: shape.getPath()
 				
