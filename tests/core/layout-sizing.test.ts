@@ -31,11 +31,11 @@ describe('Intrinsic sizing and dependent reflow', () => {
 		text.maxLines = 1
 		text.letterSpacing = 2
 		expect(text.intrinsicSizes).toEqual({minWidth: 10, maxWidth: 34, minHeight: 20, maxHeight: Infinity})
-		let rich = new RichText([{text: 'AB', fontSize: 10}, {text: '👩‍🚀', fontSize: 24}])
+		let rich = new RichText('<span style="font-size:10px">AB</span><span style="font-size:24px">👩‍🚀</span>')
 		rich.measurer = metrics
 		expect(rich.intrinsicSizes.minWidth).toBe(12)
 		expect(rich.intrinsicSizes.maxWidth).toBe(22)
-		rich.runs = [{text: '字', fontSize: 32}]
+		rich.html = '<span style="font-size:32px">字</span>'
 		expect(rich.intrinsicSizes.minWidth).toBe(16)
 	})
 

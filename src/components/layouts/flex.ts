@@ -217,6 +217,7 @@ export class Flex extends Layout {
 		else {
 			let preferred = item.natural.width
 			let limit = space ?? preferred
+			
 			cross = item.width(align === 'stretch' ? limit : Math.min(limit, preferred))
 			height = item.measure(cross, null).height
 			basis ??= height

@@ -1,38 +1,56 @@
 import {PaintElementType} from '../core/paint-types'
-import {ObjectUtils} from 'ff-kit'
+import {HTMLUtils} from 'ff-kit'
 import type {TextRun} from './helpers/font-text'
+import {cutRichText} from './helpers/font-text/rich-text'
 import {TextBlock} from './text'
 
 
-/** Styled text runs sharing a common line layout. No HTML parsing is required. */
+/** HTML content sharing the same measurement and wrapping as plain text. */
 export class RichText extends TextBlock {
 
 	static {
 		this.defineElementType(PaintElementType.RichText)
 	}
 
-	/** Inline overrides are immutable snapshots. */
-	private pieces: readonly TextRun[] = []
+	/** Original input, independent of editor normalization. */
+	private source: string
 
-	constructor(runs: readonly TextRun[] = []) {
+	/** Clean once per edit and share resolved runs across layout passes. */
+	private cleaned: string | null = null
+	private pieces: TextRun[] = []
+	private baseSize = NaN
+
+	constructor(html = '') {
 		super()
-		this.runs = runs
+		this.source = html
 	}
 
-	/** Replace the run list to change text or inline formatting. */
-	get runs() {
-		return this.pieces
+	/** Authored HTML, before filtering and conversion into styled text. */
+	get html(): string {
+		return this.source
 	}
 
-	set runs(value: readonly TextRun[]) {
-		if (!ObjectUtils.deepEqual(this.pieces, value)) {
-			this.pieces = Object.freeze(value.map(run => Object.freeze({...run})))
+	set html(value: string) {
+		if (value !== this.source) {
+			this.source = value
+			this.cleaned = null
 			this.invalidateText()
 		}
 	}
 
-	/** Input shared by both measurement passes. */
+	/** Resolve relative sizes again when the block's font size changes. */
 	protected override get content() {
-		return this.runs
+		if (this.cleaned === null || this.baseSize !== this.fontSize) {
+			this.cleaned ??= HTMLUtils.cleanUnsafeHTML(this.source, {
+				wrapParagraphs: true,
+				whiteSpaces: true,
+				emptyParagraphs: true,
+			})
+
+			this.pieces = cutRichText(this.cleaned, this.fontSize)
+			this.baseSize = this.fontSize
+		}
+
+		return this.pieces
 	}
 }

@@ -17,7 +17,7 @@ export function createElement(parent: SVGElement, node: PaintElement, simplified
 		return createSVG(parent, 'rect')
 	}
 
-	if (node.isGroup() || type === PaintElementType.Image) {
+	if (node.isGroup() || type === PaintElementType.Image || type === PaintElementType.RichText) {
 		return createSVG(parent, 'g')
 	}
 	else if (type === PaintElementType.Rect) {

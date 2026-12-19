@@ -2,10 +2,24 @@ import {graphemes, TextFont, TextMeasurer} from './font-measurement'
 
 
 /** A run inherits unspecified properties from the containing text block. */
-export interface TextRun extends Partial<TextFont> {
+export interface TextRun extends Partial<TextFont>, InlinePaint {
 
 	/** Plain text, including any explicit newlines. */
 	text: string
+}
+
+
+/** Inline paint overrides shared by authored and measured text. */
+interface InlinePaint {
+
+	/** Background behind the run. */
+	backgroundColor?: string
+
+	/** Draw a line below the baseline. */
+	underline?: boolean
+
+	/** Draw a line through the glyphs. */
+	lineThrough?: boolean
 
 	/** Optional override of the block's color. */
 	color?: string
@@ -43,13 +57,11 @@ export interface TextLayoutOptions extends TextFont {
 
 
 /** A renderer draws each run at its local x and the containing line's baseline. */
-export interface MeasuredRun extends TextFont {
+export interface MeasuredRun extends TextFont, InlinePaint {
 
 	/** Text visible in this segment. */
 	text: string
 
-	/** Optional run color, with the block color as fallback. */
-	color?: string
 
 	/** Position relative to the block origin. */
 	x: number
@@ -189,11 +201,14 @@ export class TextMeasurement {
 			lineHeight: run.lineHeight ?? defaults.lineHeight,
 			letterSpacing: run.letterSpacing ?? defaults.letterSpacing,
 			color: run.color,
+			backgroundColor: run.backgroundColor,
+			underline: run.underline,
+			lineThrough: run.lineThrough,
 		}
 	}
 
 	/** Avoid splitting words unless one exceeds the whole available width. */
-	private wrap(token: string, font: TextFont & {color?: string}) {
+	private wrap(token: string, font: TextFont & InlinePaint) {
 		let block = this.measure(token, font)
 		let limit = this.widthLimit
 		if (this.line.length && this.width + font.letterSpacing + block.width > limit) {
@@ -232,7 +247,7 @@ export class TextMeasurement {
 	}
 
 	/** Include half the leading above and below each run. */
-	private measure(text: string, font: TextFont & {color?: string}): MeasuredRun {
+	private measure(text: string, font: TextFont & InlinePaint): MeasuredRun {
 		let metrics = this.options.measurer(text, font)
 		let ascent = metrics.ascent ?? font.fontSize * 0.8
 		let descent = metrics.descent ?? font.fontSize * 0.2

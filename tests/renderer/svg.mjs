@@ -64,7 +64,7 @@ async function testSVG() {
 	compound.fillRule = 'evenodd'
 	place(compound, 30, 30)
 
-	let rich = new RichText([{text: 'Hi ', fontSize: 10}, {text: 'SVG', fontSize: 16, color: 'blue'}])
+	let rich = new RichText('<span style="font-size:10px">Hi</span> <span style="font-size:16px;color:blue">SVG</span>')
 	rich.fontFamily = 'monospace'
 	place(rich, 0, 60)
 	let text = new Text('Wrapped text on several lines')
@@ -94,7 +94,7 @@ async function testSVG() {
 	check(main.getElement(ellipse).getBBox().height > 23, 'Rotated ellipse')
 	check(main.getElement(rich).getBBox().width > 30, 'Mixed font advances')
 	check(text.lines.length === 2 && main.getElement(text).textContent.endsWith('…'), 'Wrapped ellipsis')
-	for (let span of main.getElement(rich).children) {
+	for (let span of main.getElement(rich).querySelectorAll('tspan')) {
 		check(Number(span.getAttribute('y')) === rich.lines[0].y, 'Mixed font baseline')
 	}
 

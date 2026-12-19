@@ -286,6 +286,7 @@ export abstract class TextBlock extends PaintGraphic implements TextLayoutOption
 				: new TextMeasurement(this, this.content, Infinity, Infinity, Infinity)
 
 			let round = this.rounded ? Math.ceil : (value: number) => value
+			
 			this.advances = {
 				minWidth: round(full.getMinWidth()),
 				maxWidth: round(full.blockWidth),

@@ -9,6 +9,11 @@ export function paintText(context: CanvasRenderingContext2D, block: TextBlock) {
 
 	for (let line of block.lines) {
 		for (let run of line.runs) {
+			if (run.backgroundColor) {
+				context.fillStyle = run.backgroundColor
+				context.fillRect(run.x, line.y - run.ascent, run.width, run.ascent + run.descent)
+			}
+
 			context.font = canvasFont(run)
 			context.fillStyle = run.color ?? block.color
 
@@ -18,6 +23,14 @@ export function paintText(context: CanvasRenderingContext2D, block: TextBlock) {
 			}
 			else {
 				paintSpacedRun(context, run, line.y)
+			}
+
+			let thickness = run.fontSize / 16
+			if (run.underline) {
+				context.fillRect(run.x, line.y + run.fontSize * 0.1, run.width, thickness)
+			}
+			if (run.lineThrough) {
+				context.fillRect(run.x, line.y - run.fontSize * 0.3, run.width, thickness)
 			}
 		}
 	}

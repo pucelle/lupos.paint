@@ -12,6 +12,38 @@ function metrics(text: string, font: TextFont) {
 
 
 describe('Text layout', () => {
+	test('cleans HTML, inherits inline styles and restores defaults across paragraphs', async () => {
+		let scene = new PaintScene()
+		let rich = new RichText('<div>  <b>A<i>B</i>C</b><!--x--><script>bad</script></div>'
+			+ '<p><br></p><p><code>&lt;D&gt;</code><br>E &amp; F</p>')
+		rich.measurer = metrics
+		scene.mount(rich)
+		await scene.untilRendered()
+
+		expect(rich.lines.map(line => line.text)).toEqual(['ABC', '', '<D>', 'E & F'])
+		expect(rich.lines[0].runs.map(run => run.fontStyle)).toEqual(['normal', 'italic', 'normal'])
+		expect(rich.lines[0].runs.every(run => run.fontWeight === 'bold')).toBe(true)
+		expect(rich.lines[2].runs[0].fontFamily).toBe('monospace')
+		expect(rich.lines[3].runs[0].fontWeight).toBe('normal')
+		scene.dispose()
+	})
+
+	test('resolves relative sizes and merges adjacent matching styles', async () => {
+		let scene = new PaintScene()
+		let rich = new RichText('<span style="font-size:2em;font-weight:600">'
+			+ '<i style="font-size:75%">A</i><em style="font-size:75%">B</em></span>')
+		rich.measurer = metrics
+		rich.fontSize = 10
+		scene.mount(rich)
+		await scene.untilRendered()
+		expect(rich.lines[0].runs).toHaveLength(1)
+		expect(rich.lines[0].runs[0]).toMatchObject({text: 'AB', fontWeight: 600, fontSize: 15})
+		rich.fontSize = 20
+		await scene.untilRendered()
+		expect(rich.lines[0].runs[0].fontSize).toBe(30)
+		scene.dispose()
+	})
+
 	test('plain text retains measured lines, explicit breaks, spacing and empty lines', async () => {
 		let scene = new PaintScene()
 		let text = new Text('one two\n\nabc')
@@ -78,10 +110,7 @@ describe('Text layout', () => {
 	})
 
 	test('rich text shares a baseline and color edits skip measurement on both targets', async () => {
-		let input = [
-			{text: 'a', fontSize: 10},
-			{text: 'b', fontSize: 20, color: 'red'},
-		]
+		let input = '<span style="font-size:10px">a</span><span style="font-size:20px;color:red">b</span>'
 		let text = new RichText(input)
 		let measure = vi.fn(metrics)
 		text.measurer = measure
@@ -99,7 +128,7 @@ describe('Text layout', () => {
 		expect(text.localBox?.height).toBe(20)
 
 		measure.mockClear()
-		text.runs = input
+		text.html = input
 		expect(text.dirty).toBe(PaintDirty.None)
 		text.color = 'blue'
 		expect(text.dirty).toBe(PaintDirty.Style)
@@ -107,9 +136,9 @@ describe('Text layout', () => {
 		expect(measure).not.toHaveBeenCalled()
 		expect(a.frames).toHaveLength(2)
 		expect(b.frames).toHaveLength(2)
-		input[0].text = 'more'
-		expect(text.runs[0].text).toBe('a')
-		text.runs = input
+		expect(text.html).toBe(input)
+		input = input.replace('>a<', '>more<')
+		text.html = input
 		await scene.untilRendered()
 		expect(text.localBox?.width).toBe(30)
 		scene.dispose()

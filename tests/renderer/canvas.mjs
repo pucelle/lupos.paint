@@ -2,7 +2,7 @@ import {Box, Matrix} from 'ff-kit'
 import {
 	CanvasRenderer, Circle, ClipPath, CubicBezier, EllipticalArc, Line, LinearGradient,
 	Mask, PaintGroup, PaintScene, Pattern, Polygon, Polyline, QuadraticBezier, RadialGradient,
-	Rect, SVGRenderer, Text, Transition, fade, fly, pathGrow,
+	Rect, RichText, SVGRenderer, Text, Transition, fade, fly, pathGrow,
 } from 'lupos.paint'
 
 
@@ -121,6 +121,13 @@ async function incremental() {
 	await verify('show and move')
 	text.text = 'Å'
 	await verify('shrink text and remove overhang')
+	let rich = new RichText('<u><s style="background-color:yellow;color:blue">Rich</s></u>')
+	scene.root.append(rich)
+	await verify('add decorated HTML text')
+	rich.html = '<b>Hi</b>'
+	await verify('remove inline decoration and background')
+	rich.remove()
+	await verify('remove HTML text')
 	overlay.remove()
 	await verify('remove')
 	group.append(overlay)

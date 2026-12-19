@@ -98,7 +98,7 @@ describe('SVG graphics', () => {
 	test('reuses spans, measured baselines and rich text overrides across color and wrap changes', async () => {
 		let target = createTarget()
 		let scene = new PaintScene(target)
-		let rich = new RichText([{text: 'a', fontSize: 10}, {text: 'b', fontSize: 20, color: 'red'}])
+		let rich = new RichText('<span style="font-size:10px">a</span><span style="font-size:20px;color:red">b</span>')
 		let text = new Text('one two')
 		let measure = vi.fn((text: string) => ({width: text.length * 5}))
 		rich.measurer = text.measurer = measure
@@ -106,7 +106,7 @@ describe('SVG graphics', () => {
 		scene.root.append(text, rich)
 		await scene.untilRendered()
 		let el = target.getElement(text)!
-		let spans = target.getElement(rich)!.children
+		let spans = target.getElement(rich)!.querySelector('text')!.children
 		let first = el.children[0]
 		expect(el.children.length).toBe(2)
 		expect(el.children[1].getAttribute('y')).toBe(String(text.lines[1].y))
@@ -119,6 +119,15 @@ describe('SVG graphics', () => {
 		expect(spans[0].getAttribute('fill')).toBe('blue')
 		expect(spans[1].getAttribute('fill')).toBe('red')
 		expect(first.getAttribute('fill')).toBe('blue')
+		rich.html = '<u><s style="background-color:yellow">A</s></u>'
+		await scene.untilRendered()
+		expect(spans[0].getAttribute('text-decoration')).toBe('underline line-through')
+		expect(target.getElement(rich)!.querySelector('rect')!.getAttribute('fill')).toBe('yellow')
+		rich.html = 'plain'
+		await scene.untilRendered()
+		expect(spans[0].hasAttribute('text-decoration')).toBe(false)
+		expect(target.getElement(rich)!.querySelector('rect')).toBeNull()
+
 		text.width = 50
 		await scene.untilRendered()
 		expect(text.lines.length).toBe(1)
