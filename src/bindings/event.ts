@@ -1,9 +1,8 @@
 import {GestureEvents, ObjectUtils} from 'ff-kit'
 import {PaintGestureEvents} from '../events'
-import {isPaintInput} from '../events/input-types'
 import {EventModifiers, PartCallbackParameterMask, type EventHandler, type EventKeys, type Part} from 'lupos'
 import type {PaintElement, PaintElementEvents} from '../core/nodes/element'
-import type {PaintElementEvent, PaintInteractEvents, PaintMouseEvent} from '../events'
+import type {PaintInteractEvents, PaintMouseEvent} from '../events'
 
 
 /** Recover the complete interaction, transition and component event map. */
@@ -196,7 +195,7 @@ export class PaintOnBinding<T extends PaintElement = PaintElement> implements Pa
 
 	/** Consume once before user code can recursively fire the event. */
 	private forward(...args: unknown[]) {
-		if (!this.connected || this.consumed || !this.handler || !this.element.$scene) {
+		if (!this.connected || this.consumed || !this.handler) {
 			return
 		}
 
@@ -246,109 +245,47 @@ export class PaintEventBinding extends PaintOnBinding {
 }
 
 
-/** Compiler entries contain an event name, a receiver method and optional modifiers. */
+/** An event name, receiver method and optional modifiers. */
 type EventEntry = string | EventHandler | EventModifiers.Names
 
 
-/** Share one connection and disposal record for stable methods on the same element. */
+/** Compatibility group for explicitly managed listeners. Compiled methods bind directly. */
 export class PaintEvents implements Part {
 
-	/** Target whose physical connection owns the registrations. */
-	private element: PaintElement<any>
-
-	/** Reuse the compiler's array for name and listener pairs. */
-	private entries: (EventEntry | PaintOnBinding)[]
-
-	/** Original receiver, released after preparing the forwarding callbacks. */
-	private context: unknown
-
-	/** Undefined until the compiler entries have been installed. */
-	private connected?: boolean
+	/** Keep modified and ordinary listeners in registration order. */
+	private bindings: PaintEventBinding[] = []
 
 	constructor(element: PaintElement<any>, context: unknown, entries: EventEntry[]) {
-		this.element = element
-		this.entries = entries
-		this.context = context
-	}
-
-	/** Install once and keep the original order across physical moves. */
-	afterConnectCallback() {
-		if (this.connected === undefined) {
-			this.prepare()
-		}
-
-		this.connected = true
-	}
-
-	/** Use one forwarding function for ordinary methods, including default gestures. */
-	private prepare() {
-		let entries = this.entries
-		let context = this.context
-		let position = 0
-
 		for (let i = 0; i < entries.length;) {
 			let name = entries[i++] as string
 			let handler = entries[i++] as EventHandler
-			entries[position++] = name
-
-			if (Array.isArray(entries[i])) {
-				let listener = new PaintOnBinding<PaintElement<any>>(this.element, context, entries[i++] as EventModifiers.Names)
-				listener.update(name, handler)
-				entries[position++] = listener
-
-				listener.afterConnectCallback()
-			}
-			else if (isPaintInput(name)) {
-				let forward = (event: PaintElementEvent) => {
-					if (this.connected && this.element.$scene) {
-						handler.call(context, event)
-					}
-				}
-
-				entries[position++] = forward
-				this.element.on(name, forward, this)
-			}
-			else {
-				let forward = (...args: any[]) => {
-					if (this.connected) {
-						handler.apply(context, args)
-					}
-				}
-
-				entries[position++] = forward
-				this.element.on(name, forward, this)
-			}
+			let modifiers = Array.isArray(entries[i]) ? entries[i++] as EventModifiers.Names : undefined
+			let binding = new PaintEventBinding(element, name, context, modifiers)
+			
+			binding.handler = handler
+			this.bindings.push(binding)
 		}
-
-		entries.length = position
-		this.context = null
 	}
 
-	/** Silence the group until its template returns, preserving registration order. */
+	/** Install each listener once and resume it on explicit reconnection. */
+	afterConnectCallback() {
+		for (let binding of this.bindings) {
+			binding.afterConnectCallback()
+		}
+	}
+
+	/** Silence the entire group without changing listener order. */
 	beforeDisconnectCallback() {
-		if (this.connected) {
-			this.connected = false
+		for (let binding of this.bindings) {
+			binding.beforeDisconnectCallback(PartCallbackParameterMask.MoveImmediately)
 		}
 	}
 
-	/** Release all installed registrations, including detached and modified listeners. */
+	/** Release only the explicitly managed registrations. */
 	dispose() {
-		if (this.connected !== undefined) {
-			this.connected = false
-			for (let i = 0; i < this.entries.length; i += 2) {
-				let name = this.entries[i] as string
-				let listener = this.entries[i + 1] as PaintOnBinding | EventHandler
-
-				if (listener instanceof PaintOnBinding) {
-					listener.dispose()
-				}
-				else {
-					removeListener(this.element, name, listener, this)
-				}
-			}
+		for (let binding of this.bindings) {
+			binding.dispose()
 		}
-
-		this.entries.length = 0
-		this.context = null
+		this.bindings.length = 0
 	}
 }
