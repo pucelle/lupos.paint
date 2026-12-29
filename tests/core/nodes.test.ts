@@ -225,3 +225,30 @@ describe('Structural paint nodes', () => {
 		scene.dispose()
 	})
 })
+
+
+test('layout order agrees with tracked preorder after moving nested branches', () => {
+	let root = new PaintGroup()
+	let a = new PaintGroup()
+	let b = new PaintGroup()
+	let c = new PaintGroup()
+	let d = new PaintGroup()
+	let slot = new PaintComment()
+	let rect = new Rect()
+	let other = new PaintGroup()
+	let nodes = [root, a, b, c, d, slot, rect, other]
+	root.append(a, slot, b)
+	a.append(c)
+	c.append(d)
+	d.append(rect)
+
+	for (let parent of [c, b, other, root]) {
+		parent.prepend(d)
+		for (let left of nodes) {
+			for (let right of nodes) {
+				expect(Math.sign(PaintNode.$compareTreeOrder(left, right)))
+					.toBe(Math.sign(PaintNode.compareTreeOrder(left, right)))
+			}
+		}
+	}
+})

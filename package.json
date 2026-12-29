@@ -16,6 +16,8 @@
 		"watch": "luc -e -w",
 		"build-test": "cd tests/core && luc -e",
 		"test": "npm run build && npm run build-test && vitest run",
+		"benchmark:compare": "npm run build && node tests/renderer/browser.mjs --compare",
+		"benchmark:geometry": "npm run build && node tests/renderer/browser.mjs --geometry",
 		"benchmark:canvas": "npm run build && node tests/renderer/browser.mjs --benchmark",
 		"test:browser": "npm run build && node tests/renderer/browser.mjs",
 		"test:types": "npm run build && cd tests && luc -e"
@@ -33,6 +35,7 @@
 		"out/index.js",
 		"out/index.d.ts",
 		"out/core",
+		"out/data",
 		"out/events",
 		"out/template",
 		"out/blocks",
@@ -40,9 +43,8 @@
 		"out/renderer",
 		"out/transitions",
 		"out/elements",
-		"out/components/layouts",
-		"out/components/index.js",
-		"out/components/index.d.ts",
+		"out/components",
+		"out/controls",
 		"out/font-text",
 		"out/geometry",
 		"out/math"

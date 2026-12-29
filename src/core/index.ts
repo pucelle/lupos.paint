@@ -1,5 +1,5 @@
 export * from './paint-types'
-export * from './dirty'
+export {PaintDirty} from './dirty'
 export * from './layout-types'
 export type {LayoutOptions, LayoutSpacing, LayoutAlignment, StackPosition} from './layout-options'
 export {PaintResource, PaintResourceCache} from './resource'

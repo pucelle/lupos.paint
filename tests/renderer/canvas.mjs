@@ -289,6 +289,50 @@ async function surfaceReuse() {
 }
 
 
+/** Compare repeated solid strokes and a translated rectangle against isolated native draws. */
+async function sharedDrawingState() {
+	let renderer = new CanvasRenderer(undefined, {width: 96, height: 72, pixelRatio: 1})
+	let scene = new PaintScene(renderer)
+	let reference = document.createElement('canvas')
+	reference.width = 96
+	reference.height = 72
+	let context = reference.getContext('2d')
+	let rect = new Rect(54, 24, 'gold')
+	rect.setTranslation(10, 10)
+	scene.mount(rect)
+	let box = new Path2D()
+	box.rect(10, 10, 54, 24)
+	context.fillStyle = 'gold'
+	context.fill(box)
+
+	for (let i = 0; i < 5; i++) {
+		let line = new Line(6, 10 + i * 9, 84, 48 - i * 4, i === 3 ? 'blue' : 'red')
+		line.strokeWidth = i === 4 ? 5 : 2
+		line.strokeLineCap = 'round'
+		if (i === 2) {
+			line.strokeDashArray = [4, 3]
+		}
+		scene.mount(line)
+
+		context.save()
+		context.lineWidth = line.strokeWidth
+		context.lineCap = line.strokeLineCap
+		context.strokeStyle = line.stroke
+		context.setLineDash(line.strokeDashArray)
+		let path = new Path2D()
+		path.moveTo(line.x1, line.y1)
+		path.lineTo(line.x2, line.y2)
+		context.stroke(path)
+		context.restore()
+	}
+
+	await scene.untilRendered()
+	compare(renderer.el, reference, 'shared drawing state')
+	scene.dispose()
+}
+
+
+await sharedDrawingState()
 await surfaceReuse()
 await incremental()
 await resourcesAndExport()

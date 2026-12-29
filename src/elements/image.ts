@@ -1,5 +1,5 @@
 import {PaintElementType} from '../core/paint-types'
-import {Box, SourceUtils} from 'ff-kit'
+import {Box, SourceUtils, WeakFirstPairKeysMap} from 'ff-kit'
 import {LayoutAxis, LayoutConstraints, PaintDirty, PaintGraphic} from '../core'
 
 
@@ -31,7 +31,7 @@ interface ImageRequest {
 
 
 /** Different hosts can resolve the same URL to different images. */
-const SOURCES = new WeakMap<ImageLoader, Map<string, ImageRequest>>()
+const IMAGE_REQUEST_SOURCES = new WeakFirstPairKeysMap<ImageLoader, string, ImageRequest>()
 
 
 /** A bitmap with optional explicit dimensions and automatic intrinsic sizing. */
@@ -185,18 +185,13 @@ export class Image extends PaintGraphic<ImageEvents> {
 			return
 		}
 
-		let entries = SOURCES.get(this.loader)
-		if (!entries) {
-			entries = new Map()
-			SOURCES.set(this.loader, entries)
-		}
-
+		let loader = this.loader
 		let url = this.url
-		let request = entries.get(url)
+		let request = IMAGE_REQUEST_SOURCES.get(loader, url)
 		if (!request) {
 			let promise = Promise.resolve().then(() => this.loader(url))
 			request = {users: 0, promise}
-			entries.set(url, request)
+			IMAGE_REQUEST_SOURCES.set(loader, url, request)
 		}
 
 		request.users++
@@ -211,8 +206,8 @@ export class Image extends PaintGraphic<ImageEvents> {
 			}
 		}, error => {
 			if (this.ready === ready) {
-				if (entries.get(url) === request) {
-					entries.delete(url)
+				if (IMAGE_REQUEST_SOURCES.get(loader, url) === request) {
+					IMAGE_REQUEST_SOURCES.delete(loader, url)
 				}
 
 				this.failure = error
@@ -231,9 +226,8 @@ export class Image extends PaintGraphic<ImageEvents> {
 
 	/** Stop listening even if another element still needs the pending request. */
 	private release() {
-		let entries = SOURCES.get(this.loader)
-		if (this.request && --this.request.users === 0 && entries?.get(this.url) === this.request) {
-			entries.delete(this.url)
+		if (this.request && --this.request.users === 0 && IMAGE_REQUEST_SOURCES.get(this.loader, this.url) === this.request) {
+			IMAGE_REQUEST_SOURCES.delete(this.loader, this.url)
 		}
 
 		this.ready?.resolve(false)

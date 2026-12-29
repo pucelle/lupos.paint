@@ -1,13 +1,3 @@
 node_modules
 /out
 .VSCodeCounter
-/src/data
-/src/tools
-/src/components/*
-!/src/components/index.ts
-!/src/components/layouts/
-/src/components/layouts/helpers/*
-!/src/components/layouts/helpers/spacing.ts
-!/src/components/layouts/helpers/layout-size.ts
-!/src/components/layouts/helpers/flex-allocator.ts
-!/src/components/layouts/helpers/flex-axis.ts

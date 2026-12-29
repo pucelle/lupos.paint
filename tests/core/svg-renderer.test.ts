@@ -1,7 +1,7 @@
 import './setup'
 import {describe, expect, test, vi} from 'vitest'
 import {Box, Matrix} from 'ff-kit'
-import {Column, MemoryRenderer, PaintComment, PaintComponent, PaintDamage, PaintGroup, PaintScene, PaintViewport, Rect, Row, Text, paint} from 'lupos.paint'
+import {Column, Line, MemoryRenderer, PaintComment, PaintComponent, PaintDamage, PaintGroup, PaintScene, PaintViewport, Rect, Row, Text, paint} from 'lupos.paint'
 import {createTarget} from './svg-host'
 
 
@@ -31,6 +31,115 @@ class Chart extends PaintComponent {
 
 
 describe('SVG presentation', () => {
+	test('direct line updates retain the native path and serializer precision', async () => {
+		let target = createTarget({width: 100, height: 100})
+		let scene = new PaintScene(target)
+		let line = new Line(1.23456, 3, 8, 9)
+		let getPath = vi.spyOn(line, 'getPath')
+		scene.mount(line)
+		await scene.untilRendered()
+		let el = target.getElement(line)!
+		expect(el.getAttribute('d')).toBe('M1.2346 3L8 9')
+		expect(getPath).not.toHaveBeenCalled()
+		line.setEndpoints(0, 0, 20, 0)
+		line.reshape = {partial: [0.25, 0.75]}
+		await scene.untilRendered()
+		expect(target.getElement(line)).toBe(el)
+		expect(el.getAttribute('d')).toBe('M5 0L15 0')
+		scene.dispose()
+	})
+
+	test('coordinate writes skip paint and input work until roles or eligibility change', async () => {
+		let target = createTarget({width: 100, height: 100})
+		let scene = new PaintScene(target)
+		let line = new Line(1, 1, 20, 2)
+		scene.mount(line)
+		await scene.untilRendered()
+		let el = target.getElement(line)!
+		let read = vi.spyOn(el, 'getAttribute')
+		line.x2 = 30
+		line.setTranslation(3, 4)
+		await scene.untilRendered()
+		expect(read).not.toHaveBeenCalled()
+		read.mockRestore()
+		expect(el.getAttribute('d')).toBe('M1 1L30 2')
+		expect(el.getAttribute('transform')).toBe(line.transform.toString())
+
+		// Repeated values still repair a native edit on the next synchronization.
+		el.setAttribute('d', 'M0 0')
+		line.invalidateGeometry()
+		await scene.untilRendered()
+		expect(el.getAttribute('d')).toBe('M1 1L30 2')
+
+		line.reshape = {gradientStroking: {startWidth: 2, endWidth: 4}}
+		await scene.untilRendered()
+		expect(el.getAttribute('stroke')).toBe('none')
+		line.reshape = null
+		await scene.untilRendered()
+		expect(el.getAttribute('stroke')).toBe('black')
+		line.transform = new Matrix(1, 1, 1, 1, 4, 6)
+		await scene.untilRendered()
+		expect(el.getAttribute('pointer-events')).toBe('none')
+		line.transform = Matrix.i()
+		await scene.untilRendered()
+		expect(el.getAttribute('pointer-events')).toBeNull()
+		scene.dispose()
+	})
+
+	test('pan reuses leaf bounds and parent transforms skip unchanged local SVG attributes', async () => {
+		let target = createTarget({width: 100, height: 100})
+		let scene = new PaintScene(target)
+		let group = new PaintGroup()
+		let rect = new Rect(20, 10)
+		let other = new Rect(10, 10)
+		other.transform = Matrix.i().translate(101, 0)
+		group.append(rect, other)
+		scene.mount(group)
+		await scene.untilRendered()
+
+		let el = target.getElement(rect)!
+		let measure = vi.spyOn(other, 'paintedBox', 'get')
+		target.viewport.transform = Matrix.i().translate(-5, 0)
+		await scene.untilRendered()
+		expect(target.getElement(other)).not.toBeNull()
+		expect(measure).not.toHaveBeenCalled()
+
+		let read = vi.spyOn(el, 'getAttribute')
+		group.transform = Matrix.i().translate(2, 0)
+		await scene.untilRendered()
+		expect(read).not.toHaveBeenCalled()
+		group.transform = Matrix.i().translate(3, 0)
+		rect.transform = Matrix.i().translate(1, 0)
+		await scene.untilRendered()
+		expect(el.getAttribute('transform')).toBe(rect.transform.toString())
+
+		group.opacity = 0
+		await scene.untilRendered()
+		expect(el.getAttribute('pointer-events')).toBe('none')
+		group.opacity = 1
+		await scene.untilRendered()
+		expect(el.getAttribute('pointer-events')).toBeNull()
+		scene.dispose()
+	})
+
+	test('reparenting removes the previous layout transform from the retained SVG node', async () => {
+		let target = createTarget({width: 100, height: 100})
+		let scene = new PaintScene(target)
+		let row = new Row()
+		let rect = new Rect(5, 5)
+		row.append(new Rect(20, 5), rect)
+		scene.mount(row)
+		await scene.untilRendered()
+		let el = target.getElement(rect)!
+		expect(el.hasAttribute('transform')).toBe(true)
+
+		scene.mount(rect)
+		await scene.untilRendered()
+		expect(target.getElement(rect)).toBe(el)
+		expect(el.hasAttribute('transform')).toBe(false)
+		scene.dispose()
+	})
+
 	test('compiled chart updates, inserts, moves, removes, attaches and exports', async () => {
 		let target = createTarget()
 		let scene = new PaintScene(target)
@@ -292,6 +401,9 @@ describe('Renderer helpers', () => {
 		rect.transform = Matrix.i().translate(5, 5)
 		await scene.untilRendered()
 		expect(boxes.pop()).toEqual(new Box(0, 0, 15, 17))
+		rect.fill = 'blue'
+		await scene.untilRendered()
+		expect(boxes.pop()).toEqual(new Box(5, 5, 10, 12))
 		rect.remove()
 		await scene.untilRendered()
 		expect(boxes.pop()).toEqual(new Box(5, 5, 10, 12))

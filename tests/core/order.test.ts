@@ -4,6 +4,22 @@ import {MemoryRenderer, PaintDirty, PaintGroup, PaintNode, PaintScene, Rect} fro
 
 
 describe('Sparse sibling order', () => {
+	test('rotating a large group moves just the first child and validates before detaching', () => {
+		let parent = new PaintGroup()
+		let nodes = Array.from({length: 10000}, () => new Rect())
+		parent.replaceChildren(nodes)
+		let insert = vi.spyOn(parent, 'insertBefore')
+		let rotated = [...nodes.slice(1), nodes[0]]
+		parent.replaceChildren(rotated)
+		parent.replaceChildren(rotated)
+
+		expect(insert).toHaveBeenCalledTimes(1)
+		expect(insert).toHaveBeenCalledWith(nodes[0], null)
+		expect(() => parent.replaceChildren([parent])).toThrow()
+		expect(parent.children.every((node, i) => node === rotated[i])).toBe(true)
+		expect(parent.children.length).toBe(nodes.length)
+	})
+
 	test('inserts, removals and moves preserve the positions of existing siblings', () => {
 		let parent = new PaintGroup()
 		let a = new Rect()

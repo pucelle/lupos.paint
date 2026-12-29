@@ -194,7 +194,7 @@ describe('Direct component rendering', () => {
 		await scene.untilRendered()
 
 		let inherited = PaintDirty.Transform | PaintDirty.Opacity
-		expect(renderer.changes.get(outer)).toBe(PaintDirty.Transform | PaintDirty.Layout)
+		expect(renderer.changes.get(outer)).toBe(PaintDirty.Transform)
 		expect(renderer.changes.get(inner)).toBe(inherited)
 		expect(renderer.changes.get(rect)).toBe(inherited)
 		expect(rect.worldOpacity).toBeCloseTo(0.4)

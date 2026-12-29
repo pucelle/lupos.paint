@@ -44,6 +44,29 @@ describe('Image sources', () => {
 		expect(fixed.source).toBeNull()
 	})
 
+	test('a failed request cannot evict a retry or another loader for the same URL', async () => {
+		let load = vi.fn(async () => bitmap(8, 4)).mockRejectedValueOnce(new Error('Failed'))
+		let other = vi.fn(async () => bitmap(16, 8))
+		let scene = new PaintScene()
+		let first = new Image('photo', null, null, load)
+		let separate = new Image('photo', null, null, other)
+		scene.root.append(first, separate)
+		expect(await first.untilLoaded()).toBe(false)
+		expect(await separate.untilLoaded()).toBe(true)
+
+		let retry = new Image('photo', null, null, load)
+		scene.mount(retry)
+		first.remove()
+		let shared = new Image('photo', null, null, load)
+		scene.mount(shared)
+		expect(await shared.untilLoaded()).toBe(true)
+		expect(shared.source).toBe(retry.source)
+		expect(shared.naturalWidth).toBe(8)
+		expect(separate.naturalWidth).toBe(16)
+		expect(load).toHaveBeenCalledTimes(2)
+		scene.dispose()
+	})
+
 	test('replacement, decode failure and disconnection cannot publish stale pixels', async () => {
 		let first = Promise.withResolvers<HTMLImageElement>()
 		let next = Promise.withResolvers<HTMLImageElement>()

@@ -1,7 +1,7 @@
 import './setup'
 import {describe, expect, test, vi} from 'vitest'
-import {UpdateQueue, SlotContentType} from 'lupos'
-import {PaintBinding, PaintComponent, PaintGroup, PaintScene, PaintTemplateResult, PaintTemplateSlot, Rect, Row, Text, paint} from 'lupos.paint'
+import {type Binding, type Disposable, type Part, UpdateQueue, SlotContentType} from 'lupos'
+import {PaintComponent, PaintGroup, PaintScene, PaintTemplateResult, PaintTemplateSlot, Rect, Row, Text, paint} from 'lupos.paint'
 
 
 /** A distinct fallback for each physical outlet. */
@@ -78,7 +78,7 @@ class BoundView extends PaintComponent {
 
 
 /** A custom binding with a typed target, receiver and argument. */
-class resize implements PaintBinding<number> {
+class resize implements Binding<[number]>, Part, Disposable {
 
 	/** Constructor arguments should belong to the same template instance. */
 	private element: Rect
@@ -97,12 +97,12 @@ class resize implements PaintBinding<number> {
 	}
 
 	/** Start the connection. */
-	connect() {
+	afterConnectCallback() {
 		this.owner.log('connect', this.element)
 	}
 
 	/** Pause the connection. */
-	disconnect() {
+	beforeDisconnectCallback() {
 		this.owner.log('disconnect', this.element)
 	}
 
@@ -237,6 +237,41 @@ describe('Named projection and custom bindings', () => {
 		scene.dispose()
 	})
 
+	test('an update-only binding sees earlier writes and reuses its instance across updates', async () => {
+		let created = vi.fn()
+		let updated = vi.fn()
+
+		/** Observe constructor order and argument forwarding independently of scene changes. */
+		class widthLog implements Binding<[number, number]> {
+			constructor(target: Rect) {
+				created(target.width)
+			}
+
+			update(width: number, height: number) {
+				updated(width, height)
+			}
+		}
+
+		/** Apply a property and the binding from the same tracked input. */
+		class View extends PaintComponent {
+			size = 12
+
+			protected override render() {
+				return paint`<Rect .width=${this.size} :widthLog=${this.size, this.size + 1} />`
+			}
+		}
+
+		let scene = new PaintScene()
+		let view = new View()
+		scene.mount(view)
+		await scene.untilRendered()
+		view.size = 16
+		await scene.untilRendered()
+		expect(created).toHaveBeenCalledExactlyOnceWith(12)
+		expect(updated.mock.calls).toEqual([[12, 13], [16, 17]])
+		scene.dispose()
+	})
+
 	test('a conditional binding guards its tracked reads and can accept several arguments', async () => {
 		/** Set two properties from one binding. */
 		class dimensions {
@@ -309,7 +344,7 @@ describe('Named projection and custom bindings', () => {
 		expect(ordinary.width).toBe(22)
 		view.active = false
 		await scene.untilRendered()
-		expect(trace(optional).slice(-2)).toEqual(['disconnect', 'dispose'])
+		expect(trace(optional)).toEqual(['created', 'update', 'connect', 'update', 'dispose'])
 		view.remove()
 		scene.mount(view)
 		await scene.untilRendered()

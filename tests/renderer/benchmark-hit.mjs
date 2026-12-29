@@ -10,8 +10,9 @@ const SIDE = 16
 const SAMPLES = 512
 
 
-/** Compare identical geometry with and without row-level branch rejection. */
-async function benchmark(count, grouped) {
+/** Compare row groups, ordered siblings and a deterministic permutation of the same cells. */
+async function benchmark(count, tree) {
+	let grouped = tree === 'rows'
 	let renderer = new CanvasRenderer(undefined, {
 		width: COLUMNS * PITCH,
 		height: count / COLUMNS * PITCH,
@@ -30,10 +31,15 @@ async function benchmark(count, grouped) {
 			scene.mount(parent)
 		}
 		for (let x = 0; x < COLUMNS; x++) {
+			// A stride coprime to both counts spreads each sibling range over the viewport.
+			let index = y * COLUMNS + x
+			let slot = tree === 'shuffled' ? index * 3821 % count : index
+			let left = slot % COLUMNS * PITCH
+			let top = grouped ? 0 : Math.floor(slot / COLUMNS) * PITCH
 			let rect = new Rect(SIDE, SIDE)
-			rect.transform = Matrix.i().translate(x * PITCH, grouped ? 0 : y * PITCH)
+			rect.transform = Matrix.i().translate(left, top)
 			parent.append(rect)
-			cells.push(rect)
+			cells[slot] = rect
 		}
 	}
 	await scene.untilRendered()
@@ -100,7 +106,7 @@ async function benchmark(count, grouped) {
 		}
 		rows.push({
 			count,
-			tree: grouped ? 'rows' : 'flat',
+			tree,
 			trace,
 			firstMs: trace === 'repeat' ? cold.toFixed(1) : '',
 			hitUs: median(baseline),
@@ -303,6 +309,9 @@ async function runCases(scenario, size, setup) {
 				times.push(measure(batch, samples))
 			}
 			let {nativeTests, geometryTests} = countTests(batch, samples)
+			if (setup === overlap && nativeTests !== 0) {
+				throw new Error('Primitive probes should skip native fill tests away from the boundary')
+			}
 			if ((setup === stroke || setup === smooth || setup === stacked || setup === connectors) && !geometryTests) {
 				throw new Error(scenario + ' skipped geometry stroke testing')
 			}
@@ -350,8 +359,8 @@ function countTests(batch, samples) {
 
 let results = []
 for (let count of [1000, 10000]) {
-	for (let grouped of [true, false]) {
-		results.push(...await benchmark(count, grouped))
+	for (let tree of ['rows', 'flat', 'shuffled']) {
+		results.push(...await benchmark(count, tree))
 	}
 }
 await fetch('/metrics', {method: 'POST', body: JSON.stringify(results)})

@@ -25,6 +25,7 @@ async function benchmark(count) {
 	let graphics = []
 	let context = renderer.el.getContext('2d')
 	let fill = context.fill.bind(context)
+	let fillRect = context.fillRect.bind(context)
 	let makeGradient = context.createLinearGradient.bind(context)
 	let fills = 0
 	let gradients = 0
@@ -39,6 +40,11 @@ async function benchmark(count) {
 			created++
 		}
 		fill(path, rule)
+	}
+
+	context.fillRect = (...args) => {
+		fills++
+		fillRect(...args)
 	}
 
 	context.createLinearGradient = (...args) => {
@@ -96,5 +102,7 @@ async function benchmark(count) {
 let results = [...await benchmark(1000), ...await benchmark(10000)]
 await fetch('/metrics', {method: 'POST', body: JSON.stringify(results)})
 
+await import('./benchmark-geometry.mjs')
 await import('./benchmark-hit.mjs')
 await import('./benchmark-stroke.mjs')
+await import('./benchmark-text.mjs')

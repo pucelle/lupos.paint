@@ -7,5 +7,6 @@
 		"tsBuildInfoFile": "../../out/tests/tsconfig.tsbuildinfo",
 		"declaration": false
 	},
+	"exclude": [],
 	"include": ["*.ts"]
 }

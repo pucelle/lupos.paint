@@ -1,40 +1,18 @@
-import {RefBindingBase} from 'lupos'
-import type {PaintElement} from '../core/nodes/element'
-import type {PaintBinding, PaintPartDelegator} from './binding'
-import {registerPaintConnection, unregisterPaintConnection} from './connection'
+import {type Binding, DIRECT_PART_CHANGE, RefBindingBase} from 'lupos'
+import {PaintElement} from '../core/nodes/element'
 
 
 /** A Paint component is itself an element. Binding references follow the actual lexical instance. */
-export class PaintRefBinding extends RefBindingBase<PaintElement | PaintBinding<any>> {
+export class PaintRefBinding extends RefBindingBase<PaintElement | Binding> {
 
-	/** Connection owner, independent of the referenced binding's guard. */
-	private element: PaintElement
-
-	/** Previous binding on this element, if requested. */
-	private source?: PaintPartDelegator
-
-	constructor(element: PaintElement, context: unknown, source?: PaintPartDelegator) {
+	constructor(element: PaintElement | null, context: unknown) {
 		super(context)
-
-		this.element = element
-		this.source = source
-
-		if (source) {
-			source.$setReference(this)
-		}
-		else {
-			this.setRefValue(element)
-		}
-
-		registerPaintConnection(element, this)
+		this.setRefValue(element)
 	}
 
 	/** Release the callback even when another owner retains the element. */
 	dispose() {
-		unregisterPaintConnection(this.element, this)
-		
-		this.source?.$setReference(undefined)
-		this.beforeDisconnectCallback(0)
+		this.beforeDisconnectCallback(DIRECT_PART_CHANGE)
 		this.setRefValue(null)
 	}
 }

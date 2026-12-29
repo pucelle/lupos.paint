@@ -1,5 +1,5 @@
 import './setup'
-import {computed, UpdateQueue, watch} from 'lupos'
+import {computed, hasSubscribers, UpdateQueue, watch} from 'lupos'
 import {describe, expect, test, vi} from 'vitest'
 import {MemoryRenderer, PaintComment, PaintComponent, PaintGroup, PaintScene, Rect} from '../../out/index.js'
 
@@ -34,6 +34,27 @@ class Bar extends PaintComponent {
 
 
 describe('PaintComponent compiled by luc', () => {
+	test('reset feedback counts at completion without registering one callback per component', async () => {
+		let scene = new PaintScene()
+		let bars = Array.from({length: 100}, () => new Bar())
+		scene.root.append(...bars)
+		await scene.untilRendered()
+
+		let complete = vi.spyOn(UpdateQueue, 'whenComplete')
+		try {
+			for (let bar of bars) {
+				bar.willUpdate()
+			}
+			await UpdateQueue.untilComplete()
+			expect(complete.mock.calls.length).toBeLessThan(bars.length)
+			expect(bars.every(bar => bar.updated.mock.calls.length === 2)).toBe(true)
+		}
+		finally {
+			complete.mockRestore()
+			scene.dispose()
+		}
+	})
+
 	test('only components have a stable Lupos update ID', async () => {
 		let bar = new Bar()
 		let id = bar.iid
@@ -49,6 +70,40 @@ describe('PaintComponent compiled by luc', () => {
 		scene.mount(bar)
 		await scene.untilRendered()
 		expect(bar.iid).toBe(id)
+		scene.dispose()
+	})
+
+	test('only the current connection receives the pending update', async () => {
+		let updated = vi.fn()
+		let ordinary = vi.fn()
+
+		/** Register a fresh update callback on every connection. */
+		class Tracked extends Bar {
+			override onConnected() {
+				this.whenUpdated(updated)
+			}
+		}
+
+		let scene = new PaintScene()
+		let bar = new Tracked()
+		bar.once('updated', ordinary)
+		for (let i = 0; i < 4; i++) {
+			scene.mount(bar)
+			bar.remove()
+			expect(bar.hasListenerType('will-disconnect')).toBe(false)
+		}
+
+		scene.mount(bar)
+		await scene.untilRendered()
+		expect(updated).toHaveBeenCalledOnce()
+		expect(ordinary).toHaveBeenCalledOnce()
+		expect(bar.hasListeners()).toBe(false)
+
+		bar.whenUpdated(updated)
+		bar.remove()
+		await Promise.resolve()
+		expect(updated).toHaveBeenCalledOnce()
+		expect(bar.hasListeners()).toBe(false)
 		scene.dispose()
 	})
 
@@ -79,7 +134,7 @@ describe('PaintComponent compiled by luc', () => {
 				trace.push('ready')
 			}
 
-			/** Disconnect before releasing listeners and dependencies. */
+			/** Record the hook before the component leaves the scene. */
 			override onWillDisconnect() {
 				trace.push('disconnect')
 			}
@@ -343,7 +398,7 @@ describe('PaintComponent compiled by luc', () => {
 		b.remove()
 		await scene.untilRendered()
 		expect(child.connected).toBe(false)
-		expect(child.hasListeners()).toBe(false)
+		expect(child.hasListener('will-disconnect', disconnected)).toBe(true)
 		expect(child.updated).toHaveBeenCalledTimes(1)
 
 		let notify = vi.spyOn(child, 'willUpdate')
@@ -356,7 +411,7 @@ describe('PaintComponent compiled by luc', () => {
 		expect(child.localBox?.width).toBe(30)
 		expect(lifecycle).toEqual(['created', 'connected', 'disconnect', 'connected'])
 		scene.dispose()
-		expect(disconnected).toHaveBeenCalledTimes(1)
+		expect(disconnected).toHaveBeenCalledTimes(2)
 	})
 
 	test('disconnect listeners may release their own node without a second removal', async () => {
@@ -503,22 +558,32 @@ describe('PaintComponent compiled by luc', () => {
 		await scene.untilRendered()
 		bar.value = -1
 		await expect(scene.untilRendered()).rejects.toThrow('Invalid width')
+		expect(hasSubscribers(bar, 'alternate')).toBe(true)
+
 		bar.value = 12
 		await scene.untilRendered()
 		expect(bar.worldBox?.width).toBe(12)
 		scene.dispose()
+		expect(hasSubscribers(bar, 'alternate')).toBe(false)
 	})
 
-	test('unbounded feedback rejects the pending frame and can recover', async () => {
+	test('an update loop rejects the pending frame and recovers in the next cycle', async () => {
 		let scene = new PaintScene()
 		let bar = new Bar()
-		let repeat = () => bar.willUpdate()
+		let repeat = () => {
+			if (bar.updated.mock.calls.length < 102) {
+				bar.willUpdate()
+			}
+		}
 		bar.on('updated', repeat)
 		scene.mount(bar)
 		await expect(scene.untilRendered()).rejects.toThrow('did not settle')
+		expect(bar.updated).toHaveBeenCalledTimes(100)
+
 		bar.off('updated', repeat)
 		bar.willUpdate()
 		await scene.untilRendered()
+		expect(bar.updated).toHaveBeenCalledTimes(101)
 		expect(bar.localBox?.width).toBe(2)
 		scene.dispose()
 	})

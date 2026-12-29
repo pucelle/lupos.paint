@@ -5,5 +5,6 @@
 		"paths": {"lupos.paint": ["../out/index.d.ts"]},
 		"noEmit": true
 	},
+	"exclude": [],
 	"include": ["**/*.ts"]
 }

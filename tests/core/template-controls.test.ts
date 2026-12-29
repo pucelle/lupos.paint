@@ -1,6 +1,7 @@
 import './setup'
 import {describe, expect, test, vi} from 'vitest'
-import {MemoryRenderer, PaintComponent, PaintScene, Rect, Row, Text, paint} from 'lupos.paint'
+import {Effector} from 'lupos'
+import {MemoryRenderer, PaintComponent, PaintForBlock, PaintScene, Rect, Row, Text, paint} from 'lupos.paint'
 
 
 /** State and connection counters distinguish reuse from replacement. */
@@ -239,6 +240,135 @@ describe('Paint template controls', () => {
 		view.items.splice(0)
 		await scene.untilRendered()
 		expect(row.children).toEqual([tail])
+		scene.dispose()
+	})
+
+	test('stable keys retain single roots but still reconcile replacements and borrowed nodes', async () => {
+		let scene = new PaintScene()
+		let block = new PaintForBlock<Rect[]>(null)
+		let first = new Rect()
+		let second = new Rect()
+		let other = new Row()
+		block.setData([[first]], row => row, () => 'key')
+		scene.mount(block)
+		await scene.untilRendered()
+
+		let replace = vi.spyOn(block.range, 'replace')
+		block.updateData([[first]])
+		await scene.untilRendered()
+		expect(replace).not.toHaveBeenCalled()
+
+		other.appendChild(first)
+		block.updateData([[first]])
+		await scene.untilRendered()
+		expect(first.parent).toBe(scene.root)
+		block.updateData([[second, first]])
+		await scene.untilRendered()
+		expect(scene.root.children).toEqual([second, first])
+		block.updateData([[]])
+		await scene.untilRendered()
+		expect(scene.root.children).toHaveLength(0)
+		scene.dispose()
+	})
+
+	test('only reuses row edits when the same physical roots move with their keys', async () => {
+		let scene = new PaintScene()
+		let block = new PaintForBlock<{id: number, node: Rect}>(null)
+		let a = {id: 1, node: new Rect()}
+		let b = {id: 2, node: new Rect()}
+		let c = {id: 3, node: new Rect()}
+		block.setData([a, b, c], row => row.node, 'id')
+		scene.mount(block)
+		await scene.untilRendered()
+
+		let replace = vi.spyOn(block.range, 'replace')
+		block.updateData([c, a, b])
+		await scene.untilRendered()
+		expect(scene.root.children).toEqual([c.node, a.node, b.node])
+		expect(replace).not.toHaveBeenCalled()
+
+		let replacement = new Rect()
+		block.updateData([b, {id: 1, node: replacement}, c])
+		await scene.untilRendered()
+		expect(scene.root.children).toEqual([b.node, replacement, c.node])
+		expect(a.node.parent).toBeNull()
+		expect(replace).toHaveBeenCalledOnce()
+		scene.dispose()
+	})
+
+	test('a dense permutation commits one complete row order between untouched siblings', async () => {
+		let renderer = new MemoryRenderer()
+		let scene = new PaintScene(renderer)
+		let parent = new Row()
+		let head = new Rect(2, 1)
+		let tail = new Rect(2, 1)
+		let nodes = Array.from({length: 96}, () => new Rect(1, 1))
+		let block = new PaintForBlock<Rect>(null)
+		block.setData(nodes, node => node, node => node)
+		parent.append(head, block, tail)
+		scene.mount(parent)
+		await scene.untilRendered()
+
+		let positions = parent.childNodes.map(node => node.$siblingOrder)
+		let connect = vi.spyOn(nodes[0], '$connect')
+		let disconnect = vi.spyOn(nodes[0], '$disconnect')
+		let insert = vi.spyOn(parent, 'insertBefore')
+		let observe = vi.fn(() => parent.children[1])
+		let effect = new Effector(observe)
+		effect.connect()
+		await scene.untilRendered()
+		observe.mockClear()
+
+		let reversed = nodes.slice().reverse()
+		block.updateData(reversed)
+		await scene.untilRendered()
+
+		expect(insert).not.toHaveBeenCalled()
+		expect(observe).toHaveBeenCalledOnce()
+		expect(connect).not.toHaveBeenCalled()
+		expect(disconnect).not.toHaveBeenCalled()
+		expect(parent.childNodes).toEqual([head, ...reversed, block, tail])
+		expect(parent.childNodes.map(node => node.$siblingOrder)).toEqual(positions)
+		expect(renderer.items).toEqual([head, ...reversed, tail])
+		expect(renderer.frames.at(-1)!.removed).toEqual([])
+		expect(reversed[0].worldTransform.e).toBeLessThan(reversed.at(-1)!.worldTransform.e)
+		expect(reversed[0].previousSibling).toBe(head)
+		expect(reversed.at(-1)!.nextSibling).toBe(block)
+
+		// A rotation has just one move, even for a large range.
+		let rotated = [...reversed.slice(1), reversed[0]]
+		block.updateData(rotated)
+		await scene.untilRendered()
+		expect(insert).toHaveBeenCalledOnce()
+		expect(parent.children).toEqual([head, ...rotated, tail])
+		effect.disconnect()
+		scene.dispose()
+	})
+
+	test('a list update loop rejects the frame and recovers in the next queue cycle', async () => {
+		let scene = new PaintScene()
+		let block = new PaintForBlock<string>(null)
+		let renders = 0
+
+		block.updateRenderFn(value => {
+			renders++
+
+			// Keep the test finite even if loop detection regresses.
+			if (value === 'repeat' && renders < 102) {
+				block.willUpdate()
+			}
+			return value
+		})
+		block.updateData(['repeat'])
+		scene.mount(block)
+
+		await expect(scene.untilRendered()).rejects.toThrow('Reactive updates did not settle')
+		expect(renders).toBe(100)
+
+		block.updateData(['ready'])
+		await scene.untilRendered()
+		expect(renders).toBe(101)
+		expect((scene.root.firstChild as Text).text).toBe('ready')
 		scene.dispose()
 	})
 

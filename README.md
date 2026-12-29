@@ -22,7 +22,15 @@ Importing the package in Node does not require a DOM.
 - Run `npm test` to compile the component tests with `luc` and run the full Vitest suite.
 - Run `npm run test:browser` for Chromium SVG and Canvas geometry, export and pixel checks. Set `CHROME_PATH` when the browser executable is outside the standard locations.
 
+- Run `npm run benchmark:geometry` for connector updates in Chromium. It uses 20 warmups and 100 measured samples per case, reporting median and P95 from the first change through settled presentation. Scene-only cases cover 100 to 10,000 pairs. Canvas and SVG each use 1,000 overlapping pairs. Separate untimed passes count local measurements, bounds updates, allocating box transforms and in-place unions.
+- Run `npm run benchmark:compare` for the identical-build control. To save a reference build after compiling both packages, copy `out` and `node_modules/lupos/web/out` into a new directory as `paint` and `lupos`. Pass its path to `npm run benchmark:compare -- <directory>` after the next change. Optionally copy `node_modules/ff-kit/out` as `ff` to pin that version too. The server reads both module graphs into memory before Chromium starts.
+- Use `npm run benchmark:compare -- <directory> --production --extended --profile` for a full comparison. `--production` disables Lupos diagnostics in memory for both builds and also works with `benchmark:geometry`. The default uses the compiled diagnostic flag.
+- **`--extended`** compares static and read-only connectors with complete updates. It also covers one moving endpoint, opposing motion, affine transforms, shared endpoints, flat and off-axis cubic curves, prepared matrices, `setTranslation`, `setEndpoints`, both setters together, and reverse and shuffled writes.
+- `--views` adds overlapping and distributed Canvas and SVG scenes to the core comparisons. Both distributions use 1,000 connectors in an 800 × 400 viewport. The extended comparison includes these views. Counts include presentation marks, measurements, placements and notifications by pass, geometry records by key, completion callbacks, and native drawing or DOM operations. `--quick` shortens the comparison for development. `--profile` samples allocated bytes per dense update and times individual passes on fresh scenes after all timing comparisons. Allocation samples include short-lived objects. The queue remainder includes uninstrumented work.
+- Each comparison warms both builds, alternates the leading build across six pairs of batches, and reports median and P95 elapsed time plus median thread CPU time per update in milliseconds. The paired percentage is the median candidate-to-reference ratio minus one. Negative values mean faster updates. Counter collection runs afterwards. Avoid concurrent builds or tests and compare small changes against the control.
 - Run `npm run benchmark:canvas` for the 1,000 and 10,000 element grids. It reports synchronous draw time, fill calls, new paths and gradients. Only operation counts are asserted.
+
+Build the linked Lupos web runtime before Paint when working from source. Paint uses `UpdateQueue.hasPendingUpdates` and `EventFirer.onMany()` for scheduling and control cleanup.
 
 Path coordinate queries return the parameter `t` used by `pointAt(t)`.
 Use `mapT2U(t)` when you need a fraction of total path length.
@@ -82,9 +90,15 @@ Declare `rect: Rect | null = null` for an assignment or pass a callback acceptin
 
 Use `PaintProps<Rect>` for a bag of writable public inputs. Explicit properties and a `Text` body take precedence in either attribute order. Removing a key, passing a null bag or disabling `?:props` restores the original value. Observed bags track changes to their own keys.
 
-All events accept `.once`. A filtered-out event leaves the listener active. Interaction events support `.self`, `.stop` and `.prevent`. Mouse and pointer events also accept button names such as `.left` and control keys such as `.Ctrl+`. Wheel events accept `.up` or `.down`.
+Renderer input handlers such as `@click`, `@pointermove` and `:on` with an input event name stay registered across scene changes. They ignore dispatch while detached and resume on remount. Disposing the template releases the registrations. A detached element can therefore still report `hasListeners()` for these inputs.
 
-Use `:on=${name, handler, options, modifiers}` for a dynamic event. Both trailing arguments are optional. For example, `:on=${'wheel', this.zoom, {once: true}, ['up']}` handles the first upward wheel event on each connection. A conditional `?:on` evaluates the guard before any listener arguments.
+Template gestures, custom events and transition callbacks reconnect with the element.
+
+Listeners added with `element.on()`, `once()` and `onMany()` stay registered across scene changes. An explicit `fire()` can reach them while detached. Register them once or pair registration in `onConnected()` with cleanup in `onWillDisconnect()`. Use `off()` or the disposer returned by `onMany()` to unsubscribe. Calling `removeAllListeners()` also removes template listeners on the element. Use `PaintGestureEvents.off()` to remove gestures registered with custom options.
+
+All events accept `.once`. Only the first matching event consumes the binding. Remounting or replacing the callback keeps it consumed. Changing the event name, modifiers or options, or creating a new binding, gives it a fresh registration. Interaction events support `.self`, `.stop` and `.prevent`. Mouse and pointer events also accept button names such as `.left` and control keys such as `.Ctrl+`. Wheel events accept `.up` or `.down`.
+
+Use `:on=${name, handler, options, modifiers}` for a dynamic event. Both trailing arguments are optional. For example, `:on=${'wheel', this.zoom, {once: true}, ['up']}` handles the first upward wheel event across all mounts of that binding. A conditional `?:on` evaluates the guard before any listener arguments.
 
 ### Touch gestures
 
@@ -218,12 +232,13 @@ The scene shares one clock across renderers. Set `scene.transitions.manual = tru
 
 ### Custom bindings
 
-A binding is a class in lexical scope. Its constructor receives the target paint element and the template's receiver. Either trailing argument may be omitted. A binding implements `update` and can optionally implement `connect`, `disconnect` and `dispose`.
+A binding is a class in lexical scope. Its constructor receives the target paint element and the template's receiver. Either trailing argument may be omitted. Use `update` to receive values. Implement `Part` with `afterConnectCallback` and `beforeDisconnectCallback` for connection changes, and `Disposable` with `dispose` for permanent cleanup.
 
 ```ts
-import {PaintBinding, Rect, paint} from 'lupos.paint'
+import type {Binding} from 'lupos'
+import {Rect, paint} from 'lupos.paint'
 
-class resize implements PaintBinding<number> {
+class resize implements Binding<[number]> {
 
 	/** Rectangle controlled by this instance. */
 	private target: Rect
@@ -394,13 +409,18 @@ path.reshape = {smooth: {radius: 5}}
 ```
 
 - Set `fill` or `stroke` to a color, gradient, pattern or `null`. Both support separate opacity. Shapes also expose fill rule, caps, joins, miter limit and dash pattern.
+- `element.setTranslation(x, y)` replaces the translation in parent coordinates and preserves scale, skew and rotation. The element owns a fresh transform snapshot whenever the position changes.
 - Geometry determines layout. `paintedBox` includes a basic half-stroke expansion for ordinary shapes. Sharp miters and projecting caps can extend beyond it.
 - `getPath()` caches geometry. After editing a source curve in place, call `path.invalidateGeometry()`. Replace reshape options and dash arrays to update them.
 - `Path` accepts a `CurvePath` or `CurvePathGroup`. `reshapedPath` applies partial extraction and smoothing. `renderPath` also applies variable-width stroking. A renderer can call `getRenderPath(viewScaling)` for its own scale. Paint a tapered outline with the stroke paint as a fill.
 
+The relative drawing methods on `CurvePath` and `CurvePathGroup` use the current endpoint as their origin, including Bézier control points. To interpolate two drawable paths, create `let mix = from.makeMixer(to)` once and call `mix(rate)` for each frame. Both paths must be open or both closed. Unequal cubic segment counts are aligned by distance along each path.
+
 ### Curve elements
 
 `Line`, `Polyline`, `Polygon`, `Arc`, `EllipticalArc`, `QuadraticBezier` and `CubicBezier` extend `Path`. Each exposes its generated `path` for reading. Set geometry properties to change it. All seven support empty constructors and share the reshape and stroke settings above.
+
+Use `segment.setEndpoints(x1, y1, x2, y2)` on a line, arc or Bézier to update both endpoints in one geometry change. Control points and arc options are preserved. Individual property setters remain available for templates.
 
 ```ts
 import {Arc, CubicBezier, EllipticalArc, Line, Polygon, Polyline, QuadraticBezier} from 'lupos.paint'
@@ -508,6 +528,49 @@ stack.append(photo, title, subtitle, badge)
 - `measuredBox` is the natural box. `layoutBox` is the resolved local footprint. `localBox` includes visual overflow. Fixed graphics retain their authored geometry within their slots. Rotated and skewed children use fixed transformed footprints.
 - Rows allocate widths before wrapping text. Columns resolve child widths before collecting heights. A definite row height may establish an image's preferred width. When the row height comes from the text, stretching keeps the chosen image width. Use `fit` to control how the pixels occupy that box.
 - A component can override the protected `layoutRoot` getter to delegate sizing to one direct child. Other children contribute to visual bounds. Custom layouts implement `measureContent()` and `arrangeContent()`. Use `invalidateArrangement()` for placement-only changes.
+
+#### Observing geometry
+
+Read geometry in `render()`, a Lupos computed getter or a watcher. The scene publishes changed outputs after arranging children and composing world transforms. If a component changes the tree in response, every renderer waits for the resulting layout to settle. Use `await scene.untilRendered()` to read the result outside a tracked computation.
+
+```ts
+import {Line, paint, PaintComponent, PaintElement} from 'lupos.paint'
+
+
+/** Connect two elements even when they have different parents. */
+class Connector extends PaintComponent {
+
+	/** Both inputs are ordinary component properties. */
+	from: PaintElement | null = null
+	to: PaintElement | null = null
+
+	protected override render() {
+		if (!this.from?.worldVisible || !this.to?.worldVisible) {
+			return null
+		}
+
+		let a = this.from.getBoxRelativeTo(this)
+		let b = this.to.getBoxRelativeTo(this)
+		if (!a || !b) {
+			return null
+		}
+
+		return paint`
+			<Line
+				.x1=${a.x + a.width} .y1=${a.y + a.height / 2}
+				.x2=${b.x} .y2=${b.y + b.height / 2}
+			/>
+		`
+	}
+}
+```
+
+Pass the two retained elements as `.from` and `.to`. A relative box can be `null` before the first measurement, across scenes or when the destination transform cannot be inverted. Replacing an endpoint or removing the connector releases its old subscriptions.
+
+- Read `layoutBox` for the allocated frame, `contentBox` for the padded area of a layout and `localBox` for the full extent including overflow. Ordinary elements share their local box with their layout footprint. A component with a layout root delegates its footprint to that root.
+- Use `worldBox` or `getBoxRelativeTo()` to follow motion. Use `targetWorldBox`, `targetWorldTransform` or `getTargetBoxRelativeTo()` to ignore temporary transition transforms. Both include layout placement and authored transforms.
+- A path edited in place needs `invalidateGeometry()`. Logical path consumers update even when the bounding box stays equal. Speculative measurement and renderer sampling are independent of published layout.
+- Keep a connector outside the subtree whose bounds it reads. A component that repeatedly increases its own measured size causes the frame to fail with a diagnostic naming the last changed output.
 
 ### Images and text
 
@@ -632,6 +695,68 @@ scene.addRenderer(minimap, {deferDuringTransitions: true})
 Ordinary updates still draw immediately when the scene is idle. While transitions are preparing, delayed, playing or waiting for removals, the minimap holds all changes, including viewport requests. Once the last transition and removal settle, it draws the accumulated changes in one pass. Attaching during playback defers even the first draw. Continuous playback can therefore keep the minimap waiting indefinitely.
 
 Use `await scene.untilRendered()` for the current pass and `await scene.transitions.untilEnd()` for the settled frame. The option defaults to `false` and lasts until the renderer is removed.
+
+### View controls
+
+Attach one `PaintView` to each editable Canvas or SVG renderer. The view manages keyboard focus, pointer gestures and camera navigation. A second renderer attached to the same scene can use a different camera.
+
+```ts
+import {CanvasRenderer, PaintScene, PaintView, Rect} from 'lupos.paint'
+
+
+let renderer = new CanvasRenderer(undefined, {width: 640, height: 360})
+renderer.appendTo(document.body)
+
+let scene = new PaintScene(renderer)
+let view = new PaintView(renderer, {
+	viewer: {padding: 16, wheelTo: 'zoom', panButton: 'middle'},
+})
+
+scene.mount(new Rect(120, 60))
+await scene.untilRendered()
+view.viewer.fitContent()
+```
+
+- Set `view.enabled = false` to suspend controls. Call `view.dispose()` to release them and restore the renderer's original interaction setting. The caller still owns the scene and host element.
+- Use `renderer.fitContent = true` for continuous fitting or `renderer.fitToContent()` for a single fit after layout. Assigning `renderer.viewport.transform` cancels both, even if the matrix is unchanged.
+- Use `view.overlay.createLayer({coordinates: 'scene'})` for decorations that follow the artwork. The default layer uses view coordinates for fixed-size handles. Place the renderer in a positioned container when using overlays. Decorations stay out of content bounds and exports.
+- Use `PaintView.of(renderer)` to resolve a view from its main or overlay renderer. Drag, selection and resize controllers use the same interaction owner.
+
+### Document edits and history
+
+Use `DataModifier` to index an editable document by stable IDs. Define which properties contain child collections. Edit those collections through tree operations so a move preserves the original objects and updates the index.
+
+```ts
+import {DataHistory, DataModifier} from 'lupos.paint'
+
+
+/** A document node with optional descendants. */
+interface Item {
+	id: string
+	name: string
+	children?: Item[]
+}
+
+
+let store = new DataModifier<Item, 'node', string>({
+	idOf: item => item.id,
+	rootType: 'node',
+	childKeys: {node: 'children'},
+})
+store.setRoot({id: 'root', name: 'Map'})
+let history = new DataHistory(store)
+
+store.transaction(() => {
+	store.insertChild('root', 'node', {id: 'a', name: 'A'})
+	store.set('a', ['name'], 'First stop')
+}, {label: 'Add stop'})
+
+history.undo()
+history.redo()
+history.dispose()
+```
+
+An outer transaction publishes one change. An exception rolls back its edits. Use `store.beginTransaction()` for a session spanning multiple input events, then call `commit()` or `rollback()`. Apply incoming patches with `store.apply(patch, {origin: 'remote'})` so history can protect remote changes during local undo.
 
 ### SVG rendering
 
@@ -773,7 +898,7 @@ Implement `PaintRenderer.render(scene)` and `clear()`. The optional `attach(scen
 | --- | --- |
 | Fill, stroke, color or resource revision | `Style` on the affected consumers |
 | Width or height | `Geometry` on the graphic and `Layout` on affected ancestors. Fixed frames stop natural size propagation |
-| Local transform | `Transform` throughout the subtree and `Layout` for measurement and ancestor bounds |
+| Local transform | `Transform` throughout the subtree and `Layout` on affected ancestors. Local measurement stays cached. Flex and Stack apply translation after placement |
 | Layout offset | `Transform` throughout the subtree and `Layout` for ancestor bounds, without remeasurement |
 | Opacity | `Opacity` throughout the subtree |
 | Visibility | `Visibility` throughout the subtree, preserving layout |

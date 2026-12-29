@@ -67,6 +67,6 @@ test('typed gesture slots preserve payloads, once, dynamic names and connection 
 	scene.mount(view)
 	await scene.untilRendered()
 	rect.fire('tap', event('tap'))
-	expect(view.calls.slice(6)).toEqual(['tap'])
+	expect(view.calls).toHaveLength(6)
 	scene.dispose()
 })

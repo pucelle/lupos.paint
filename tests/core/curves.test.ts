@@ -9,6 +9,42 @@ import {
 
 
 describe('Curve elements', () => {
+	test('Bézier measurements reuse exact extrema until a path is materialized or shaped', () => {
+		for (let segment of [
+			new QuadraticBezier(5, 2, -7, 9, 3, -15),
+			new QuadraticBezier(2, 2, 2, 2, 2, 2),
+			new CubicBezier(1, 2, 1, 2, 22, 10, -20, -7),
+			new CubicBezier(1, 2, 4, 5, 2, 3, 3, 4.000001),
+		]) {
+			let generate = vi.spyOn(segment as any, 'createSource')
+			let box = segment.measuredBox
+			expect(generate).not.toHaveBeenCalled()
+			expect(box).toEqual(segment.path.getBox())
+			segment.path.lineTo(300, 4)
+			segment.invalidateGeometry()
+			expect(segment.measuredBox?.right).toBe(300)
+		}
+
+		let curve = new QuadraticBezier(0, 0, 10, 0, 5, 8)
+		curve.reshape = {partial: [0, 0.5]}
+		expect(curve.measuredBox?.right).toBeCloseTo(5)
+	})
+
+	test('measure straight primitives lazily and keep shaped bounds consistent with the actual path', () => {
+		let points = [{x: 4, y: -3}, {x: -5, y: 8}, {x: 6, y: 1}]
+		for (let shape of [new Line(4, -3, -5, 8), new Line(2, 3, 2, 3), new Polyline(points), new Polygon(points)]) {
+			let getPath = vi.spyOn(shape, 'getPath')
+			let box = shape.measuredBox
+			expect(getPath).not.toHaveBeenCalled()
+			expect(box).toEqual(shape.path.getBox())
+		}
+		let line = new Line(0, 0, 12, 0)
+		line.reshape = {partial: [0.25, 0.75]}
+		expect(line.measuredBox).toEqual({x: 3, y: 0, width: 6, height: 0})
+		expect(new Polyline([]).measuredBox).toBeNull()
+		expect(new Polygon(points.slice(0, 2)).measuredBox).toBeNull()
+	})
+
 	test('each element supplies a source to Path and can be constructed without attributes', () => {
 		let curves = [
 			new Line(),
@@ -28,6 +64,47 @@ describe('Curve elements', () => {
 			expect(curve.fill).toBe(curve instanceof Polygon ? 'black' : null)
 			expect(curve.stroke).toBe(curve instanceof Polygon ? null : 'black')
 		}
+	})
+
+	test('clear generated geometry once until a path or measurement is read', async () => {
+		let line = new Line(0, 0, 10, 1)
+		let scene = new PaintScene()
+		scene.mount(line)
+		await scene.untilRendered()
+
+		let reset = vi.spyOn(line, 'invalidateGeometry')
+		line.x1 = 1
+		line.y1 = 2
+		expect(reset).toHaveBeenCalledOnce()
+		let path = line.path
+		line.x2 = 15
+		expect(line.measuredBox?.width).toBe(14)
+		line.x2 = 19
+		expect(line.measuredBox?.width).toBe(18)
+		expect(line.path).not.toBe(path)
+		await scene.untilRendered()
+		expect(line.localBox).toEqual(line.path.getBox())
+		scene.dispose()
+	})
+
+	test('setEndpoints invalidates once and preserves the original curve and controls', () => {
+		let curve = new QuadraticBezier(0, 0, 8, 6, 2, 3)
+		let first = curve.path
+		let reset = vi.spyOn(curve, 'invalidateGeometry')
+		curve.setEndpoints(1, 4, 10, 7)
+		let second = curve.path
+		curve.setEndpoints(1, 4, 10, 7)
+		expect(curve.path).toBe(second)
+		expect(reset).toHaveBeenCalledOnce()
+		expect(first.toSVGPathD()).toBe('M0 0Q2 3 8 6')
+		expect(second.toSVGPathD()).toBe('M1 4Q2 3 10 7')
+
+		let line = new Line()
+		line.reshape = {partial: [0.25, 0.75]}
+		line.setEndpoints(0, 0, 20, 0)
+		expect(line.measuredBox?.width).toBe(10)
+		line.x2 = 40
+		expect(line.measuredBox?.width).toBe(20)
 	})
 
 	test('line edits are batched for both renderers and identical inputs leave the scene clean', async () => {

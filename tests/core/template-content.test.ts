@@ -114,7 +114,7 @@ describe('Paint content ranges', () => {
 		group.append(anchor, sibling)
 		let slot = new PaintTemplateSlot(group, anchor)
 		let dispose = vi.fn()
-		let maker = new PaintTemplateMaker(() => ({roots: [new Text(), new Rect()], parts: [{dispose}]}))
+		let maker = new PaintTemplateMaker(() => ({roots: [new Text(), new Rect()], parts: [{dispose}, null]}))
 		let context = {}
 		slot.update(new PaintTemplateResult(maker, [], context))
 		let first = group.firstChild

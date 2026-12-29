@@ -1,11 +1,10 @@
-import {Connectable, runTracked, getIncrementalId, Observed, promisify, untrack, Updatable, UpdateQueue} from 'lupos'
+import {Connectable, getComponentSlotParameter, PartCallbackParameterMask, runTracked, getIncrementalId, IN_DEV, Observed, promisify, untrack, Updatable, UpdateQueue, watchComponentUpdate} from 'lupos'
 import type {PaintProjection} from '../template/projection'
 import {PaintRenderResult, PaintTemplateSlot} from '../template/template-slot'
 import {LayoutAxis, LayoutConstraints} from './layout-types'
 import type {PaintElement} from './nodes/element'
 import {PaintGroup} from './nodes/group'
 import {PaintNodeType} from './nodes/node'
-import {MAX_UPDATE_PASSES} from './scene-updater'
 
 
 export type {PaintRenderResult} from '../template/template-slot'
@@ -20,7 +19,7 @@ export interface PaintComponentEvents {
 	/** The most recent result has been applied to the child list. */
 	updated: () => void
 
-	/** Fired before event listeners are released. */
+	/** Fired before the component leaves its scene. */
 	'will-disconnect': () => void
 }
 
@@ -30,6 +29,7 @@ const enum ComponentState {
 	Created = 1 << 0,
 	Ready = 1 << 1,
 	Failed = 1 << 2,
+	Connecting = 1 << 3,
 }
 
 
@@ -104,33 +104,47 @@ export class PaintComponent<E = {}> extends PaintGroup<E & PaintComponentEvents>
 	/** Lazily allocated only for components that supply a render result. */
 	protected $contentSlot: PaintTemplateSlot | null = null
 
-	/** Lifecycle state independent of the current scene connection. */
+	/** Creation, current connection and update milestones. */
 	private lifecycleState = 0
-
-	/** Bound synchronous feedback before the Lupos queue can drain. */
-	private updatePasses = 0
 
 	/** Queue the first update before connection hooks can wait for it. */
 	protected override onAttach(this: PaintComponent, direct = true) {
+		// A nested detach or remount takes ownership of the pending connection.
+		this.lifecycleState |= ComponentState.Connecting
 		super.onAttach(direct)
+
+		if (!(this.lifecycleState & ComponentState.Connecting)) {
+			return
+		}
 
 		if (!(this.lifecycleState & ComponentState.Created)) {
 			this.lifecycleState |= ComponentState.Created
 			this.onCreated()
 		}
 
-		if (this.connected) {
+		if (this.lifecycleState & ComponentState.Connecting) {
 			this.willUpdate()
 			this.onConnected()
+		}
+
+		if (this.lifecycleState & ComponentState.Connecting) {
+			this.lifecycleState &= ~ComponentState.Connecting
 			this.fire('connected')
+			
+			if (this.connected) {
+				let param = direct ? PartCallbackParameterMask.AsDirectNode : 0
+				this.$contentSlot?.afterConnectCallback(getComponentSlotParameter(param, false))
+			}
 		}
 	}
 
 	/** Stop dependency notifications while the old scene is still accessible. */
 	protected override onDetach(this: PaintComponent) {
+		this.lifecycleState &= ~ComponentState.Connecting
 		untrack(this)
 		this.onWillDisconnect()
 		this.fire('will-disconnect')
+		this.$contentSlot?.beforeDisconnectCallback(PartCallbackParameterMask.MoveImmediately)
 		super.onDetach()
 	}
 
@@ -149,13 +163,8 @@ export class PaintComponent<E = {}> extends PaintGroup<E & PaintComponentEvents>
 		}
 
 		try {
-			if (++this.updatePasses === 1) {
-				UpdateQueue.whenComplete(() => {
-					this.updatePasses = 0
-				})
-			}
-			else if (this.updatePasses > MAX_UPDATE_PASSES) {
-				throw new Error('Paint component updates did not settle. Check render dependencies.')
+			if (IN_DEV) {
+				UpdateQueue.$checkUpdateLoop(this)
 			}
 
 			this.updateRendering()
@@ -178,17 +187,17 @@ export class PaintComponent<E = {}> extends PaintGroup<E & PaintComponentEvents>
 
 	/** Track only render inputs. Child reconciliation runs outside the tracker. */
 	protected updateRendering(this: PaintComponent) {
-		let scene = this.scene
-		let result = runTracked(this, () => this.render(), () => this.scene === scene)
+		let result = runTracked(this, () => this.render())
 
-		if (this.scene === scene) {
-			if (result === undefined && this.$projection) {
-				result = this.$projection.resolve()
-			}
+		if (result === undefined && this.$projection) {
+			result = this.$projection.resolve()
+		}
 
-			if (result !== undefined) {
-				this.$contentSlot ??= this.initContentSlot()
-				this.$contentSlot.update(result)
+		if (result !== undefined) {
+			this.$contentSlot ??= this.initContentSlot()
+			this.$contentSlot.update(result)
+			if (this.connected) {
+				this.$contentSlot.afterConnectCallback(PartCallbackParameterMask.AsDirectNode)
 			}
 		}
 	}
@@ -214,7 +223,10 @@ export class PaintComponent<E = {}> extends PaintGroup<E & PaintComponentEvents>
 		}
 	}
 
-	/** Return paint content, null to clear it, or undefined to manage children manually. */
+	/**
+	 * Return paint content, null to clear it, or undefined to manage children manually.
+	 * Keep the component attached to the same scene while rendering.
+	 */
 	protected render(): PaintRenderResult | void {}
 
 	/** Initialize once after inputs are assigned and before the first render. */
@@ -232,9 +244,9 @@ export class PaintComponent<E = {}> extends PaintGroup<E & PaintComponentEvents>
 	/** Release external subscriptions before leaving the scene. */
 	onWillDisconnect() {}
 
-	/** Wait for a pending update, allowing observed inputs to enqueue one this turn. */
+	/** Wait for this turn's update unless the component disconnects first. */
 	whenUpdated(this: PaintComponent, callback: () => void) {
-		UpdateQueue.whenUpdated(this, handler => this.once('updated', handler), callback)
+		watchComponentUpdate(this, callback)
 	}
 
 	/** Run once on the next scene connection. */
@@ -247,7 +259,7 @@ export class PaintComponent<E = {}> extends PaintGroup<E & PaintComponentEvents>
 		this.once('will-disconnect', callback)
 	}
 
-	/** Wait for component content. Use scene.untilRendered() for settled geometry. */
+	/** Wait for content in this connection. Disconnecting before the update leaves the promise pending. */
 	untilUpdated(): Promise<void> {
 		return promisify(this.whenUpdated, this)
 	}

@@ -5,6 +5,26 @@ import {expectCloseTo} from '../expect-close-to'
 
 
 describe('Circular and elliptical arcs', () => {
+	test('rotated ellipses follow the unit circle for every arc and sweep combination', () => {
+		let angle = Math.PI / 5
+		let axes = Matrix.i().scaleSelf(4, 2).rotateSelf(angle).translateSelf(5, 7)
+		let a = new Point(1, 0)
+		let b = new Point(0, 1)
+		for (let large of [0, 1] as const) {
+			for (let clockwise of [0, 1] as const) {
+				let circle = new ArcCurve(a, b, 1, large, clockwise)
+				let ellipse = new EllipseCurve(
+					axes.transformPoint(a), axes.transformPoint(b), new Vector(4, 2), angle, large, clockwise
+				)
+				let sweep = (large ? 3 : 1) * Math.PI / 2 * (clockwise ? 1 : -1)
+				expect(ellipse.endAngle - ellipse.startAngle).toBeCloseTo(sweep, 10)
+				for (let t of [0, 0.25, 0.5, 0.75, 1]) {
+					expectCloseTo(ellipse.pointAt(t), axes.transformPoint(circle.pointAt(t)), 8)
+				}
+			}
+		}
+	})
+
 	test('a lower semicircle crosses the same Y coordinate twice', () => {
 		let arc = new ArcCurve(new Point(1, 0), new Point(-1, 0), 1, 0, 1)
 		expectCloseTo(arc.calcTsByY(0.5), [1 / 6, 5 / 6], 8)

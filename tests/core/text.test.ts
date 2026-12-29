@@ -1,7 +1,7 @@
 import './setup'
 import {describe, expect, test, vi} from 'vitest'
 import {MemoryRenderer, PaintDirty, PaintGroup, PaintScene, RichText, Text} from '../../out/index.js'
-import type {TextFont} from '../../out/elements/helpers/font-text/index.js'
+import {TextMeasurement, type TextFont} from '../../out/elements/helpers/font-text/index.js'
 
 
 /** Give each grapheme a deterministic half-em advance. */
@@ -42,6 +42,91 @@ describe('Text layout', () => {
 		await scene.untilRendered()
 		expect(rich.lines[0].runs[0].fontSize).toBe(30)
 		scene.dispose()
+	})
+
+	test('repeated tokens share advances and spacing while preserving each run and its paint', () => {
+		let text = new Text()
+		let measure = vi.fn((value: string) => ({width: value.length * 5}))
+		text.measurer = measure
+		text.letterSpacing = 2
+		let runs = [
+			{text: 'word word ', color: 'red'},
+			{text: 'word', color: 'blue', underline: true},
+			{text: 'word', letterSpacing: 1},
+		]
+
+		let segment = vi.spyOn(Intl.Segmenter.prototype, 'segment')
+		try {
+			let layout = new TextMeasurement(text, runs)
+			let words = layout.lines[0].runs.filter(run => run.text === 'word')
+			expect(measure).toHaveBeenCalledTimes(3)
+			expect(segment).toHaveBeenCalledTimes(2)
+			expect(words.map(run => run.x)).toEqual([0, 35, 70, 97])
+			expect(words.map(run => run.width)).toEqual([26, 26, 26, 23])
+			expect(words[0]).toMatchObject({color: 'red'})
+			expect(words[2]).toMatchObject({color: 'blue', underline: true})
+		}
+		finally {
+			segment.mockRestore()
+		}
+	})
+
+	test('measurement respects every font field and expires after each layout', () => {
+		let text = new Text()
+		let measure = vi.fn(metrics)
+		text.measurer = measure
+		let runs = [
+			{text: 'hi'},
+			{text: 'hi', fontFamily: 'other:font'},
+			{text: 'hi', fontSize: 30},
+			{text: 'hi', fontStyle: 'italic' as const},
+			{text: 'hi', fontWeight: 600},
+			{text: 'hi', lineHeight: 3},
+			{text: 'hi', letterSpacing: 1},
+		]
+		new TextMeasurement(text, runs)
+		expect(measure).toHaveBeenCalledTimes(runs.length)
+
+		measure.mockClear()
+		new TextMeasurement(text, runs)
+		expect(measure).toHaveBeenCalledTimes(runs.length)
+	})
+
+	test('intrinsic widths reuse whole graphemes across words and lines for each font', () => {
+		let text = new Text()
+		let measure = vi.fn(metrics)
+		text.measurer = measure
+		text.fontSize = 10
+		text.letterSpacing = 3
+		let layout = new TextMeasurement(text, [
+			{text: 'a👩‍🚀a a👩‍🚀a\n'},
+			{text: '👩‍🚀b a👩‍🚀a', color: 'red'},
+			{text: 'a👩‍🚀a a👩‍🚀a', fontSize: 24},
+		])
+
+		measure.mockClear()
+		expect(layout.getMinWidth()).toBe(12)
+		expect(measure.mock.calls.map(([char, font]) => [char, font.fontSize])).toEqual([
+			['a', 10], ['👩‍🚀', 10], ['b', 10], ['a', 24], ['👩‍🚀', 24],
+		])
+	})
+
+	test('short labels skip token caching while longer labels reuse matching tokens', () => {
+		let text = new Text()
+		let measure = vi.fn(metrics)
+		text.measurer = measure
+		text.fontSize = 10
+
+		let short = new TextMeasurement(text, [{text: 'abc abc'}])
+		expect(measure).toHaveBeenCalledTimes(3)
+		expect(short.blockWidth).toBe(35)
+
+		measure.mockClear()
+		let long = new TextMeasurement(text, [{text: 'abc abc abc abc'}])
+		expect(measure).toHaveBeenCalledTimes(2)
+		expect(long.blockWidth).toBe(75)
+		expect(long.getMinWidth()).toBe(5)
+		expect(measure).toHaveBeenCalledTimes(5)
 	})
 
 	test('plain text retains measured lines, explicit breaks, spacing and empty lines', async () => {

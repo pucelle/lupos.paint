@@ -1,0 +1,195 @@
+import {Box, Matrix, Selections} from 'ff-kit'
+import {
+	fly, Transition, CanvasRenderer, PaintScene, PaintView, PointerTracker, Rect, ResizeController,
+	ResizeHandles, SelectionController, ViewDragger,
+} from 'lupos.paint'
+
+
+/** Run trusted input through Chromium and wait for the resulting feedback. */
+async function gesture(path) {
+	await fetch('/' + path, {method: 'POST'})
+	await scene.untilRendered()
+}
+
+
+/** Include actual values when an interaction fails. */
+function check(ok, label) {
+	if (!ok) {
+		throw new Error(label)
+	}
+}
+
+
+let host = document.createElement('div')
+host.style.cssText = 'position:fixed;top:0;left:0;width:200px;height:120px;z-index:500'
+document.body.append(host)
+let canvas = new CanvasRenderer(undefined, {width: 200, height: 120})
+canvas.appendTo(host)
+let scene = new PaintScene(canvas)
+let view = new PaintView(canvas, {viewer: {transition: false, inertia: false}})
+let camera = view.viewer
+let node = new Rect(120, 80, 'blue')
+scene.mount(node)
+await scene.untilRendered()
+
+let log = []
+for (let type of ['view-transition-started', 'view-updated', 'view-transition-ended', 'view-update-ended']) {
+	camera.on(type, () => log.push(type))
+}
+camera.options.transition = {duration: 120, delay: 10}
+camera.moveBy({x: 5, y: 0})
+camera.moveBy({x: 10, y: 0})
+camera.finish()
+await scene.untilRendered()
+check(camera.currentPosition.x === 15, 'accumulated animation')
+check(log.join() === 'view-transition-started,view-updated,view-transition-ended,view-update-ended', 'camera events ' + log)
+camera.options.transition = false
+camera.reset()
+await scene.untilRendered()
+camera.anchorElement(node)
+node.transform = Matrix.i().translateSelf(10, 0)
+await scene.untilRendered()
+check(!camera.hasAnchored() && camera.currentPosition.x === -10, 'temporary anchor expiration')
+let release = camera.anchorElement(node, undefined, {duration: 'manual'})
+node.transform = Matrix.i()
+await scene.untilRendered()
+check(camera.hasAnchored(), 'persistent anchor')
+release()
+
+// Keep only transitions on the anchored path in the completion boundary.
+scene.transitions.manual = true
+let sibling = new Rect(1, 1)
+scene.mount(sibling)
+await scene.untilRendered()
+camera.anchorElement(node)
+new Transition(node).enter(fly({x: 20, duration: 100, easing: 'linear'}))
+new Transition(sibling).enter(fly({x: 5, duration: 200, easing: 'linear'}))
+await scene.untilRendered()
+scene.transitions.advance(50)
+await scene.untilRendered()
+check(camera.hasAnchored() && Math.abs(camera.currentPosition.x + 10) < 0.01, 'anchor follows running transition')
+scene.transitions.advance(50)
+await scene.untilRendered()
+check(!camera.hasAnchored() && scene.transitions.running, 'unrelated motion does not prolong anchor')
+scene.transitions.finish()
+sibling.remove()
+await scene.untilRendered()
+
+camera.options.padding = [10, 20, 30, 40]
+camera.centerBox(new Box(0, 0, 400, 150), {ensureTopLeft: true})
+check(camera.currentPosition.x === 40 && camera.currentPosition.y === 10, 'leading alignment')
+camera.fitContent({maxZoom: 0.8})
+check(Math.abs(camera.currentZoom - 0.8) < 1e-8, 'fit cap')
+camera.options.padding = 0
+camera.reset()
+await scene.untilRendered()
+
+for (let mode of ['zoom', 'scroll', 'none']) {
+	camera.options.wheelTo = mode
+	let wheel = new WheelEvent('wheel', {clientX: 30, clientY: 30, ctrlKey: true, deltaY: -20, cancelable: true})
+	canvas.el.dispatchEvent(wheel)
+	check(wheel.defaultPrevented === (mode !== 'none'), 'wheel cancellation ' + mode)
+	camera.finish()
+	check(mode === 'scroll' ? camera.currentZoom > 1 : camera.currentZoom === 1, 'wheel inversion ' + mode)
+	check(mode !== 'zoom' || camera.currentPosition.y === 20, 'wheel pan')
+	camera.reset()
+}
+camera.options.panButton = 'right'
+let menu = new MouseEvent('contextmenu', {bubbles: true, button: 2, clientX: 30, clientY: 30, cancelable: true})
+canvas.el.dispatchEvent(menu)
+check(menu.defaultPrevented, 'right pan cancels context menu')
+camera.options.panButton = 'left'
+
+let tracker = new PointerTracker(view, {autoScroll: false})
+let destination
+tracker.on('finished', event => destination = event.target)
+tracker.start()
+await gesture('press')
+check(!tracker.active && destination === node, 'free pointer destination')
+tracker.start()
+canvas.el.dispatchEvent(new KeyboardEvent('keydown', {key: 'Escape', cancelable: true, bubbles: true}))
+check(!tracker.active, 'free tracking Escape')
+tracker.dispose()
+
+let edge = new PointerTracker(view, {edgeSize: 30, edgeSpeed: 200})
+let moves = []
+edge.on('moved', event => moves.push(event.scenePoint.x))
+edge.start()
+canvas.el.dispatchEvent(new PointerEvent('pointermove', {clientX: 197, clientY: 60, bubbles: true}))
+for (let i = 0; i < 8 && moves.length < 2; i++) {
+	await new Promise(requestAnimationFrame)
+}
+edge.dispose()
+check(moves.length >= 2 && moves.at(-1) > moves[0], 'stationary edge movement ' + moves)
+camera.reset()
+await scene.untilRendered()
+
+let dragger = new ViewDragger(node, {view, holdToStart: true, autoScroll: false})
+let starts = []
+let preview = new Rect(8, 8, 'orange')
+let offset
+let target
+dragger.on('started', event => {
+	starts.push(event.fromHold)
+	dragger.setFollowingElement(preview)
+})
+dragger.on('moved', event => {
+	offset = preview.parent.transform.e
+	target = event.getHitTarget()
+})
+dragger.once('will-start', event => event.preventDefault())
+await gesture('drag-inside')
+check(!starts.length && camera.currentPosition.x === 20, 'veto falls through to camera')
+camera.reset()
+await scene.untilRendered()
+await gesture('drag-inside')
+check(starts.length === 1 && offset === 20 && target === node && !preview.scene && !preview.parent, 'drag preview and drop target')
+await gesture('touch-pan')
+check(starts.length === 1 && camera.currentPosition.x > 0, 'pan before touch hold')
+camera.reset()
+await scene.untilRendered()
+await gesture('touch-hold')
+check(starts.length === 2 && starts[1] && !preview.scene && camera.currentPosition.x === 0, 'long press ' + starts)
+await gesture('touch-pinch')
+check(camera.currentZoom > 1 && !dragger.dragging, 'pinch takes both contacts ' + camera.currentZoom)
+dragger.dispose()
+camera.reset()
+await scene.untilRendered()
+
+let handles = new ResizeHandles()
+let calls = 0
+let artwork = new Rect(100, 100, 'red')
+let proposed
+let resize = new ResizeController(view, new Box(30, 0, 100, 100), {
+	handles, showHandles: false,
+	preview: () => artwork,
+	getConstraints: () => {
+		calls++
+		return {minSize: {width: 90, height: 10}}
+	},
+})
+resize.on('resize-finished', event => proposed = event.box)
+await view.overlay.scene.untilRendered()
+await gesture('drag-inside')
+check(proposed?.width === 90 && calls === 1 && !artwork.scene, 'edge preview and constraint ' + proposed?.width)
+resize.dispose()
+await view.overlay.scene.untilRendered()
+let selection = new Selections()
+selection.select(1, 2)
+let controller = new SelectionController(view, {
+	selection, canStart: () => true, query: () => [2, 3], mode: 'toggle', autoScroll: false,
+})
+let events = []
+for (let type of ['selection-started', 'selection-updated', 'selection-finished', 'selection-ended']) {
+	controller.on(type, () => events.push(type))
+}
+await gesture('drag-inside')
+check(events.join() === 'selection-started,selection-updated,selection-finished,selection-ended', 'selection events ' + events)
+check(selection.getSelected().join() === '1,3', 'custom selection wins over camera')
+controller.once('selection-updated', () => controller.dragger.cancel())
+await gesture('drag-inside')
+check(selection.getSelected().join() === '1,3' && !controller.rect.parent, 'cancel restores selection')
+controller.dispose()
+view.dispose()
+scene.dispose()
+host.remove()

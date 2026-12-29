@@ -129,6 +129,44 @@ describe('Template update ownership', () => {
 		scene.dispose()
 	})
 
+	test('keeps the committed row and its ref connected when a replacement setter throws', async () => {
+
+		/** Each value identifies a different row. */
+		class List extends PaintComponent {
+			values = [1]
+			row: Checked | null = null
+
+			protected override render() {
+				return paint`
+					<lu:for ${value} of ${this.values}>
+						<Checked .check=${value} :ref=${this.row} />
+					</lu:for>
+				`
+			}
+		}
+
+		let scene = new PaintScene()
+		let view = new List()
+		scene.mount(view)
+		await scene.untilRendered()
+		let first = view.row
+		expect(first).toBeInstanceOf(Checked)
+
+		view.values = [-1]
+		await expect(scene.untilRendered()).rejects.toThrow('Invalid input')
+		expect(view.row).toBe(first)
+
+		view.values = [1]
+		await scene.untilRendered()
+		expect(view.firstChild).toBe(first)
+		expect(view.row).toBe(first)
+
+		view.values = []
+		await scene.untilRendered()
+		expect(view.row).toBeNull()
+		scene.dispose()
+	})
+
 	test('moves the complete instance without disconnecting either root', async () => {
 		let scene = new PaintScene()
 		let first = new PaintGroup()

@@ -1,9 +1,9 @@
 import './setup'
 import {describe, expect, test, vi} from 'vitest'
-import {PaintComponent, PaintMouseEvent, PaintWheelEvent, PaintScene, Rect, Text, paint, type PaintProps} from 'lupos.paint'
+import {PaintComponent, PaintMouseEvent, PaintWheelEvent, PaintScene, Rect, Text, paint, type PaintProps, type PaintPropsBinding} from 'lupos.paint'
 
 
-/** A conditional lexical instance whose identity can change independently of the node. */
+/** A conditional binding retained across guard changes. */
 class measure {
 
 	/** Last value received from the template. */
@@ -19,7 +19,7 @@ class measure {
 /** A component with custom events and a nonempty default input. */
 class Item extends PaintComponent<{select(id: number): void, open(id: number): void}> {
 
-	/** Default to restore after removing a key. */
+	/** Initial label before any input is assigned. */
 	label = 'original'
 
 	protected override render() {
@@ -122,13 +122,16 @@ class Bags extends PaintComponent {
 	/** In-place mutations should invalidate the template. */
 	props: PaintProps<Rect> = {width: 10, height: 20}
 	inputs: PaintProps<Item> = {label: 'initial'}
+
+	/** Only the reference participates in connection changes. */
+	binding: PaintPropsBinding<Item> | null = null
 	active = true
 
 	protected override render() {
 		return paint`
 			<Rect :props=${this.props} .width=${5} />
 			<Rect .width=${6} :props=${this.props} />
-			<Item ?:props=${this.active, this.inputs} />
+			<Item ?:props=${this.active, this.inputs} :ref.binding=${this.binding} />
 			<Text :props=${{text: 'ignored'}}>explicit</Text>
 		`
 	}
@@ -136,7 +139,31 @@ class Bags extends PaintComponent {
 
 
 describe('Paint template bindings', () => {
-	test('refs publish actual instances and release on deactivation and disconnection', async () => {
+	test('literal binding refs survive parent removal', async () => {
+		class View extends PaintComponent {
+
+			/** The ref targets the last binding, even across an ordinary attribute. */
+			current: measure | null = null
+
+			protected override render() {
+				return paint`<Rect :measure=${12} .width=${4} :ref.binding=${this.current} />`
+			}
+		}
+
+		let scene = new PaintScene()
+		let view = new View()
+		scene.mount(view)
+		await scene.untilRendered()
+		expect(view.current).toBeInstanceOf(measure)
+		expect(view.current?.size).toBe(12)
+
+		let current = view.current
+		view.remove()
+		expect(view.current).toBe(current)
+		scene.dispose()
+	})
+
+	test('refs release on deactivation and survive parent disconnection', async () => {
 		let scene = new PaintScene()
 		let view = new References()
 		scene.mount(view)
@@ -156,17 +183,19 @@ describe('Paint template bindings', () => {
 		expect(view.current).toBeNull()
 		view.active = true
 		await scene.untilRendered()
-		expect(view.current).not.toBe(first)
+		expect(view.current).toBe(first)
 
+		let current = view.current
 		view.remove()
-		expect(view.current).toBeNull()
-		expect(view.rect).toBeNull()
-		expect(view.values).toEqual([item, null])
+		expect(view.current).toBe(current)
+		expect(view.rect).toBe(rect)
+		expect(view.values).toEqual([item])
+
 		scene.mount(view)
 		await scene.untilRendered()
 		expect(view.rect).toBe(rect)
-		expect(view.current).toBeInstanceOf(measure)
-		expect(view.values).toEqual([item, null, item])
+		expect(view.current).toBe(current)
+		expect(view.values).toEqual([item])
 		scene.dispose()
 	})
 
@@ -192,8 +221,9 @@ describe('Paint template bindings', () => {
 		await scene.untilRendered()
 		expect(view.item).toBeInstanceOf(OtherItem)
 		expect(view.item).not.toBe(item)
+		let active = view.item
 		scene.dispose()
-		expect(view.item).toBeNull()
+		expect(view.item).toBe(active)
 	})
 
 	test('dynamic wheel modifiers filter direction and apply once after matching', async () => {
@@ -231,7 +261,7 @@ describe('Paint template bindings', () => {
 		scene.dispose()
 	})
 
-	test('dynamic names, callbacks, guards and once reset on reconnect', async () => {
+	test('dynamic names and guards update without rearming once handlers on reconnect', async () => {
 		let scene = new PaintScene()
 		let view = new Listeners()
 		scene.mount(view)
@@ -260,11 +290,11 @@ describe('Paint template bindings', () => {
 		await scene.untilRendered()
 		item.fire('select', 11)
 		once.fire('open', 12)
-		expect(view.calls).toEqual([-1, 3, 104, 6, 70, -11, 112])
+		expect(view.calls).toEqual([-1, 3, 104, 6, 70])
 		scene.dispose()
 	})
 
-	test('explicit inputs always win and removed properties restore their original values', async () => {
+	test('explicit inputs win and omitted or disabled properties keep their values', async () => {
 		let scene = new PaintScene()
 		let view = new Bags()
 		scene.mount(view)
@@ -274,6 +304,9 @@ describe('Paint template bindings', () => {
 		expect([a.width, b.width, a.height, b.height]).toEqual([5, 6, 20, 20])
 		expect(text.text).toBe('explicit')
 		expect(label.text).toBe('initial')
+		let binding = view.binding
+		expect(binding).toBeTruthy()
+		expect(binding).not.toHaveProperty('dispose')
 
 		view.props.height = 30
 		view.inputs.label = 'updated'
@@ -283,13 +316,16 @@ describe('Paint template bindings', () => {
 		delete view.props.height
 		view.active = false
 		await scene.untilRendered()
-		expect(b.height).toBe(new Rect().height)
-		expect(label.text).toBe('original')
+		expect(b.height).toBe(30)
+		expect(view.binding).toBeNull()
+		expect(label.text).toBe('updated')
+		view.inputs.label = 'enabled again'
 		view.props = {width: 7, height: 40}
 		view.active = true
 		await scene.untilRendered()
 		expect([a.width, b.width, a.height]).toEqual([5, 6, 40])
-		expect(label.text).toBe('updated')
+		expect(label.text).toBe('enabled again')
+		expect(view.binding).toBe(binding)
 		scene.dispose()
 	})
 })
@@ -330,6 +366,30 @@ class GroupedListeners extends PaintComponent {
 }
 
 
+test('compiled dynamic and static listeners preserve order when their owner changes scenes', async () => {
+	class View extends GroupedListeners {
+		protected override render() {
+			return paint`<Item :on=${'open', this.callback} @open=${this.record} />`
+		}
+	}
+
+	let a = new PaintScene()
+	let b = new PaintScene()
+	let view = new View()
+	a.mount(view)
+	await a.untilRendered()
+	let child = view.children[0] as Item
+	child.fire('open', 1)
+	view.remove()
+	child.fire('open', 2)
+	b.mount(view)
+	child.fire('open', 3)
+	expect(view.calls).toEqual([10, 1, 30, 3])
+	a.dispose()
+	b.dispose()
+})
+
+
 test('shares stable listeners while retaining once, callbacks, guards and connection lifetime', async () => {
 	let scene = new PaintScene()
 	let view = new GroupedListeners()
@@ -357,6 +417,6 @@ test('shares stable listeners while retaining once, callbacks, guards and connec
 	scene.mount(view)
 	await scene.untilRendered()
 	item.fire('select', 9)
-	expect(view.calls).toEqual([-1, 2, 30, 5, -5, 600, 7, -9])
+	expect(view.calls).toEqual([-1, 2, 30, 5, -5, 600, 7])
 	scene.dispose()
 })

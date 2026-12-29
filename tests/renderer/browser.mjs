@@ -1,6 +1,7 @@
+import {compareGeometry} from './compare-geometry.mjs'
 import {spawn} from 'node:child_process'
 import {existsSync} from 'node:fs'
-import {mkdtemp, readFile, rm} from 'node:fs/promises'
+import {mkdtemp, readFile, readdir, rm} from 'node:fs/promises'
 import {createServer} from 'node:http'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
@@ -26,6 +27,15 @@ const BROWSER = process.env.CHROME_PATH || [
 ].find(existsSync)
 
 
+/** Run the geometry workload in isolation for repeated phase comparisons. */
+const COMPARE = process.argv.includes('--compare')
+const REFERENCE = COMPARE && process.argv[process.argv.indexOf('--compare') + 1]
+const SNAPSHOT = REFERENCE && !REFERENCE.startsWith('--') ? REFERENCE : null
+const PRODUCTION = process.argv.includes('--production')
+const GEOMETRY = COMPARE || process.argv.includes('--geometry')
+const BENCHMARK = process.argv.includes('--benchmark')
+
+
 /** Import the public package in Chromium and report errors including module load failures. */
 const PAGE = `<!doctype html>
 <meta charset="utf-8">
@@ -35,12 +45,41 @@ const PAGE = `<!doctype html>
 <body>
 <script type="module">
 	try {
-		await import('/test/svg.mjs')
-		await import('/test/canvas.mjs')
-		await import('/test/interaction.mjs')
-		await import('/test/stroke-hit.mjs')
-		${process.argv.includes('--benchmark') ? "await import('/test/benchmark.mjs')" : ''}
+		if (${GEOMETRY}) {
+			await import('/test/benchmark-geometry.mjs')
+		}
+		else {
+			await import('/test/svg.mjs')
+			await import('/test/canvas.mjs')
+			await import('/test/interaction.mjs')
+			await import('/test/stroke-hit.mjs')
+			await import('/test/primitive-hit.mjs')
+			await import('/test/controls.mjs')
+			await import('/test/control-operations.mjs')
+			${BENCHMARK ? "await import('/test/benchmark.mjs')" : ''}
+		}
 		await fetch('/result', {method: 'POST', body: 'passed'})
+	}
+	catch (error) {
+		await fetch('/result', {method: 'POST', body: error.stack || String(error)})
+	}
+</script>`
+
+
+/** Separate module registries keep the two dependency trackers independent. */
+const PAIR = `<!doctype html>
+<body>
+<script type="module">
+	try {
+		for (let id of ['baseline', 'candidate']) {
+			let frame = document.createElement('iframe')
+			frame.src = '/' + id
+			let loaded = new Promise(resolve => frame.onload = resolve)
+			document.body.append(frame)
+			await loaded
+			window[id] = await frame.contentWindow.workload
+		}
+		await fetch('/compare', {method: 'POST'})
 	}
 	catch (error) {
 		await fetch('/result', {method: 'POST', body: error.stack || String(error)})
@@ -54,16 +93,41 @@ async function run() {
 		throw new Error('Set CHROME_PATH to a Chromium-based browser executable.')
 	}
 
+	let modules = GEOMETRY ? await freezeModules() : null
 	let result = Promise.withResolvers()
 	let server = createServer(async (request, response) => {
 		let url = request.url
-		if (url === '/') {
-			response.writeHead(200, {'Content-Type': 'text/html'}).end(PAGE)
+		if (GEOMETRY) {
+			response.setHeader('Cross-Origin-Opener-Policy', 'same-origin')
+			response.setHeader('Cross-Origin-Embedder-Policy', 'require-corp')
 		}
-		else if (url === '/drag' && request.method === 'POST'
+
+		if (url === '/') {
+			response.writeHead(200, {'Content-Type': 'text/html'}).end(COMPARE ? PAIR : PAGE)
+		}
+		else if (COMPARE && (url === '/baseline' || url === '/candidate')) {
+			let prefix = url === '/baseline' && SNAPSHOT ? '/previous' : ''
+			let page = PAGE.split('<body>')[0].replaceAll(':"/', ':"' + prefix + '/')
+			page += '<body><script>window.workload = import("/test/geometry-workload.mjs")</script>'
+			response.writeHead(200, {'Content-Type': 'text/html'}).end(page)
+		}
+		else if (COMPARE && url === '/compare' && request.method === 'POST'
+			&& request.headers.origin === 'http://' + request.headers.host) {
+			response.end()
+			try {
+				let session = await attach(browser, request.headers.origin + '/')
+				await compareGeometry(session.send)
+				await session.close()
+				result.resolve()
+			}
+			catch (error) {
+				result.reject(error)
+			}
+		}
+		else if ((url === '/drag' || url === '/drag-inside' || url === '/press' || url === '/touch-pan' || url === '/touch-hold' || url === '/touch-pinch') && request.method === 'POST'
 			&& request.headers.origin === 'http://' + request.headers.host) {
 			try {
-				await dragOutside(browser, request.headers.origin + '/')
+				await dragPointer(browser, request.headers.origin + '/', url === '/press' ? 30 : url === '/drag-inside' ? 50 : 320, url)
 				response.end()
 			}
 			catch (error) {
@@ -71,7 +135,7 @@ async function run() {
 				response.end()
 			}
 		}
-		else if ((url === '/result' || url === '/metrics' && process.argv.includes('--benchmark'))
+		else if ((url === '/result' || url === '/metrics' && (GEOMETRY || BENCHMARK))
 			&& request.method === 'POST' && request.headers.origin === 'http://' + request.headers.host) {
 			let value = ''
 			for await (let chunk of request) {
@@ -80,6 +144,9 @@ async function run() {
 			response.end()
 			if (url === '/metrics') {
 				console.table(JSON.parse(value))
+				if (GEOMETRY) {
+					console.log('Geometry results ' + value)
+				}
 			}
 			else if (value === 'passed') {
 				result.resolve()
@@ -89,7 +156,7 @@ async function run() {
 			}
 		}
 		else {
-			await serve(url, response)
+			await serve(url, response, modules)
 		}
 	})
 
@@ -114,9 +181,9 @@ async function run() {
 		], {windowsHide: true, stdio: ['ignore', 'ignore', 'ignore', 'pipe', 'pipe']})
 		browser.once('error', result.reject)
 		browser.once('exit', code => result.reject(new Error('Browser exited early with code ' + code)))
-		timer = setTimeout(() => result.reject(new Error('SVG browser test timed out')), process.argv.includes('--benchmark') ? 120000 : 30000)
+		timer = setTimeout(() => result.reject(new Error('SVG browser test timed out')), GEOMETRY || BENCHMARK ? 600000 : 30000)
 		await result.promise
-		console.log('Chromium SVG and Canvas integration and pixel checks passed.')
+		console.log(GEOMETRY ? 'Geometry benchmark passed.' : 'Chromium SVG and Canvas integration and pixel checks passed.')
 	}
 	finally {
 		clearTimeout(timer)
@@ -128,8 +195,8 @@ async function run() {
 }
 
 
-/** Send trusted pointer input to this isolated headless fixture through Chromium's private pipe. */
-async function dragOutside(browser, url) {
+/** Open one CDP session for input or timing. */
+async function attach(browser, url) {
 	let pending = new Map()
 	let serial = 0
 	let buffer = ''
@@ -167,28 +234,107 @@ async function dragOutside(browser, url) {
 	let {targetInfos} = await command('Target.getTargets')
 	let target = targetInfos.find(item => item.url === url)
 	let {sessionId} = await command('Target.attachToTarget', {targetId: target.targetId, flatten: true})
-	for (let y of [30, 160]) {
+	return {
+		send: (method, params) => command(method, params, sessionId),
+		async close() {
+			await command('Target.detachFromTarget', {sessionId})
+			browser.stdio[4].off('data', read)
+		},
+	}
+}
+
+
+/** Send trusted pointer input to this isolated headless fixture through Chromium's private pipe. */
+async function dragPointer(browser, url, endX, action) {
+	let {send: command, close} = await attach(browser, url)
+	if (action.startsWith('/touch-')) {
+		let send = (type, ...xs) => command('Input.dispatchTouchEvent', {
+			type, touchPoints: xs.map((x, id) => ({x, y: 30, id})),
+		})
+		await send('touchStart', 30)
+		if (action === '/touch-hold') {
+			await new Promise(resolve => setTimeout(resolve, 650))
+		}
+		if (action === '/touch-pinch') {
+			await send('touchStart', 30, 75)
+			await send('touchMove', 30, 105)
+			await send('touchMove', 30, 120)
+		}
+		else {
+			await send('touchMove', 52)
+			await send('touchMove', 70)
+		}
+		await send('touchEnd')
+	}
+
+	for (let y of action.startsWith('/touch-') ? [] : endX === 320 ? [30, 160] : [30]) {
 		for (let [type, x, buttons] of [
 			['mouseMoved', 30, 0],
 			['mousePressed', 30, 1],
-			['mouseMoved', 320, 1],
-			['mouseReleased', 320, 0],
+			['mouseMoved', endX, 1],
+			['mouseReleased', endX, 0],
 		]) {
-			await command('Input.dispatchMouseEvent', {type, x, y, buttons, button: 'left', clickCount: 1}, sessionId)
+			await command('Input.dispatchMouseEvent', {type, x, y, buttons, button: 'left', clickCount: 1})
 		}
 	}
-	await command('Target.detachFromTarget', {sessionId})
-	browser.stdio[4].off('data', read)
+	await close()
+}
+
+
+/** Snapshot both module graphs before opening Chromium so a rebuild cannot change a batch. */
+async function freezeModules() {
+	let modules = new Map()
+	let root = fileURLToPath(new URL('../../', import.meta.url))
+	for (let [name, path] of Object.entries(ROOTS)) {
+		await collect(join(root, path), '/' + name + '/')
+		if (SNAPSHOT && name !== 'test') {
+			let previous = join(SNAPSHOT, name)
+			await collect(name === 'ff' && !existsSync(previous) ? join(root, path) : previous, '/previous/' + name + '/')
+		}
+	}
+
+	/** Mirror only compiled browser modules. The diagnostic flag changes in memory. */
+	async function collect(folder, prefix) {
+		let files = await readdir(folder, {recursive: true})
+		for (let file of files) {
+			let key = prefix + file.replaceAll('\\', '/')
+			if (!/\.m?js$/.test(key) || key.includes('/paint/tests/')) {
+				continue
+			}
+
+			let code = await readFile(join(folder, file), 'utf8')
+			if (PRODUCTION && key.endsWith('/lupos/utils/dev.js')) {
+				code = code.replace('IN_DEV = true', 'IN_DEV = false')
+				if (!code.includes('IN_DEV = false')) {
+					throw new Error('Unknown Lupos diagnostics flag')
+				}
+			}
+			modules.set(key, code)
+		}
+	}
+
+	console.log('Geometry diagnostics', PRODUCTION ? 'off' : 'on')
+	return modules
 }
 
 
 /** Reject requests outside the module roots, including encoded paths and parent segments. */
-async function serve(url, response) {
+async function serve(url, response, modules) {
+	if (modules) {
+		let code = modules.get(url)
+		if (code !== undefined) {
+			response.writeHead(200, {'Content-Type': 'text/javascript'}).end(code)
+			return
+		}
+		response.writeHead(404).end()
+		return
+	}
 	let match = /^\/(paint|ff|lupos|test)\/([\w./-]+\.m?js)$/.exec(url)
 	if (match && !match[2].includes('..')) {
 		let root = fileURLToPath(new URL('../../', import.meta.url))
 		try {
-			let code = await readFile(join(root, ROOTS[match[1]], match[2]))
+			let folder = join(root, ROOTS[match[1]])
+			let code = await readFile(join(folder, match[2]))
 			response.writeHead(200, {'Content-Type': 'text/javascript'}).end(code)
 			return
 		}

@@ -4,7 +4,7 @@ import {Column, Flex, MemoryRenderer, PaintComment, PaintScene, Rect, Row} from 
 
 
 describe('Flex containers', () => {
-	test('fixed graphics keep their geometry inside growing slots', async () => {
+	test('rectangles grow with their slots and retain authored dimensions', async () => {
 		let scene = new PaintScene()
 		let row = new Row()
 		row.width = 600
@@ -20,7 +20,8 @@ describe('Flex containers', () => {
 		expect(a.layoutOffset.x).toBe(0)
 		expect(b.layoutOffset.x).toBe(110)
 		expect(c.layoutOffset.x).toBe(290)
-		expect(b.localBox?.width).toBe(100)
+		expect(b.localBox?.width).toBe(170)
+		expect(b.width).toBe(100)
 		b.layout = {grow: 1, maxWidth: 150}
 		await scene.untilRendered()
 		expect(c.layoutOffset.x).toBe(270)

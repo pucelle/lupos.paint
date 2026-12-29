@@ -20,32 +20,10 @@
 		"skipLibCheck": true,
 		"tsBuildInfoFile": "out/tsconfig.tsbuildinfo"
 	},
-	"include": [
-		"src/index.ts",
-		"src/core/*.ts",
-		"src/template/*.ts",
-		"src/blocks/*.ts",
-		"src/bindings/*.ts",
-		"src/transitions/*.ts",
-		"src/renderer/**/*.ts",
-		"src/events/*.ts",
-		"src/core/nodes/index.ts",
-		"src/core/nodes/node.ts",
-		"src/core/nodes/comment.ts",
-		"src/core/nodes/element.ts",
-		"src/core/nodes/group.ts",
-		"src/core/nodes/graphic.ts",
-		"src/components/index.ts",
-		"src/components/layouts/*.ts",
-		"src/components/layouts/helpers/flex-allocator.ts",
-		"src/components/layouts/helpers/flex-axis.ts",
-		"src/components/layouts/helpers/layout-size.ts",
-		"src/components/layouts/helpers/spacing.ts",
-		"src/elements/index.ts",
-		"src/elements/shapes/*.ts",
-		"src/elements/curves/*.ts",
-		"src/elements/helpers/font-text/*.ts",
-		"src/geometry/**/*.ts",
-		"src/math/**/*.ts"
+	"exclude": [
+		"node_modules",
+		"tests",
+		"out",
+		"*.cjs",
 	]
 }

@@ -3,7 +3,7 @@ import {beforeAll, describe, expect, test, vi} from 'vitest'
 import {Box, Matrix} from 'ff-kit'
 import {
 	CanvasRenderer, CanvasRendererOptions, ClipPath, CurvePath, Image, Line, LinearGradient,
-	MemoryRenderer, PaintGroup, PaintScene, Path, Rect, Text, Transition, fade,
+	MemoryRenderer, PaintDamage, PaintGroup, PaintScene, Path, Rect, Text, Transition, fade,
 } from 'lupos.paint'
 
 
@@ -69,6 +69,22 @@ function createTarget(options: CanvasRendererOptions = {}) {
 
 
 describe('Canvas presentation', () => {
+	test('draws untouched lines directly and honors later in-place path changes', async () => {
+		let {renderer, context} = createTarget()
+		let scene = new PaintScene(renderer)
+		let line = new Line(3, 5, 25, 20)
+		let getPath = vi.spyOn(line, 'getPath')
+		scene.mount(line)
+		await scene.untilRendered()
+		expect(getPath).not.toHaveBeenCalled()
+		expect(context.stroke.mock.calls.at(-1)![0].calls).toEqual([[3, 5], [25, 20]])
+		line.path.lineTo(40, 25)
+		line.invalidateGeometry()
+		await scene.untilRendered()
+		expect(context.stroke.mock.calls.at(-1)![0].calls.at(-1)).toEqual([40, 25])
+		scene.dispose()
+	})
+
 	test('physical size, independent viewport and reattachment', async () => {
 		let {renderer, context, host} = createTarget({pixelRatio: 2})
 		let peer = new MemoryRenderer()
@@ -102,12 +118,101 @@ describe('Canvas presentation', () => {
 		other.dispose()
 	})
 
+	test('input respects custom hit tests even with a precomputed scene point', async () => {
+		let {renderer, host} = createTarget()
+		let scene = new PaintScene(renderer)
+		let rect = new Rect(10, 10)
+		scene.mount(rect)
+		await scene.untilRendered()
+
+		let point = {x: 80, y: 40}
+		let mapped = renderer.viewport.viewToScene(point)
+		let custom = vi.spyOn(renderer, 'hitTest').mockReturnValue(rect)
+		expect(renderer.$resolveEventTarget(host, point, mapped)).toBe(rect)
+		expect(custom).toHaveBeenCalledWith(point)
+		scene.dispose()
+	})
+
+	test('partial drawing and viewport changes skip distant sibling ranges', async () => {
+		let {renderer, context} = createTarget()
+		let scene = new PaintScene(renderer)
+		let nodes = Array.from({length: 312}, (_, i) => {
+			let rect = new Rect(3, 3)
+			rect.transform = Matrix.i().translate(10 * i, 0)
+			return rect
+		})
+		scene.root.append(...nodes)
+		await scene.untilRendered()
+
+		let bounds = vi.spyOn(PaintDamage.prototype, '$getBounds')
+		context.fillRect.mockClear()
+		nodes[4].fill = 'red'
+		await scene.untilRendered()
+		expect(context.fillRect).toHaveBeenCalledTimes(1)
+		expect(bounds.mock.calls.length).toBeLessThan(100)
+
+		bounds.mockClear()
+		renderer.viewport.transform = Matrix.i().translate(-3000, 0)
+		await scene.untilRendered()
+		expect(bounds.mock.calls.length).toBeLessThan(100)
+
+		bounds.mockRestore()
+		context.setTransform.mockClear()
+		nodes[4].transform = Matrix.i().translate(3005, 30)
+		await scene.untilRendered()
+		expect(context.fillRect).toHaveBeenCalledWith(5, 30, 3, 3)
+		scene.dispose()
+	})
+
+	test('solid strokes share state across isolated dashed draws and reset next frame', async () => {
+		let {renderer, context} = createTarget()
+		let scene = new PaintScene(renderer)
+		let lines = Array.from({length: 4}, (_, i) => new Line(1, i + 2, 12, i + 2))
+		lines[2].strokeDashArray = [2, 1]
+		lines[3].strokeWidth = 3
+		scene.root.append(...lines)
+		await scene.untilRendered()
+		expect(context.stroke).toHaveBeenCalledTimes(4)
+		expect(context.setLineDash.mock.calls).toEqual([[[]], [[2, 1]]])
+		expect(context.save).toHaveBeenCalledTimes(2)
+		expect(context.restore).toHaveBeenCalledTimes(2)
+		context.setLineDash.mockClear()
+		scene.invalidateRenderer(renderer)
+		await scene.untilRendered()
+		expect(context.setLineDash.mock.calls).toEqual([[[]], [[2, 1]]])
+		scene.dispose()
+	})
+
+	test('plain groups and opaque fills share frame state while clips and strokes stay isolated', async () => {
+		let {renderer, context} = createTarget()
+		let scene = new PaintScene(renderer)
+		let group = new PaintGroup()
+		let a = new Rect(10, 10)
+		let b = new Rect(12, 12)
+		group.append(a, b)
+		scene.mount(group)
+		await scene.untilRendered()
+		expect(context.save).toHaveBeenCalledTimes(1)
+		expect(context.fillRect).toHaveBeenCalledTimes(2)
+		expect(context.setTransform).not.toHaveBeenCalled()
+
+		group.clipPath = new ClipPath(a.getPath())
+		b.stroke = 'red'
+		await scene.untilRendered()
+		expect(context.save).toHaveBeenCalledTimes(4)
+		expect(context.restore).toHaveBeenCalledTimes(4)
+		scene.dispose()
+	})
+
 	test('repaints old and new extents with intersecting siblings, culls entire offscreen groups', async () => {
 		let {renderer, context} = createTarget()
 		let scene = new PaintScene(renderer)
 		let a = new Rect(10, 10)
 		let behind = new Rect(12, 12)
 		let unrelated = new Rect(5, 5)
+
+		// Keep this test on the retained Path2D route.
+		a.fillOpacity = behind.fillOpacity = unrelated.fillOpacity = 0.8
 		unrelated.transform = Matrix.i().translate(100, 0)
 		let outside = new PaintGroup()
 		outside.transform = Matrix.i().translate(400, 0)
@@ -176,6 +281,26 @@ describe('Canvas presentation', () => {
 		scene.dispose()
 	})
 
+	test('sharing fill and stroke keeps one resource until the last property is cleared', async () => {
+		let {renderer, context} = createTarget()
+		let scene = new PaintScene(renderer)
+		let gradient = new LinearGradient([{offset: 0, color: 'red'}])
+		let rect = new Rect(10, 10, gradient)
+		rect.stroke = gradient
+		scene.mount(rect)
+		await scene.untilRendered()
+
+		rect.fill = 'blue'
+		await scene.untilRendered()
+		expect(context.createLinearGradient).toHaveBeenCalledTimes(1)
+		rect.stroke = null
+		await scene.untilRendered()
+		rect.fill = gradient
+		await scene.untilRendered()
+		expect(context.createLinearGradient).toHaveBeenCalledTimes(2)
+		scene.dispose()
+	})
+
 	test('a failed incremental draw restores state and retries the complete view', async () => {
 		let {renderer, context} = createTarget()
 		let peer = new MemoryRenderer()
@@ -185,14 +310,14 @@ describe('Canvas presentation', () => {
 		b.transform = Matrix.i().translate(80, 0)
 		scene.root.append(a, b)
 		await scene.untilRendered()
-		context.fill.mockImplementationOnce(() => {throw new Error('broken context')})
+		context.fillRect.mockImplementationOnce(() => {throw new Error('broken context')})
 		a.fill = 'red'
 		await expect(scene.untilRendered()).rejects.toThrow('broken context')
 		expect(context.restore.mock.calls.length).toBe(context.save.mock.calls.length)
-		context.fill.mockClear()
+		context.fillRect.mockClear()
 		scene.invalidateRenderer(renderer)
 		await scene.untilRendered()
-		expect(context.fill).toHaveBeenCalledTimes(2)
+		expect(context.fillRect).toHaveBeenCalledTimes(2)
 		expect(peer.frames.length).toBe(2)
 		scene.dispose()
 	})
@@ -222,6 +347,26 @@ describe('Canvas presentation', () => {
 		await scene.transitions.untilEnd()
 		expect(host.width).toBe(300)
 		expect(draw).toHaveBeenCalledTimes(1)
+		scene.dispose()
+	})
+
+	test('zoom and resolution changes preserve ordinary scene bounds', async () => {
+		let {renderer} = createTarget()
+		let scene = new PaintScene(renderer)
+		let rect = new Rect(10, 20)
+		scene.mount(rect)
+		await scene.untilRendered()
+		let measure = vi.spyOn(rect, 'paintedBox', 'get')
+
+		renderer.viewport.transform = Matrix.i().scale(2)
+		await scene.untilRendered()
+		renderer.pixelRatio = 2
+		await scene.untilRendered()
+		expect(measure).not.toHaveBeenCalled()
+
+		rect.width = 30
+		await scene.untilRendered()
+		expect(measure).toHaveBeenCalledTimes(1)
 		scene.dispose()
 	})
 

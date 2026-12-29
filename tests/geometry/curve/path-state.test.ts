@@ -80,3 +80,59 @@ describe('Path state', () => {
 		expect(opposite.isPointInside(new Point(0.5, 1))).toBe(true)
 	})
 })
+
+
+describe('Drawing commands and path mixing', () => {
+	test('relative commands preserve the current origin for simple and compound paths', () => {
+		for (let path of [new CurvePath(), new CurvePathGroup()]) {
+			path.moveTo(10, 20)
+			path.hLineBy(3)
+			path.arcBy(3, 4, 20, 0, 1)
+			path.quadraticBezierBy(3, 4, 1, 2)
+			expect(path.toSVGPathD()).toBe('M10 20L13 20A20 20 0 0 1 16 24Q17 26 19 28')
+		}
+	})
+
+	test('relative smooth commands reflect controls in the current subpath', () => {
+		let group = CurvePathGroup.fromSVGPathD('M2 3q1 2 3 2t2 4c2 2 3 3 5 3s3 -2 4 -4')!
+		expect(group.toSVGPathD()).toBe('M2 3Q3 5 5 5Q7 5 7 9C9 11 10 12 12 12C14 12 15 10 16 8')
+		expect(() => CurvePathGroup.fromSVGPathD('M0 0L1')).toThrow()
+	})
+
+	test('unequal segment counts retain both endpoints, the intermediate join and the target shape', () => {
+		let from = CurvePath.fromPoints([new Point(0, 0), new Point(10, 0)])!
+		let to = CurvePath.fromPoints([new Point(0, 5), new Point(2, 5), new Point(2, 13)])!
+		let mix = from.makeMixer(to)
+
+		expect(mix(0).startPoint).toEqual(from.startPoint)
+		expect(mix(0).curves[0].endPoint.x).toBeCloseTo(2)
+		expect(mix(0.5).endPoint).toEqual(new Point(6, 6.5))
+		expect(mix(1).equals(to.toCubicBezierCurvePath())).toBe(true)
+	})
+
+	test('splits both paths at their own curved joins and preserves closure', () => {
+		let a = CurvePathGroup.fromSVGPathD('M1 2C2 8 4 5 9 7Z')!.curvePaths[0]
+		let b = CurvePathGroup.fromSVGPathD('M3 4L5 6Q10 12 15 3Z')!.curvePaths[0]
+		let mix = a.makeMixer(b)
+
+		for (let [rate, original] of [a, b].entries()) {
+			let mixed = mix(rate)
+			expect(mixed.closed).toBe(true)
+			expect(mixed.startPoint).toEqual(original.startPoint)
+			expect(mixed.endPoint).toEqual(original.endPoint)
+			for (let point of original.getPoints(12)) {
+				expect(mixed.getDistance(point, false)).toBeCloseTo(0, 5)
+			}
+		}
+	})
+
+	test('stationary and repeated segments yield finite cubic pieces', () => {
+		let point = new Point(1, 2)
+		let from = CurvePath.fromPoints([point, point])!
+		let to = CurvePath.fromPoints([point, point, new Point(3, 2), new Point(5, 2)])!
+		let mix = from.makeMixer(to)
+
+		expect(mix(0.5).curves[0].endPoint).toEqual(new Point(2, 2))
+		expect(mix(0.5).endPoint).toEqual(new Point(3, 2))
+	})
+})

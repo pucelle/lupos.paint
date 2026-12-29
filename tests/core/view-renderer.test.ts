@@ -2,12 +2,60 @@ import './setup'
 import {describe, expect, test, vi} from 'vitest'
 import {Box, Matrix} from 'ff-kit'
 import {
-	ClipPath, Image, Mask, PaintGroup, PaintScene, Rect, RichText, Text, Transition, fade,
+	ClipPath, Image, Mask, PaintGroup, PaintScene, PaintView, Rect, RichText, Text, Transition, fade,
 } from 'lupos.paint'
 import {createTarget} from './svg-host'
 
 
 describe('Shared renderer views', () => {
+	test('camera queries share an inverse without exposing it to mutation', () => {
+		let {viewport} = createTarget()
+		viewport.transform = Matrix.i().scale(2)
+		let inverse = vi.spyOn(viewport.transform, 'tryInverse')
+		viewport.viewToSceneTransform!.reset()
+		expect(viewport.viewToScene({x: 4, y: 6})).toMatchObject({x: 2, y: 3})
+		expect(viewport.getVisibleBox(20, 40)?.width).toBe(10)
+		expect(inverse).toHaveBeenCalledTimes(1)
+
+		viewport.transform = Matrix.zero()
+		expect(viewport.viewToSceneTransform).toBeNull()
+		expect(() => viewport.viewToScene({x: 4, y: 6})).toThrow('singular')
+		viewport.transform = Matrix.i()
+		expect(viewport.viewToScene({x: 4, y: 6})).toMatchObject({x: 4, y: 6})
+	})
+
+	test('manual assignment cancels pending fits even when the matrix is unchanged', async () => {
+		let view = createTarget({width: 100, height: 50, fitContent: true})
+		let scene = new PaintScene(view)
+		scene.mount(new Rect(10, 5))
+		view.fitToContent()
+		view.viewport.transform = Matrix.i()
+		await scene.untilRendered()
+
+		expect(view.fitContent).toBe(false)
+		expect(view.viewport.transform.isI()).toBe(true)
+		scene.dispose()
+	})
+
+	test('view disposal releases both renderers and suspended navigation listeners', () => {
+		let renderer = createTarget()
+		let scene = new PaintScene(renderer)
+		let view = new PaintView(renderer)
+		let overlay = view.overlay.renderer
+		expect(PaintView.of(overlay)).toBe(view)
+
+		view.enabled = false
+		expect(scene.root.hasListenerType('wheel')).toBe(false)
+		view.enabled = true
+		expect(scene.root.hasListenerType('wheel')).toBe(true)
+
+		view.dispose()
+		expect(PaintView.of(renderer)).toBeUndefined()
+		expect(PaintView.of(overlay)).toBeUndefined()
+		expect(scene.root.hasListenerType('wheel')).toBe(false)
+		scene.dispose()
+	})
+
 	test('managed dimensions, background and culling coalesce without touching a peer', async () => {
 		let main = createTarget()
 		let view = createTarget()

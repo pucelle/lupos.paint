@@ -1,6 +1,6 @@
 import {Matrix} from 'ff-kit'
 import {
-	CanvasRenderer, PaintGestureEvents, ClipPath, CurvePathGroup, Image as PaintImage, Line, PaintGroup, PaintScene, Path, Rect, SVGRenderer, Text,
+	CanvasRenderer, PaintGestureEvents, ClipPath, CurvePathGroup, Image as PaintImage, Line, PaintComponent, PaintGroup, PaintScene, Path, Rect, Stack, SVGRenderer, Text,
 } from 'lupos.paint'
 
 
@@ -139,6 +139,27 @@ async function testInteraction() {
 	compound.fillRule = 'evenodd'
 	compound.transform = Matrix.i().translate(40, 20)
 	scene.root.append(base, group, line, compound)
+	await scene.untilRendered()
+
+	// The two hosts have independent CSS scales and only the SVG has a viewBox.
+	for (let view of views) {
+		let scale = view === svg ? 2 : 0.75
+		let top = view === svg ? 0 : 130
+		view.viewport.transform = new Matrix(0, 2, -3, 0, 30, 10)
+		let point = view.sceneToClient({x: 5, y: 4})
+		let offset = view.sceneToClientTransform.transformVector({x: 5, y: 4})
+		let bounds = view.sceneToClientTransform.transformBox({x: 0, y: 0, width: 5, height: 4})
+		check(point.x === 18 * scale && point.y === top + 20 * scale, 'scene position ' + view.el.localName)
+		check(offset.x === -12 * scale && offset.y === 10 * scale, 'client vector')
+		check(bounds.width === 12 * scale && bounds.height === 10 * scale, 'rotated box')
+		let local = view.clientToScene(point)
+		check(Math.abs(local.x - 5) < 1e-8 && Math.abs(local.y - 4) < 1e-8, 'client inverse')
+		let vector = view.viewport.viewToSceneTransform.transformVector({x: -12, y: 10})
+		check(vector.x === 5 && vector.y === 4, 'viewport vector')
+		view.viewport.transform = Matrix.zero()
+		check(view.clientToScene(point) === null, 'collapsed camera')
+		view.viewport.transform = Matrix.i()
+	}
 	await scene.untilRendered()
 
 	/** Query both backends without dispatching events. */
@@ -285,4 +306,147 @@ async function testInteraction() {
 }
 
 
+/** Exercise retained native geometry and Canvas paths across allocation changes. */
+async function testLayoutFill() {
+	let options = {width: 120, height: 60, interactable: true}
+	let svg = new SVGRenderer(undefined, options)
+	let canvas = new CanvasRenderer(undefined, {...options, pixelRatio: 1})
+	let scene = new PaintScene(svg, canvas)
+	let stack = new Stack()
+	let back = new Rect(100, 50, 'blue')
+	let body = new Rect(30, 20, 'red')
+	back.layout = {fill: true}
+	stack.padding = 5
+	stack.append(back, body)
+	svg.el.style.cssText = 'position:fixed;left:0;top:0;z-index:100'
+	canvas.el.style.cssText = 'position:fixed;left:0;top:80px;z-index:100'
+	document.body.append(svg.el, canvas.el)
+	scene.mount(stack)
+	await scene.untilRendered()
+	let context = canvas.el.getContext('2d')
+
+	/** Compare actual pixels with native and geometry-based picking. */
+	function verify(width) {
+		let edge = width - 2
+		let rect = svg.el.querySelector('rect[fill="blue"]')
+		check(rect && Number(rect.getAttribute('width')) === width, 'SVG allocated width ' + width)
+		check(context.getImageData(edge, 10, 1, 1).data[2] === 255, 'Canvas background ' + width)
+		check(context.getImageData(10, 10, 1, 1).data[0] === 255, 'Canvas content')
+		check(!context.getImageData(width + 2, 10, 1, 1).data[3], 'previous fill cleared')
+		for (let view of [svg, canvas]) {
+			check(view.hitTest({x: edge, y: 10}) === back, 'fill hit ' + width)
+			check(view.hitTest({x: 10, y: 10}) === body, 'content above fill')
+			check(!view.hitTest({x: width + 2, y: 10}), 'no stale hit ' + width)
+		}
+	}
+
+	verify(40)
+	body.width = 70
+	await scene.untilRendered()
+	verify(80)
+	body.width = 20
+	await scene.untilRendered()
+	verify(30)
+	scene.dispose()
+	svg.remove()
+	canvas.remove()
+}
+
+
+/** Both native SVG geometry and retained Canvas pixels must use the latest endpoints. */
+async function testGeometryObservation() {
+	let options = {width: 120, height: 60}
+	let svg = new SVGRenderer(undefined, options)
+	let canvas = new CanvasRenderer(undefined, {...options, pixelRatio: 1})
+	let scene = new PaintScene(svg, canvas)
+	let a = new Rect(10, 10)
+	let b = new Rect(10, 10)
+	let line = new Line()
+	line.strokeWidth = 4
+
+	/** Reuse the same line across observable coordinate changes. */
+	class Link extends PaintComponent {
+		render() {
+			let start = a.getBoxRelativeTo(this)
+			let end = b.getBoxRelativeTo(this)
+			if (!start || !end) {
+				return null
+			}
+
+			line.x1 = start.x + start.width
+			line.y1 = start.y + 5
+			line.x2 = end.x
+			line.y2 = end.y + 5
+			return line
+		}
+	}
+
+	document.body.append(svg.el, canvas.el)
+	let context = canvas.el.getContext('2d')
+	let link = new Link()
+	scene.root.append(a, b, link)
+	for (let y of [5, 35]) {
+		a.transform = Matrix.i().translate(10, y)
+		b.transform = Matrix.i().translate(90, y)
+		await scene.untilRendered()
+		let path = svg.el.querySelector('path')
+		check(path && path.getBBox().y === y + 5, 'SVG connector placement')
+		check(context.getImageData(55, y + 5, 1, 1).data[3] === 255, 'Canvas connector placement')
+		check(!context.getImageData(55, 45 - y, 1, 1).data[3], 'Canvas stale connector')
+	}
+	scene.dispose()
+	svg.remove()
+	canvas.remove()
+}
+
+
+/** Reordering changes picking priority without changing the union of the two shapes. */
+async function testBlockOrder() {
+	let options = {width: 120, height: 60, interactable: true}
+	let canvas = new CanvasRenderer(undefined, {...options, pixelRatio: 1})
+	let svg = new SVGRenderer(undefined, options)
+	let scene = new PaintScene(canvas, svg)
+	let group = new PaintGroup()
+	let back = new Rect(12, 10, 'blue')
+	let front = new Rect(12, 10, 'red')
+	let nodes = Array.from({length: 320}, (_, index) => {
+		let rect = new Rect(2, 3)
+		rect.transform = Matrix.i().translate(200 + index, 0)
+		return rect
+	})
+	nodes[31] = back
+	nodes[32] = front
+	group.append(...nodes)
+	canvas.el.style.cssText = 'position:fixed;left:0;top:80px;z-index:100'
+	svg.el.style.cssText = 'position:fixed;left:0;top:0;z-index:100'
+	document.body.append(canvas.el, svg.el)
+	scene.mount(group)
+
+	/** Check actual paint order and both hit-testing paths. */
+	async function verify(expected, channel) {
+		await scene.untilRendered()
+		let pixel = canvas.el.getContext('2d').getImageData(5, 5, 1, 1).data
+		check(pixel[channel] === 255, 'Canvas block paint order')
+		for (let view of [canvas, svg]) {
+			check(view.hitTest({x: 5, y: 5}) === expected, 'block hit order ' + view.constructor.name)
+		}
+	}
+
+	await verify(front, 0)
+	group.insertBefore(front, back)
+	await verify(back, 2)
+	back.transform = Matrix.i().translate(52, 10)
+	await verify(front, 0)
+	for (let view of [canvas, svg]) {
+		check(view.hitTest({x: 56, y: 14}) === back, 'moved across block range')
+	}
+	scene.dispose()
+	canvas.remove()
+	svg.remove()
+}
+
+
+await testBlockOrder()
+await testGeometryObservation()
+await testLayoutFill()
 await testInteraction()

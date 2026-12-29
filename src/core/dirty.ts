@@ -34,3 +34,17 @@ export enum PaintDirty {
 	/** A newly mounted node or a renderer's first view of the scene. */
 	All = Structure | Geometry | Style | Transform | Opacity | Layout | Visibility | RenderGeometry | Interaction,
 }
+
+
+/** 
+ * Only these changes are inherited by an entire subtree.
+ * Which's parent change affect all the children,
+ * Such that it needs re-paint.
+ */
+export const INHERITED = PaintDirty.Transform | PaintDirty.Opacity | PaintDirty.Visibility
+
+/** 
+ * Inputs that can affect natural bounds and placement.
+ * Such that it needs re-layout.
+ */
+export const MEASUREMENT_INPUTS = PaintDirty.Structure | PaintDirty.Geometry | PaintDirty.Layout
