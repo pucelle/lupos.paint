@@ -3,10 +3,10 @@ import type {PaintElement} from './nodes/element'
 import {NotificationKey} from './notification-keys'
 
 
-/** The first observed output on an element in this batch. */
+/** Represents the initial value of the first geometry property tracked in a batch. */
 interface PreviousValue {
 
-	/** Getter name used to compare the final value. */
+	/** The key used to read the property's final value. */
 	key: NotificationKey
 
 	/** Snapshot from the first write in the batch. */
@@ -14,11 +14,11 @@ interface PreviousValue {
 }
 
 
-/** Promote the first snapshot to a map only when another output joins. */
+/** Represents the initial value of one geometry property or a map of values for several properties. */
 type PendingChange = PreviousValue | Map<NotificationKey, unknown>
 
 
-/** A single key avoids a list allocation for the common case. */
+/** Represents a changed geometry key or a list when multiple properties change. */
 type ChangedKeys = NotificationKey | NotificationKey[]
 
 
@@ -82,7 +82,7 @@ export class PaintGeometryChanges {
 		if (changes) {
 			this.pending.delete(element)
 
-			// Reading pending geometry must not subscribe the effect that removed this element.
+			// Reading pending geometry here must not subscribe the effect that removed the element.
 			runUntracked(() => this.notify(element, changes))
 		}
 	}
@@ -104,7 +104,7 @@ export class PaintGeometryChanges {
 		}
 	}
 
-	/** Notify each element once with the outputs that changed during this batch. */
+	/** Notifies the element once for all geometry properties that changed during the batch. */
 	private notify(element: PaintElement, changes: PendingChange) {
 		let keys = changedKeys(element, changes)
 		if (keys === null) {
@@ -130,7 +130,7 @@ export class PaintGeometryChanges {
 }
 
 
-/** Compare final geometry and allocate a list only for a second changed key. */
+/** Returns the keys whose final values differ from their initial values, or `null` if none changed. */
 function changedKeys(element: PaintElement, changes: PendingChange): ChangedKeys | null {
 	if (!(changes instanceof Map)) {
 		return changed(element, changes.key, changes.previous) ? changes.key : null
@@ -161,7 +161,7 @@ function changedKeys(element: PaintElement, changes: PendingChange): ChangedKeys
 /** A speculative value may have returned to its original geometry. */
 function changed(element: PaintElement, key: NotificationKey, previous: unknown) {
 
-	// Keep the frequent world transform read fast after mixed property lookups.
+	// Reading `worldTransform` directly avoids a dynamic lookup on the most frequent path.
 	let value = key === NotificationKey.WorldTransform
 		? element.worldTransform
 		: element[key as keyof PaintElement] as any

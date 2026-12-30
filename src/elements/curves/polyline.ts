@@ -1,5 +1,5 @@
 import {PaintElementType} from '../../core/paint-types'
-import {Coord, Point} from 'ff-kit'
+import {Box, Coord, Point} from 'ff-kit'
 import {CurvePath} from '../../geometry'
 import type {PaintSource} from '../shapes/shape'
 import {GeneratedPath} from './generated-path'
@@ -22,6 +22,7 @@ export abstract class PointPath extends GeneratedPath {
 
 	/** Vertices in local coordinates. Equal replacements preserve the cached path. */
 	get points(): readonly Readonly<Coord>[] {
+		this.trackGeometry()
 		return this.vertices
 	}
 
@@ -35,9 +36,37 @@ export abstract class PointPath extends GeneratedPath {
 		this.invalidateSource()
 	}
 
+	/** Scan vertices without allocating segments or spreading large chains into function arguments. */
+	protected override measure() {
+		if (!this.canMeasureSource) {
+			return super.measure()
+		}
+		
+		if (!this.hasSegments) {
+			return null
+		}
+
+		let left = Infinity, top = Infinity
+		let right = -Infinity, bottom = -Infinity
+
+		for (let {x, y} of this.vertices) {
+			left = Math.min(left, x)
+			top = Math.min(top, y)
+			right = Math.max(right, x)
+			bottom = Math.max(bottom, y)
+		}
+
+		return new Box(left, top, right - left, bottom - top)
+	}
+
+	/** A closed chain needs a third vertex to form a polygon. */
+	private get hasSegments() {
+		return this.vertices.length >= (this.closed ? 3 : 2)
+	}
+
 	/** The geometry layer handles explicit and implicit closing edges. */
 	protected override createSource() {
-		if (this.vertices.length < (this.closed ? 3 : 2)) {
+		if (!this.hasSegments) {
 			return new CurvePath()
 		}
 

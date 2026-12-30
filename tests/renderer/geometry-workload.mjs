@@ -1,6 +1,6 @@
 import {Box, Matrix} from 'ff-kit'
 import {UpdateQueue} from 'lupos'
-import {CanvasRenderer, SVGRenderer, CubicBezier, Line, PaintComponent, PaintElement, PaintGroup, PaintNode, PaintScene, PaintSlotRange, PaintTemplateSlot, Rect} from 'lupos.paint'
+import {CanvasRenderer, SVGRenderer, CubicBezier, Line, PaintComponent, PaintElement, PaintGroup, PaintNode, PaintScene, PaintProjectionRange, PaintTemplateSlot, Rect} from 'lupos.paint'
 
 
 /** Keep timing and instrumentation separate to avoid distorting optimized methods. */
@@ -391,7 +391,7 @@ export async function countWork(counts, views = false) {
 	wrap(Matrix.prototype, 'preMultiplySelf', 'preMultiply')
 	wrap(PaintTemplateSlot.prototype, 'resolve', 'resolve')
 	wrap(PaintTemplateSlot.prototype, 'release', 'release')
-	wrap(PaintSlotRange.prototype, 'replace', 'replace')
+	wrap(PaintProjectionRange.prototype, 'replace', 'replace')
 
 	let scene = new PaintScene()
 	let geometry = Object.getPrototypeOf(scene.$updater.geometry)

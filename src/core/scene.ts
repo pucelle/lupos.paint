@@ -1,4 +1,3 @@
-import {removePaintNode} from '../template/removal'
 import {PaintSceneTransitions} from './scene-transitions'
 import type {PaintElement} from './nodes/element'
 import {PaintGroup} from './nodes/group'
@@ -30,7 +29,7 @@ export class PaintScene {
 	constructor(renderer: PaintRenderer | readonly PaintRenderer[] | null = null, ...others: PaintRenderer[]) {
 		let targets = renderer === null ? [] : 'render' in renderer ? [renderer] : renderer
 		this.$updater = new PaintSceneUpdater(this)
-		this.root.$connect(this)
+		this.root.$attach(this)
 
 		try {
 			for (let target of [...targets, ...others]) {
@@ -174,16 +173,6 @@ export class PaintScene {
 		node.remove()
 	}
 
-	/** Play eligible leave bindings and wait for the final scene presentation. */
-	async removeWithTransition(node: PaintNode) {
-		if (node.scene !== this || node === this.root) {
-			throw new Error('The node must be mounted below this scene root.')
-		}
-
-		await removePaintNode(node)
-		await this.untilRendered()
-	}
-
 	/** Reject attempts to revive a disposed scene. */
 	private ensureLive() {
 		if (this.closed) {
@@ -205,7 +194,7 @@ export class PaintScene {
 		this.closed = true
 		this.transitions.enabled = false
 		this.root.replaceChildren([])
-		this.root.$disconnect()
+		this.root.$detach()
 		this.$updater.dispose()
 		this.clearRenderers(null)
 	}

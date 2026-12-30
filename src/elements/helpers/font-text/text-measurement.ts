@@ -1,3 +1,4 @@
+import {PairKeysMap, SetMap} from 'ff-kit'
 import {graphemes, TextFont, TextMeasurer} from './font-measurement'
 
 
@@ -78,7 +79,7 @@ export interface MeasuredRun extends TextFont, InlinePaint {
 
 
 /** A complete line in block-local coordinates. */
-export interface TextLine {
+interface TextLine {
 
 	/** Text after wrapping and ellipsis. */
 	text: string
@@ -100,11 +101,22 @@ export interface TextLine {
 }
 
 
+/** Represents the dimensions shared by occurrences of a token with different positions or paint. */
+type TokenMetrics = Pick<MeasuredRun, 'width' | 'ascent' | 'descent'>
+
+
+/** The minimum length at which a single text run uses the token cache. */
+const MIN_CACHE_LENGTH = 12
+
+
 /** Shared line breaking, measurement and baseline alignment for plain and styled text. */
 export class TextMeasurement {
 
 	/** Current block constraints. */
 	private options: TextLayoutOptions
+
+	/** Whether the text has one authored run, even if it wraps onto multiple lines. */
+	private readonly singleRun: boolean
 
 	/** Effective constraints can be tighter than the authored dimensions. */
 	private widthLimit: number
@@ -137,6 +149,7 @@ export class TextMeasurement {
 	) {
 		this.lineLimit = maxLines
 		this.options = options
+		this.singleRun = runs.length === 1
 		this.widthLimit = Math.max(0, width)
 		this.heightLimit = Math.max(0, height)
 		this.layout(runs)
@@ -150,14 +163,31 @@ export class TextMeasurement {
 
 	/** Widest single character under the same fallback wrapping rules as the line breaker. */
 	getMinWidth() {
+		let seen = new SetMap<string, string>()
 		let width = 0
+
 		for (let line of this.lines) {
 			for (let run of line.runs) {
-				let characters = new Set(graphemes(run.text))
-				for (let char of characters) {
-					let advance = char === run.text ? run.width : this.options.measurer(char, run).width
-					width = Math.max(width, advance)
+				if (run.text.length === 1) {
+					width = Math.max(width, run.width)
+					continue
 				}
+
+				let key = this.singleRun ? '' : fontKey(run)
+				if (seen.has(key, run.text)) {
+					continue
+				}
+
+				// Cache whole tokens as well so repeated words can skip grapheme segmentation.
+				for (let char of graphemes(run.text)) {
+					if (!seen.has(key, char)) {
+						let advance = char === run.text ? run.width : this.options.measurer(char, run).width
+						width = Math.max(width, advance)
+						seen.add(key, char)
+					}
+				}
+
+				seen.add(key, run.text)
 			}
 		}
 
@@ -166,9 +196,26 @@ export class TextMeasurement {
 
 	/** Wrap whole words first, retaining explicit line breaks across run boundaries. */
 	private layout(runs: readonly TextRun[]) {
+		let fonts = this.singleRun ? undefined : new PairKeysMap<string, string, TokenMetrics>()
 		let hasText = false
+
 		for (let run of runs) {
 			let font = this.resolveFont(run)
+			let tokens: Map<string, TokenMetrics> | undefined
+
+			if (fonts) {
+				let key = fontKey(font)
+				tokens = fonts.getOf(key)
+
+				if (!tokens) {
+					tokens = new Map()
+					fonts.setSecond(key, tokens)
+				}
+			}
+			else if (run.text.length >= MIN_CACHE_LENGTH) {
+				tokens = new Map()
+			}
+
 			for (let match of run.text.matchAll(/\r\n|[\r\n]|[^\S\r\n]+|[^\s]+/gu)) {
 				hasText = true
 				let token = match[0]
@@ -176,7 +223,7 @@ export class TextMeasurement {
 					this.commit()
 				}
 				else {
-					this.wrap(token, font)
+					this.wrap(token, font, tokens)
 				}
 
 				if (this.truncated) {
@@ -208,9 +255,10 @@ export class TextMeasurement {
 	}
 
 	/** Avoid splitting words unless one exceeds the whole available width. */
-	private wrap(token: string, font: TextFont & InlinePaint) {
-		let block = this.measure(token, font)
+	private wrap(token: string, font: TextFont & InlinePaint, tokens?: Map<string, TokenMetrics>) {
+		let block = this.measure(token, font, tokens)
 		let limit = this.widthLimit
+
 		if (this.line.length && this.width + font.letterSpacing + block.width > limit) {
 			if (/^\s+$/.test(token)) {
 				return
@@ -233,10 +281,12 @@ export class TextMeasurement {
 		}
 		else {
 			for (let char of graphemes(token)) {
-				let part = this.measure(char, font)
+				let part = this.measure(char, font, tokens)
+
 				if (this.line.length && this.width + font.letterSpacing + part.width > limit) {
 					this.commit()
 				}
+
 				if (this.truncated) {
 					return
 				}
@@ -246,15 +296,21 @@ export class TextMeasurement {
 		}
 	}
 
-	/** Include half the leading above and below each run. */
-	private measure(text: string, font: TextFont & InlinePaint): MeasuredRun {
+	/** Measures a run, reusing token dimensions when wrapping text. */
+	private measure(text: string, font: TextFont & InlinePaint, tokens?: Map<string, TokenMetrics>): MeasuredRun {
+		let cached = tokens?.get(text)
+		if (cached) {
+			let {width, ascent, descent} = cached
+			return {...font, text, x: 0, width, ascent, descent}
+		}
+
 		let metrics = this.options.measurer(text, font)
 		let ascent = metrics.ascent ?? font.fontSize * 0.8
 		let descent = metrics.descent ?? font.fontSize * 0.2
 		let leading = (font.fontSize * font.lineHeight - ascent - descent) / 2
-		let gaps = font.letterSpacing ? Math.max(0, graphemes(text).length - 1) : 0
+		let gaps = font.letterSpacing && text.length > 1 ? graphemes(text).length - 1 : 0
 
-		return {
+		let run = {
 			...font,
 			text,
 			x: 0,
@@ -262,6 +318,9 @@ export class TextMeasurement {
 			ascent: ascent + leading,
 			descent: descent + leading,
 		}
+		tokens?.set(text, run)
+		
+		return run
 	}
 
 	/** Position the run after the preceding advance. */
@@ -369,4 +428,11 @@ export class TextMeasurement {
 	get blockWidth() {
 		return this.width
 	}
+}
+
+
+/** Returns a cache key for all font properties available to a custom measurer. */
+function fontKey(font: TextFont) {
+	let {fontStyle, fontWeight, fontSize, lineHeight, letterSpacing, fontFamily} = font
+	return `${fontStyle}:${fontWeight}:${fontSize}:${lineHeight}:${letterSpacing}:${fontFamily}`
 }

@@ -65,7 +65,7 @@ describe('Paint content ranges', () => {
 		expect(row.children).toEqual([start, a, b, c, end])
 		expect(row.layoutBox?.width).toBe(57)
 
-		let detach = vi.spyOn(a, '$disconnect')
+		let detach = vi.spyOn(a, '$detach')
 		view.left = [b, a]
 		await scene.untilRendered()
 		expect(row.children).toEqual([start, b, a, c, end])
@@ -74,8 +74,8 @@ describe('Paint content ranges', () => {
 		view.left = undefined
 		await scene.untilRendered()
 		expect(row.children).toEqual([start, c, end])
-		expect(c.connected).toBe(true)
-		expect(a.connected).toBe(false)
+		expect(c.attached).toBe(true)
+		expect(a.attached).toBe(false)
 		scene.dispose()
 	})
 
@@ -99,7 +99,7 @@ describe('Paint content ranges', () => {
 		view.show = false
 		await scene.untilRendered()
 		expect(view.children).toEqual([tail, name, number])
-		expect(first.connected).toBe(false)
+		expect(first.attached).toBe(false)
 		view.show = true
 		await scene.untilRendered()
 		expect(view.children[0]).not.toBe(first)

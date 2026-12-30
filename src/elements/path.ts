@@ -31,6 +31,7 @@ export class Path extends Shape {
 
 	/** Replace the source or call invalidateGeometry after editing it in place. */
 	get path() {
+		this.trackGeometry()
 		return this.source
 	}
 
@@ -43,6 +44,7 @@ export class Path extends Shape {
 
 	/** Partial extraction precedes smoothing and variable-width stroking. */
 	get reshape(): Readonly<PathReshapeOptions> | null {
+		this.trackGeometry()
 		return this.options
 	}
 

@@ -7,7 +7,7 @@ export class CanvasSurface {
 	/** Native drawing target. */
 	readonly el: HTMLCanvasElement
 
-	/** Rendering state is scoped by save and restore for every drawing operation. */
+	/** The canvas context whose drawing state is scoped to each frame and isolated effect. */
 	readonly context: CanvasRenderingContext2D
 
 	/** Integer origin of an isolated subtree. */
@@ -29,6 +29,7 @@ export class CanvasSurface {
 		if (this.el.width !== width) {
 			this.el.width = width
 		}
+		
 		if (this.el.height !== height) {
 			this.el.height = height
 		}

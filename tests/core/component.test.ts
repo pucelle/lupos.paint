@@ -1,5 +1,5 @@
 import './setup'
-import {computed, hasSubscribers, UpdateQueue, watch} from 'lupos'
+import {computed, hasSubscribers, PartCallbackParameterMask, UpdateQueue, watch} from 'lupos'
 import {describe, expect, test, vi} from 'vitest'
 import {MemoryRenderer, PaintComment, PaintComponent, PaintGroup, PaintScene, Rect} from '../../out/index.js'
 
@@ -18,6 +18,11 @@ class Bar extends PaintComponent {
 
 	/** Stable child kept across renders. */
 	readonly rect = new Rect(0, 3)
+
+	/** The retained content slot used to check lifecycle state. */
+	get slot() {
+		return this.$contentSlot!
+	}
 
 	/** Record completed updates outside the render tracker. */
 	readonly updated = vi.fn()
@@ -77,7 +82,7 @@ describe('PaintComponent compiled by luc', () => {
 		let updated = vi.fn()
 		let ordinary = vi.fn()
 
-		/** Register a fresh update callback on every connection. */
+		/** Represents a component that requests a new update callback on every connection. */
 		class Tracked extends Bar {
 			override onConnected() {
 				this.whenUpdated(updated)
@@ -134,7 +139,7 @@ describe('PaintComponent compiled by luc', () => {
 				trace.push('ready')
 			}
 
-			/** Record the hook before the component leaves the scene. */
+			/** Called before disconnection. Records the hook's position in the removal sequence. */
 			override onWillDisconnect() {
 				trace.push('disconnect')
 			}
@@ -159,6 +164,53 @@ describe('PaintComponent compiled by luc', () => {
 		await scene.untilRendered()
 		await bar.untilUpdated()
 		expect(trace).toEqual(['disconnect', 'queued', 'updated', 'updated event'])
+		scene.dispose()
+	})
+
+	test('a remount replaces an uncommitted slot parameter, including with zero', async () => {
+		let scene = new PaintScene()
+		let view = new Bar()
+		scene.mount(view)
+		await scene.untilRendered()
+
+		let connect = vi.spyOn(view.slot, 'afterConnectCallback')
+		view.beforeDisconnectCallback(0)
+		view.afterConnectCallback(PartCallbackParameterMask.MoveImmediately)
+		view.beforeDisconnectCallback(0)
+		view.afterConnectCallback(0)
+		await scene.untilRendered()
+		expect(connect).toHaveBeenCalledExactlyOnceWith(0)
+		view.willUpdate()
+		await scene.untilRendered()
+		expect(connect).toHaveBeenCalledOnce()
+		scene.dispose()
+	})
+
+	test('finishing an earlier leave cannot end a later disconnection', async () => {
+		let scene = new PaintScene()
+		let view = new Bar()
+		scene.mount(view)
+		await scene.untilRendered()
+
+		let first = Promise.withResolvers<void>()
+		let second = Promise.withResolvers<void>()
+		vi.spyOn(view.slot, 'beforeDisconnectCallback')
+			.mockReturnValueOnce(first.promise)
+			.mockReturnValueOnce(second.promise)
+
+		let oldLeave = view.beforeDisconnectCallback(0)
+		view.afterConnectCallback(0)
+		expect(view.disconnecting).toBe(false)
+		await scene.untilRendered()
+
+		let newLeave = view.beforeDisconnectCallback(0)
+		first.resolve()
+		await oldLeave
+		expect(view.disconnecting).toBe(true)
+
+		second.resolve()
+		await newLeave
+		expect(view.disconnecting).toBe(false)
 		scene.dispose()
 	})
 
@@ -210,7 +262,7 @@ describe('PaintComponent compiled by luc', () => {
 		host.mode = 3
 		await scene.untilRendered()
 		expect(host.childNodes).toEqual([])
-		expect(anchor.connected).toBe(false)
+		expect(anchor.attached).toBe(false)
 		expect(renderer.items).toEqual([])
 		scene.dispose()
 	})
@@ -397,7 +449,7 @@ describe('PaintComponent compiled by luc', () => {
 		child.value = 20
 		b.remove()
 		await scene.untilRendered()
-		expect(child.connected).toBe(false)
+		expect(child.attached).toBe(false)
 		expect(child.hasListener('will-disconnect', disconnected)).toBe(true)
 		expect(child.updated).toHaveBeenCalledTimes(1)
 
@@ -425,7 +477,7 @@ describe('PaintComponent compiled by luc', () => {
 		child.remove()
 		await scene.untilRendered()
 		expect(scene.root.children).toEqual([sibling])
-		expect(child.connected).toBe(false)
+		expect(child.attached).toBe(false)
 		scene.dispose()
 	})
 
@@ -479,7 +531,7 @@ describe('PaintComponent compiled by luc', () => {
 		await scene.untilRendered()
 		expect(a.updated).toHaveBeenCalledTimes(2)
 		expect(renderer.frames).toHaveLength(3)
-		expect(a.connected).toBe(false)
+		expect(a.attached).toBe(false)
 		expect(renderer.items).toEqual([])
 		scene.dispose()
 	})

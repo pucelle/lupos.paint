@@ -233,7 +233,7 @@ describe('PaintNode and PaintScene', () => {
 		scene.dispose()
 		scene.dispose()
 		await settled
-		expect(a.connected).toBe(false)
+		expect(a.attached).toBe(false)
 		expect(second.items).toEqual([])
 		expect(() => scene.mount(a)).toThrow()
 	})

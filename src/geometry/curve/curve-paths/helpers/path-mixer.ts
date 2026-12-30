@@ -1,92 +1,84 @@
-import {CurvePath} from '..'
-import {CubicBezierCurve} from '../../curves'
+import type {CurvePath} from '../curve-path'
+import type {CubicBezierCurve} from '../../curves'
 
 
-/** 
- * Mix two curve paths to generate a new curve path.
- * It only transitions matched point pair simply.
- * For a more complex mixing,
- * should generate a dominate transform matrix by least square method.
+/** Pairs corresponding cubic segments so each animation frame can interpolate their control points. */
+export function pairCurves(from: CurvePath, to: CurvePath) {
+	if (from.closed !== to.closed) {
+		throw new Error('Both paths must be open or both closed.')
+	}
+
+	let left = from.curves.flatMap(curve => curve.toCubicBezierCurves())
+	let right = to.curves.flatMap(curve => curve.toCubicBezierCurves())
+	if (!left.length || !right.length) {
+		throw new Error('Path mixing requires drawable segments.')
+	}
+
+	if (left.length === right.length) {
+		return {left, right}
+	}
+
+	let leftBounds = boundaries(left)
+	let rightBounds = boundaries(right)
+	let cuts = [...new Set([...leftBounds, ...rightBounds])].sort((a, b) => a - b)
+
+	return {
+		left: split(left, leftBounds, cuts),
+		right: split(right, rightBounds, cuts),
+	}
+}
+
+
+/**
+ * Returns segment boundaries as fractions of the total length.
+ * A stationary path uses equal intervals.
  */
-export class CurvePathMixer {
+function boundaries(curves: CubicBezierCurve[]) {
+	let lengths = [0]
+	let total = 0
 
-	private fromPath: CurvePath
-	private toPath: CurvePath
-	private fromCubicBezierCurves!: CubicBezierCurve[]
-	private toCubicBezierCurves!: CubicBezierCurve[]
-
-	constructor(fromPath: CurvePath, toPath: CurvePath) {
-		if (fromPath.closed !== toPath.closed) {
-			throw new Error(`Two paths to transition must both be closed or not closed!`)
+	for (let curve of curves) {
+		if (!isStationary(curve)) {
+			total += curve.getLength()
 		}
 
-		this.fromPath = fromPath
-		this.toPath = toPath
-
-		this.initCubicCurvePairs()
+		lengths.push(total)
 	}
 
-	private initCubicCurvePairs() {
-		let fromPath = this.fromPath.toCubicBezierCurvePath()
-		let toPath = this.toPath.toCubicBezierCurvePath()
+	return lengths.map((length, index) => total ? length / total : index / curves.length)
+}
 
-		// Same length.
-		if (fromPath.curves.length === toPath.curves.length) {
-			this.fromCubicBezierCurves = fromPath.curves as CubicBezierCurve[]
-			this.toCubicBezierCurves = toPath.curves as CubicBezierCurve[]
+
+/**
+ * Returns whether all control points and endpoints coincide,
+ * avoiding rounding errors from sampling.
+ */
+function isStationary(curve: CubicBezierCurve) {
+	let point = curve.startPoint
+	return point.equals(curve.endPoint)
+		&& point.equals(curve.controlPoint1)
+		&& point.equals(curve.controlPoint2)
+}
+
+
+/** Splits cubic curves at shared distance boundaries using each curve's local parameters. */
+function split(curves: CubicBezierCurve[], bounds: number[], cuts: number[]) {
+	let pieces: CubicBezierCurve[] = []
+	let index = 0
+	let start = 0
+
+	for (let i = 1; i < cuts.length; i++) {
+		while (bounds[index + 1] <= cuts[i - 1]) {
+			index++
+			start = 0
 		}
 
-		// Do curve cutting.
-		else {
-			this.bundledCuttingToInitCurvePairs(fromPath, toPath)
-		}
+		let curve = curves[index]
+		let distance = (cuts[i] - bounds[index]) / (bounds[index + 1] - bounds[index])
+		let end = distance === 1 || isStationary(curve) ? distance : curve.mapU2T(distance)
+		pieces.push(curve.partOf(start, end))
+		start = end
 	}
 
-	/** 
-	 * Bundle two paths, align start and end edge points,
-	 * cut at each curve join point.
-	 */
-	private bundledCuttingToInitCurvePairs(fromPath: CurvePath, toPath: CurvePath) {
-		let lengths1 = fromPath.getLengths()
-		let length1 = fromPath.getLength()
-		let t1s = lengths1.map(l => l / length1)
-
-		let lengths2 = toPath.getLengths()
-		let length2 = toPath.getLength()
-		let t2s = lengths2.map(l => l / length2)
-
-		let ts = [...t1s, ...t2s].sort()
-		let curves1: CubicBezierCurve[] = []
-		let curves2: CubicBezierCurve[] = []
-
-		for (let i = 1; i < ts.length; i++) {
-			let prevT = ts[i - 1]
-			let currT = ts[i]
-
-			if (currT === prevT) {
-				continue
-			}
-
-			let piece1 = this.fromPath.partOf(prevT, currT)
-			let piece2 = this.fromPath.partOf(prevT, currT)
-
-			curves1.push(piece1.curves[0] as CubicBezierCurve)
-			curves2.push(piece2.curves[0] as CubicBezierCurve)
-		}
-
-		this.fromCubicBezierCurves = curves1
-		this.toCubicBezierCurves = curves2
-	}
-
-	/** Generate a mixed curve path. */
-	mix(rate: number): CurvePath {
-		let curves: CubicBezierCurve[] = []
-
-		for (let i = 0; i < this.fromCubicBezierCurves.length; i++) {
-			let curve = this.fromCubicBezierCurves[i].mix(this.toCubicBezierCurves[i], rate)
-			curves.push(curve)
-		}
-
-		return CurvePath.fromCurves(curves, this.fromPath.closed)!
-	}
+	return pieces
 }

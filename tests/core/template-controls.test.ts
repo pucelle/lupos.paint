@@ -182,7 +182,7 @@ describe('Paint template controls', () => {
 
 		view.first = false
 		await scene.untilRendered()
-		expect(entry.connected).toBe(false)
+		expect(entry.attached).toBe(false)
 		expect(view.children).toHaveLength(2)
 		expect((view.children[0] as Text).text).toBe('changed')
 		view.second = false
@@ -217,7 +217,7 @@ describe('Paint template controls', () => {
 		expect(row.children[2] === a && row.children[3] === one).toBe(true)
 		expect(a.state).toBe(8)
 		expect(c.label).toBe('new C')
-		expect(b.connected).toBe(false)
+		expect(b.attached).toBe(false)
 		expect(a.attachments).toBe(1)
 		expect(c.attachments).toBe(1)
 		expect(row.children.at(-1)).toBe(tail)
@@ -225,7 +225,7 @@ describe('Paint template controls', () => {
 		view.visibleList = false
 		await scene.untilRendered()
 		expect(row.children).toEqual([tail])
-		expect(a.connected).toBe(false)
+		expect(a.attached).toBe(false)
 		let frames = renderer.frames.length
 		view.items[1].name = 'hidden'
 		await scene.untilRendered()
@@ -243,6 +243,32 @@ describe('Paint template controls', () => {
 		scene.dispose()
 	})
 
+	test('a loop tracks only its part connection while its marker stays attached', async () => {
+		let scene = new PaintScene()
+		let block = new PaintForBlock<number>(null)
+		let render = vi.fn((value: number) => value)
+		block.setData([1], render)
+		scene.mount(block.marker)
+		await scene.untilRendered()
+		expect(render).not.toHaveBeenCalled()
+
+		block.afterConnectCallback(0)
+		await scene.untilRendered()
+		expect(render).toHaveBeenCalledOnce()
+		block.updateData([2])
+		block.beforeDisconnectCallback(0)
+		await scene.untilRendered()
+		expect(block.marker.attached).toBe(true)
+		expect(render).toHaveBeenCalledOnce()
+
+		block.afterConnectCallback(0)
+		await scene.untilRendered()
+		expect((scene.root.firstChild as Text).text).toBe('2')
+		block.beforeDisconnectCallback(0)
+		block.dispose()
+		scene.dispose()
+	})
+
 	test('stable keys retain single roots but still reconcile replacements and borrowed nodes', async () => {
 		let scene = new PaintScene()
 		let block = new PaintForBlock<Rect[]>(null)
@@ -250,7 +276,8 @@ describe('Paint template controls', () => {
 		let second = new Rect()
 		let other = new Row()
 		block.setData([[first]], row => row, () => 'key')
-		scene.mount(block)
+		scene.mount(block.marker)
+		block.afterConnectCallback(0)
 		await scene.untilRendered()
 
 		let replace = vi.spyOn(block.range, 'replace')
@@ -268,6 +295,8 @@ describe('Paint template controls', () => {
 		block.updateData([[]])
 		await scene.untilRendered()
 		expect(scene.root.children).toHaveLength(0)
+		block.beforeDisconnectCallback(0)
+		block.dispose()
 		scene.dispose()
 	})
 
@@ -278,7 +307,8 @@ describe('Paint template controls', () => {
 		let b = {id: 2, node: new Rect()}
 		let c = {id: 3, node: new Rect()}
 		block.setData([a, b, c], row => row.node, 'id')
-		scene.mount(block)
+		scene.mount(block.marker)
+		block.afterConnectCallback(0)
 		await scene.untilRendered()
 
 		let replace = vi.spyOn(block.range, 'replace')
@@ -293,6 +323,8 @@ describe('Paint template controls', () => {
 		expect(scene.root.children).toEqual([b.node, replacement, c.node])
 		expect(a.node.parent).toBeNull()
 		expect(replace).toHaveBeenCalledOnce()
+		block.beforeDisconnectCallback(0)
+		block.dispose()
 		scene.dispose()
 	})
 
@@ -305,13 +337,14 @@ describe('Paint template controls', () => {
 		let nodes = Array.from({length: 96}, () => new Rect(1, 1))
 		let block = new PaintForBlock<Rect>(null)
 		block.setData(nodes, node => node, node => node)
-		parent.append(head, block, tail)
+		parent.append(head, block.marker, tail)
 		scene.mount(parent)
+		block.afterConnectCallback(0)
 		await scene.untilRendered()
 
 		let positions = parent.childNodes.map(node => node.$siblingOrder)
-		let connect = vi.spyOn(nodes[0], '$connect')
-		let disconnect = vi.spyOn(nodes[0], '$disconnect')
+		let attach = vi.spyOn(nodes[0], '$attach')
+		let detach = vi.spyOn(nodes[0], '$detach')
 		let insert = vi.spyOn(parent, 'insertBefore')
 		let observe = vi.fn(() => parent.children[1])
 		let effect = new Effector(observe)
@@ -325,23 +358,25 @@ describe('Paint template controls', () => {
 
 		expect(insert).not.toHaveBeenCalled()
 		expect(observe).toHaveBeenCalledOnce()
-		expect(connect).not.toHaveBeenCalled()
-		expect(disconnect).not.toHaveBeenCalled()
-		expect(parent.childNodes).toEqual([head, ...reversed, block, tail])
+		expect(attach).not.toHaveBeenCalled()
+		expect(detach).not.toHaveBeenCalled()
+		expect(parent.childNodes).toEqual([head, ...reversed, block.marker, tail])
 		expect(parent.childNodes.map(node => node.$siblingOrder)).toEqual(positions)
 		expect(renderer.items).toEqual([head, ...reversed, tail])
 		expect(renderer.frames.at(-1)!.removed).toEqual([])
 		expect(reversed[0].worldTransform.e).toBeLessThan(reversed.at(-1)!.worldTransform.e)
 		expect(reversed[0].previousSibling).toBe(head)
-		expect(reversed.at(-1)!.nextSibling).toBe(block)
+		expect(reversed.at(-1)!.nextSibling).toBe(block.marker)
 
-		// A rotation has just one move, even for a large range.
+		// Rotating the range by one position requires only one move, regardless of its size.
 		let rotated = [...reversed.slice(1), reversed[0]]
 		block.updateData(rotated)
 		await scene.untilRendered()
 		expect(insert).toHaveBeenCalledOnce()
 		expect(parent.children).toEqual([head, ...rotated, tail])
 		effect.disconnect()
+		block.beforeDisconnectCallback(0)
+		block.dispose()
 		scene.dispose()
 	})
 
@@ -353,14 +388,15 @@ describe('Paint template controls', () => {
 		block.updateRenderFn(value => {
 			renders++
 
-			// Keep the test finite even if loop detection regresses.
+			// Limit the number of renders so a regression in loop detection cannot hang the test.
 			if (value === 'repeat' && renders < 102) {
 				block.willUpdate()
 			}
 			return value
 		})
 		block.updateData(['repeat'])
-		scene.mount(block)
+		scene.mount(block.marker)
+		block.afterConnectCallback(0)
 
 		await expect(scene.untilRendered()).rejects.toThrow('Reactive updates did not settle')
 		expect(renders).toBe(100)
@@ -369,6 +405,8 @@ describe('Paint template controls', () => {
 		await scene.untilRendered()
 		expect(renders).toBe(101)
 		expect((scene.root.firstChild as Text).text).toBe('ready')
+		block.beforeDisconnectCallback(0)
+		block.dispose()
 		scene.dispose()
 	})
 
@@ -385,7 +423,7 @@ describe('Paint template controls', () => {
 		view.items[0].id = 10
 		await scene.untilRendered()
 		expect(row.firstChild).not.toBe(first)
-		expect(first?.connected).toBe(false)
+		expect(first?.attached).toBe(false)
 		scene.dispose()
 	})
 
@@ -483,7 +521,7 @@ describe('Repeated fragments', () => {
 		view.rows[0].id = 7
 		await scene.untilRendered()
 		expect(view.children[0] === two).toBe(false)
-		expect(two.connected).toBe(false)
+		expect(two.attached).toBe(false)
 
 		view.remove()
 		view.rows.push({id: 3, name: 'new'})
@@ -520,7 +558,7 @@ describe('Repeated fragments', () => {
 		view.groups.shift()
 		await scene.untilRendered()
 		expect(labels()).toEqual(['0.Z', 'Z1', 'Z2', 'Z4'])
-		expect(b.connected).toBe(false)
+		expect(b.attached).toBe(false)
 		scene.dispose()
 	})
 
@@ -604,6 +642,17 @@ describe('Repeated fragments', () => {
 		await scene.untilRendered()
 		expect(frame.children[0] === first).toBe(true)
 		expect(frame.children).toHaveLength(2)
+		expect((first as Entry).connected).toBe(true)
+
+		frame.open(0)
+		await scene.untilRendered()
+		expect((first as Entry).connected).toBe(false)
+		expect(first.attached).toBe(false)
+
+		frame.open(1)
+		await scene.untilRendered()
+		expect((frame.firstChild as Row).children[0]).toBe(first)
+		expect((first as Entry).connected).toBe(true)
 		scene.dispose()
 	})
 

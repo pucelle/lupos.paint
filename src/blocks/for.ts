@@ -1,11 +1,22 @@
-import {pendingRemoval} from '../template/removal'
-import {DIRECT_PART_CHANGE, EditRecord, ForBlock, ForBlockKey, ForBlockRenderFn, getIncrementalId, IN_DEV, PartCallbackParameterMask, PartPositionType, untrack, Updatable, UpdateQueue} from 'lupos'
-import {PaintRangeMarker} from '../template/slot-range'
+import {reportUpdateError} from '../core/scene-updater'
+import {pendingRemoval} from '../transitions/removal'
+import {DIRECT_PART_CHANGE, EditRecord, ForBlock, ForBlockKey, ForBlockRenderFn, getIncrementalId, IN_DEV, Part, PartCallbackParameterMask, PartPositionType, untrack, Updatable, UpdateQueue} from 'lupos'
+import {PaintComment} from '../core/nodes/comment'
+import {PaintProjectionRange} from '../template/projection-range'
 import {PaintRenderResult, PaintTemplateSlot} from '../template/template-slot'
 
 
-/** The marker owns the tracking identity and physical sibling range. */
-export class PaintForBlock<T> extends PaintRangeMarker implements Updatable {
+/** Represents a loop that tracks its dependencies and renders rows before a marker. */
+export class PaintForBlock<T> implements Part, Updatable {
+
+	/** The marker immediately after the repeated rows. */
+	readonly marker = new PaintComment()
+
+	/** The range of sibling nodes occupied by the rows. */
+	readonly range = new PaintProjectionRange(null, this.marker)
+
+	/** Whether the enclosing template is connected, regardless of the marker's position. */
+	private connected = false
 
 	/** Preserve parent-before-child order in the shared Lupos queue. */
 	readonly iid = getIncrementalId()
@@ -17,7 +28,6 @@ export class PaintForBlock<T> extends PaintRangeMarker implements Updatable {
 	private rows: PaintTemplateSlot[] = []
 
 	constructor(context: unknown) {
-		super()
 		this.loop = new ForBlock(this, context, 'occurrence')
 	}
 
@@ -43,39 +53,43 @@ export class PaintForBlock<T> extends PaintRangeMarker implements Updatable {
 		this.updateData(data)
 	}
 
-	/** Re-establish dependencies on initial connection and after cached branches return. */
-	protected override onAttach() {
-		this.willUpdate()
-	}
-
-	/** Detached rows must stop receiving dependency notifications. */
-	protected override onDetach() {
-		untrack(this)
-	}
-
-	/** Restore retained rows when the enclosing template returns. */
+	/** Called after connection. Restores the loop's retained rows. */
 	afterConnectCallback(param: PartCallbackParameterMask | 0) {
+		if (this.connected) {
+			return
+		}
+
+		this.connected = true
+		this.willUpdate()
+
 		for (let row of this.rows) {
 			row.afterConnectCallback(param)
 		}
 	}
 
-	/** A loop leaves at the same position as its visible rows. */
+	/**
+	 * Called before disconnection.
+	 * Stops tracking the loop and disconnects its rows as direct children.
+	 */
 	beforeDisconnectCallback(param: PartCallbackParameterMask | 0) {
+		if (this.connected) {
+			this.connected = false
+			untrack(this)
+		}
+
 		return PaintTemplateSlot.disconnectSlots(this.rows, param, PartPositionType.DirectChildNode)
 	}
 
 	/** Share deduplication and scene completion with paint components. */
 	willUpdate() {
-		if (this.connected && !this.$disconnecting) {
+		if (this.connected) {
 			UpdateQueue.enqueue(this)
 		}
 	}
 
 	/** Render all values before mutating the previous range. */
 	update() {
-		let scene = this.scene
-		if (!scene) {
+		if (!this.connected) {
 			return
 		}
 
@@ -88,7 +102,7 @@ export class PaintForBlock<T> extends PaintRangeMarker implements Updatable {
 			this.reconcile(keys, results)
 		}
 		catch (error) {
-			scene.$updater.componentFailed(error)
+			reportUpdateError(this.marker, error)
 		}
 	}
 
@@ -105,14 +119,15 @@ export class PaintForBlock<T> extends PaintRangeMarker implements Updatable {
 		let created: PaintTemplateSlot[] = []
 		let rows = this.matchRows(edits, keys, created, removed)
 
-		// Finish updates before starting any leaves in case a row throws.
+		// Finish updating all rows before starting any leaves in case a row update throws.
 		this.updateRows(rows, results)
 
 		for (let index of removed) {
 			this.rows[index].leave()
 		}
 
-		// Mark leaving roots before the range detaches removed nodes.
+		// Mark leaving roots before replacing the range
+		// so they stay attached during their transitions.
 		this.range.$replaceRows(rows, edits)
 
 		if (this.connected) {
@@ -121,7 +136,7 @@ export class PaintForBlock<T> extends PaintRangeMarker implements Updatable {
 			}
 		}
 
-		// Removed indices refer to the previous key snapshot.
+		// The removed indices refer to keys from the previous update.
 		for (let index of removed) {
 			let row = this.rows[index]
 			this.loop.releaseRow(index, row, pendingRemoval(row.range.walkNodes()), disposeRow)
@@ -131,7 +146,7 @@ export class PaintForBlock<T> extends PaintRangeMarker implements Updatable {
 		this.rows = rows
 	}
 
-	/** Inputs can replace a row's roots even while its key stays the same. */
+	/** Updates row content, which can replace the root nodes even when the key stays the same. */
 	private updateRows(rows: PaintTemplateSlot[], results: PaintRenderResult[]) {
 		for (let i = 0; i < rows.length; i++) {
 			rows[i].update(results[i])
@@ -161,6 +176,7 @@ export class PaintForBlock<T> extends PaintRangeMarker implements Updatable {
 
 	/** Release retained callbacks after permanent removal. */
 	dispose() {
+		this.connected = false
 		untrack(this)
 		for (let row of this.rows) {
 			row.dispose()
@@ -171,7 +187,7 @@ export class PaintForBlock<T> extends PaintRangeMarker implements Updatable {
 }
 
 
-/** Release a row once all its roots have finished leaving. */
+/** Disposes a row after all its roots finish leaving. */
 function disposeRow(row: PaintTemplateSlot) {
 	row.dispose()
 }

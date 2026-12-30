@@ -1,8 +1,9 @@
-import {MiniHeap, UpdateQueue} from 'lupos'
-import {PaintDirty} from './dirty'
+import {PaintGeometryChanges} from './geometry-changes'
+import {UpdateQueue} from 'lupos'
+import {INHERITED, MEASUREMENT_INPUTS, PaintDirty} from './dirty'
+import {PaintLayoutUpdater} from './layout-updater'
 import type {PaintElement} from './nodes/element'
-import type {PaintGroup} from './nodes/group'
-import {PaintNode} from './nodes/node'
+import type {PaintNode} from './nodes/node'
 import {PaintPresentation, throwPaintErrors} from './presentation'
 import type {PaintRenderer, PaintRendererOptions} from './renderer'
 import type {PaintResource} from './resource'
@@ -10,13 +11,7 @@ import type {PaintScene} from './scene'
 
 
 /** Bound feedback between rendering, layout hooks and reactive setters. */
-export const MAX_UPDATE_PASSES = 100
-
-/** Only these changes are inherited by an entire subtree. */
-const INHERITED = PaintDirty.Transform | PaintDirty.Opacity | PaintDirty.Visibility
-
-/** Inputs that can affect natural bounds and placement. */
-const MEASUREMENT_INPUTS = PaintDirty.Structure | PaintDirty.Geometry | PaintDirty.Layout
+const MAX_UPDATE_PASSES = 100
 
 
 /** Run scene layout and presentation after Lupos finishes updating components. */
@@ -37,26 +32,11 @@ export class PaintSceneUpdater {
 	/** Relay failures from direct Lupos updates to this scene's waiters. */
 	private componentErrors: unknown[] = []
 
-	/** Nodes whose natural bounds may have changed, including affected ancestors. */
-	private measurements = new Set<PaintElement>()
+	/** Observed geometry is published between world propagation and presentation. */
+	readonly geometry = new PaintGeometryChanges()
 
-	/** Dirty groups, including those whose assigned size changed during placement. */
-	private arrangements = new Set<PaintGroup>()
-
-	/** Active only during placement so moves before the pass cannot stale the ordering. */
-	private arranging: MiniHeap<PaintGroup> | null = null
-
-	/** Parent currently assigning dimensions to children. */
-	private activeGroup: PaintGroup | null = null
-
-	/** Nodes whose final bounds depend on changed geometry or placement. */
-	private bounds = new Set<PaintElement>()
-
-	/** Roots of subtrees with changed world properties. */
-	private world = new Set<PaintElement>()
-
-	/** Layout may need another pass if a hook changes an earlier input. */
-	private layoutDirty = false
+	/** The layout updater that tracks geometry changes in this scene. */
+	private layout: PaintLayoutUpdater
 
 	/** Shared changes and renderer-specific delivery state. */
 	private presentation: PaintPresentation
@@ -76,6 +56,7 @@ export class PaintSceneUpdater {
 	constructor(scene: PaintScene) {
 		this.scene = scene
 		this.presentation = new PaintPresentation(scene)
+		this.layout = new PaintLayoutUpdater(scene, this.presentation)
 	}
 
 	/** Whether this scene still has layout or presentation work. */
@@ -110,69 +91,18 @@ export class PaintSceneUpdater {
 			return
 		}
 
-		this.presentation.mark(node, flags)
-
-		if (flags & MEASUREMENT_INPUTS) {
-			this.layoutDirty = true
-
-			for (let current: PaintElement | null = node; current; current = current.parent) {
-				current.$invalidateMeasurement()
-
-				// A descendant may already have queued this fixed frame without its parent.
-				if (current !== node && this.measurements.has(current)) {
-					break
-				}
-
-				this.measurements.add(current)
-				if (current.isGroup()) {
-					this.arrangements.add(current)
-				}
-
-				if (current !== node && current.$layoutBoundary) {
-					break
-				}
-			}
-		}
-
-		if (flags & INHERITED) {
-			this.world.add(node)
-		}
-
-		// A layout offset changes ancestor bounds without changing natural sizes.
-		if (flags & (MEASUREMENT_INPUTS | PaintDirty.Transform)) {
-			this.markBounds(flags & MEASUREMENT_INPUTS ? node : node.parent)
-		}
-
+		// Direct measurement inputs also dirty the final layout of this element.
+		this.presentation.mark(node, flags & MEASUREMENT_INPUTS ? flags | PaintDirty.Layout : flags)
+		this.layout.invalidate(node, flags)
 		this.requestPaint()
-	}
-
-	/** Placement can change the enclosing bounds even across a fixed layout boundary. */
-	private markBounds(node: PaintElement | null) {
-		for (; node && !this.bounds.has(node); node = node.parent) {
-			this.bounds.add(node)
-			this.presentation.mark(node, PaintDirty.Layout)
-		}
 	}
 
 	/** Schedule allocation-dependent work without restarting natural measurement. */
 	arrange(node: PaintElement) {
-		if (this.scene.disposed) {
-			return
+		if (!this.scene.disposed) {
+			this.layout.arrange(node)
+			this.requestPaint()
 		}
-
-		this.markBounds(node)
-		if (node.isGroup() && !this.arrangements.has(node)) {
-			this.arrangements.add(node)
-
-			if (this.arranging && this.activeGroup === node.parent) {
-				this.arranging.add(node)
-			}
-			else {
-				this.layoutDirty = true
-			}
-		}
-
-		this.requestPaint()
 	}
 
 	/** A move within this scene preserves the subtree and its connection. */
@@ -188,15 +118,8 @@ export class PaintSceneUpdater {
 
 	/** Drop stale work as each node leaves this scene, including subtree descendants. */
 	detach(node: PaintElement) {
-		this.scene.transitions.$detach(node)
-		this.measurements.delete(node)
-
-		if (node.isGroup()) {
-			this.arrangements.delete(node)
-		}
-
-		this.bounds.delete(node)
-		this.world.delete(node)
+		this.geometry.detach(node)
+		this.layout.detach(node)
 		this.presentation.detach(node)
 	}
 
@@ -229,7 +152,7 @@ export class PaintSceneUpdater {
 		if (!this.scheduled && !this.scene.disposed) {
 			this.scheduled = true
 			this.onSchedule?.()
-			UpdateQueue.whenComplete(() => this.flush())
+			UpdateQueue.whenComplete(this.flush)
 		}
 	}
 
@@ -262,27 +185,28 @@ export class PaintSceneUpdater {
 	}
 
 	/** Each pass yields to Lupos before moving to the next phase. */
-	private flush() {
+	private flush = () => {
 		if (!this.scheduled) {
 			return
 		}
 
 		try {
 			if (++this.passes > MAX_UPDATE_PASSES) {
-				throw new Error('Paint updates did not settle. Check render and layout dependencies.')
+				let last = this.geometry.lastChange
+				let detail = last ? ' Last geometry change: ' + last : ''
+				throw new Error('Paint updates did not settle. Check render and layout dependencies.' + detail)
 			}
 
 			throwPaintErrors(this.componentErrors, 'Failed to update paint components.')
 
 			// Other completion callbacks may have queued observers before this one.
-			if (!UpdateQueue.heap.isEmpty()) {
-				UpdateQueue.whenComplete(() => this.flush())
+			if (UpdateQueue.hasPendingUpdates) {
+				UpdateQueue.whenComplete(this.flush)
 				return
 			}
 
-			if (this.layoutDirty) {
-				this.layoutDirty = false
-				this.updateLayout()
+			if (this.layout.pending) {
+				this.layout.update()
 			}
 			else if (!this.hasPendingResources()) {
 				this.commit()
@@ -290,27 +214,32 @@ export class PaintSceneUpdater {
 			}
 
 			if (!this.scene.disposed) {
-				UpdateQueue.whenComplete(() => this.flush())
+				UpdateQueue.whenComplete(this.flush)
 			}
 		}
 		catch (error) {
-			let completion = this.completion
-			this.componentErrors.length = 0
-			this.renderErrors.length = 0
-			this.dependencies.clear()
-			this.layoutDirty = true
-			this.scheduled = false
-			this.completion = null
-			this.passes = 0
+			this.fail(error)
+		}
+	}
 
-			this.onFailure?.(error)
+	/** Releases the failed frame so the next request can retry any interrupted layout. */
+	private fail(error: unknown) {
+		let completion = this.completion
+		this.componentErrors.length = 0
+		this.renderErrors.length = 0
+		this.dependencies.clear()
+		this.layout.pending = true
+		this.scheduled = false
+		this.completion = null
+		this.passes = 0
 
-			if (completion) {
-				completion.reject(error)
-			}
-			else if (!this.onFailure) {
-				throw error
-			}
+		this.onFailure?.(error)
+
+		if (completion) {
+			completion.reject(error)
+		}
+		else if (!this.onFailure) {
+			throw error
 		}
 	}
 
@@ -327,74 +256,29 @@ export class PaintSceneUpdater {
 		return false
 	}
 
-	/** Measure dirty branches bottom up, then arrange in current tree order. */
-	private updateLayout() {
-		let nodes = inTreeOrder(this.measurements)
-
-		for (let i = nodes.length - 1; i >= 0; i--) {
-			nodes[i].$measure()
-			if (this.layoutInterrupted()) {
-				return
-			}
-		}
-
-		this.measurements.clear()
-
-		// A child receiving a new allocation can join this pass ahead of its descendants.
-		let heap = this.arranging = new MiniHeap<PaintGroup>(PaintNode.compareTreeOrder)
-		
-		for (let group of this.arrangements) {
-			heap.add(group)
-		}
-
-		try {
-			while (heap.size) {
-				let group = this.activeGroup = heap.popHead()!
-				if (this.arrangements.delete(group)) {
-					group.$arrange()
-				}
-
-				if (this.layoutInterrupted()) {
-					return
-				}
-			}
-		}
-		finally {
-			this.arranging = null
-			this.activeGroup = null
-		}
-	}
-
-	/** Changes to layout inputs require a fresh measurement pass. */
-	private layoutInterrupted() {
-		return this.layoutDirty || this.scene.disposed
-	}
-
 	/** Resolve final bounds and inherited properties only where they changed. */
 	private commit() {
-		if (this.bounds.size) {
-			let nodes = inTreeOrder(this.bounds)
-			for (let i = nodes.length - 1; i >= 0; i--) {
-				nodes[i].$updateBounds()
-			}
-
-			this.bounds.clear()
-		}
+		this.layout.updateBounds()
 
 		// Initial effects read settled bounds and may change their ancestors' visual bounds.
 		if (this.scene.transitions.$prepare()) {
-			UpdateQueue.whenComplete(() => this.flush())
+			UpdateQueue.whenComplete(this.flush)
 			return
 		}
 
-		if (this.world.size) {
-			this.updateWorld()
+		this.layout.updateWorld()
+		this.geometry.publish()
+
+		// Geometry consumers can change the tree. Keep this presentation open until they settle.
+		if (UpdateQueue.hasPendingUpdates || this.layout.pending || this.hasPendingResources()) {
+			UpdateQueue.whenComplete(this.flush)
+			return
 		}
 
 		this.scheduled = false
 		this.presentation.present(this.renderErrors)
 
-		if (!UpdateQueue.heap.isEmpty()) {
+		if (UpdateQueue.hasPendingUpdates) {
 			this.requestPaint()
 		}
 
@@ -404,40 +288,9 @@ export class PaintSceneUpdater {
 		}
 	}
 
-	/** An ancestor consumes nested dirty roots and carries their combined flags down. */
-	private updateWorld() {
-		let stack: PaintElement[] = []
-
-		for (let root of inTreeOrder(this.world)) {
-			if (!this.world.has(root)) {
-				continue
-			}
-
-			stack.push(root)
-
-			while (stack.length) {
-				let node = stack.pop()!
-				let inherited = this.presentation.flagsFor(node) & INHERITED
-				node.$updateWorld(inherited)
-				this.world.delete(node)
-
-				if (!node.isGroup()) {
-					continue
-				}
-
-				let children = node.children
-
-				for (let i = children.length - 1; i >= 0; i--) {
-					let child = children[i]
-					this.presentation.mark(child, inherited)
-					stack.push(child)
-				}
-			}
-		}
-	}
-
 	/** Resolve waiters once all scene work has settled. */
 	private finish() {
+		this.geometry.resetDiagnostic()
 		this.passes = 0
 		this.completion?.resolve()
 		this.completion = null
@@ -448,10 +301,8 @@ export class PaintSceneUpdater {
 		this.finish()
 		this.scheduled = false
 		this.componentErrors.length = 0
-		this.bounds.clear()
-		this.world.clear()
-		this.measurements.clear()
-		this.arrangements.clear()
+		this.geometry.clear()
+		this.layout.clear()
 		this.renderErrors.length = 0
 		this.dependencies.clear()
 		this.presentation.dispose()
@@ -459,12 +310,12 @@ export class PaintSceneUpdater {
 }
 
 
-/** Sort only affected nodes. Lupos creation IDs do not follow moves within a scene. */
-function inTreeOrder<T extends PaintElement>(nodes: Set<T>): T[] {
-	let batch = [...nodes]
-	if (batch.length > 1) {
-		batch.sort(PaintNode.compareTreeOrder)
+/** Reports an update error to the node's scene. Rethrows the error if the node is detached. */
+export function reportUpdateError(node: PaintNode, error: unknown) {
+	let scene = node.scene
+	if (!scene) {
+		throw error
 	}
 
-	return batch
+	scene.$updater.componentFailed(error)
 }

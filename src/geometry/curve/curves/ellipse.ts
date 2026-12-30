@@ -1,7 +1,7 @@
 import {Matrix, MathUtils, Point, Vector} from 'ff-kit'
 import {Curve} from './curve'
 import {calcPathEllipseParameter} from './helpers/ellipse-parameter'
-import {arcExtremeTs, arcToCubics, closestCircularPoint, transformEllipseAxes} from './helpers/arc-geometry'
+import {arcExtremeTs, arcToCubics, closestCircularPoint, subarcFlag, transformEllipseAxes} from './helpers/arc-geometry'
 import {CurveType, EllipseData} from '../types'
 
 
@@ -97,15 +97,15 @@ export class EllipseCurve extends Curve {
 		return arcExtremeTs(this, angle)
 	}
 
+	/**
+	 * Returns the selected elliptical arc with its original sweep direction
+	 * and a recalculated large-arc flag.
+	 */
 	protected getUnFulfilledPartOf(startT: number, endT: number): this {
-		let {startAngle, endAngle, radius} = this
-		let startPoint = this.pointAt(startT)
-		let endPoint = this.pointAt(endT)
-		let startSita = MathUtils.mix(startAngle, endAngle, startT)
-		let endSita = MathUtils.mix(startAngle, endAngle, endT)
-		let largeArcFlag: 0 | 1 = Math.abs(endSita - startSita) > Math.PI ? 1 : 0
-
-		return new EllipseCurve(startPoint, endPoint, radius, this.xAxisAngle, largeArcFlag, this.clockwiseFlag) as this
+		let start = this.pointAt(startT)
+		let end = this.pointAt(endT)
+		let large = subarcFlag(this, startT, endT)
+		return new EllipseCurve(start, end, this.radius, this.xAxisAngle, large, this.clockwiseFlag) as this
 	}
 
 	pointAt(t: number) {

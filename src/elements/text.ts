@@ -244,7 +244,7 @@ export abstract class TextBlock extends PaintGraphic implements TextLayoutOption
 	}
 
 	/** Final line positions are shared by every renderer. */
-	get lines() {
+	get lines(): TextMeasurement['lines'] {
 		return this.displayed?.lines ?? []
 	}
 

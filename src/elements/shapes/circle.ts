@@ -19,6 +19,7 @@ export class Circle extends CenteredShape {
 	private _r: number = 0
 
 	get r(): number {
+		this.trackGeometry()
 		return this._r
 	}
 

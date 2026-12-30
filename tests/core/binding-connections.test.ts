@@ -4,7 +4,7 @@ import {PartCallbackParameterMask, PartPositionType} from 'lupos'
 import {draggable, LinearGradient, PaintComponent, PaintGroup, PaintPartDelegator, PaintRefBinding, PaintTemplateMaker, PaintTemplateSlot, PaintScene, Pattern, Rect, paint} from 'lupos.paint'
 
 
-/** Record both connection order and the position mask used for a leave. */
+/** Creates a part that records connection order and the position flags used during removal. */
 function makePart() {
 	return {
 		afterConnectCallback: vi.fn(),
@@ -14,6 +14,41 @@ function makePart() {
 }
 
 
+test('a component serves as its own part and can mount manually after template disposal', () => {
+	class Child extends PaintComponent {
+
+		/** Application cleanup is independent of template ownership. */
+		dispose = vi.fn()
+	}
+
+	let scene = new PaintScene()
+	let child = new Child()
+	let connected = vi.spyOn(child, 'onConnected')
+	let template = new PaintTemplateMaker(() => ({
+		roots: [child],
+		parts: [child, PartPositionType.DirectChildNode],
+	})).make(null)
+
+	scene.mount(child)
+	expect(connected).not.toHaveBeenCalled()
+	expect(child.attached).toBe(true)
+	expect(child.connected).toBe(false)
+	template.afterConnectCallback(0)
+	expect(child.connected).toBe(true)
+	expect(connected).toHaveBeenCalledOnce()
+
+	template.beforeDisconnectCallback(PartCallbackParameterMask.MoveImmediately)
+	expect(child.connected).toBe(false)
+	expect(child.attached).toBe(true)
+	child.remove()
+	template.dispose()
+	expect(child.dispose).not.toHaveBeenCalled()
+	scene.mount(child)
+	expect(connected).toHaveBeenCalledTimes(2)
+	scene.dispose()
+})
+
+
 test('a retained template restores listeners without republishing refs', async () => {
 	let calls: string[] = []
 
@@ -21,9 +56,9 @@ test('a retained template restores listeners without republishing refs', async (
 
 	class View extends PaintComponent {
 
-		/** The first publication must see the scene and all listeners. */
+		/** Records whether the child is attached and fires `updated` to check listener availability. */
 		record(child: Child | null) {
-			calls.push(child ? 'ref ' + child.connected : 'clear')
+			calls.push(child ? 'ref ' + child.attached : 'clear')
 			child?.fire('updated')
 		}
 
@@ -61,9 +96,10 @@ test('a compiled once listener survives scene transfer without hiding disconnect
 	class Child extends PaintComponent {}
 
 	class View extends PaintComponent {
-		/** Keep the same ref callback through both mounts. */
+
+		/** Records attachment and release through the same reference callback on both mounts. */
 		record(child: Child | null) {
-			calls.push(child ? 'ref ' + child.connected : 'clear')
+			calls.push(child ? 'ref ' + child.attached : 'clear')
 		}
 
 		protected override render() {
@@ -103,12 +139,12 @@ test('a retained rendering parent connects before its static and dynamic childre
 
 	class Parent extends PaintComponent {
 
-		/** Swap the dynamic child without replacing the parent. */
+		/** The active child constructor, which can change while the parent stays mounted. */
 		type: typeof Child = Child
 
-		/** Record the physical state of each published child. */
+		/** Records whether each referenced child is attached when the reference is assigned. */
 		record(child: Child | null) {
-			calls.push(child ? 'ref ' + child.connected : 'clear')
+			calls.push(child ? 'ref ' + child.attached : 'clear')
 		}
 
 		protected override render() {
@@ -156,10 +192,10 @@ test('a ref clearing itself cannot remove an adjacent sibling twice', async () =
 
 	class View extends PaintComponent {
 
-		/** Toggle the first template while the sibling remains mounted. */
+		/** Whether the first template is visible while its sibling stays mounted. */
 		show = true
 
-		/** A release callback can remove its own target. */
+		/** Removes the referenced node when its reference is cleared. */
 		record(value: Rect | null) {
 			if (!value) {
 				node?.remove()
@@ -228,10 +264,10 @@ test('a single root releases its ref after replacement', async () => {
 
 	class View extends PaintComponent {
 
-		/** Replace the entire template while the owner stays mounted. */
+		/** Whether the mounted owner renders its template. */
 		show = true
 
-		/** Keep the same callback across updates. */
+		/** Records reference changes through a callback shared across updates. */
 		record(value: Rect | null) {
 			calls.push(value)
 		}
@@ -252,7 +288,7 @@ test('a single root releases its ref after replacement', async () => {
 	view.show = false
 	await scene.untilRendered()
 	expect(calls).toEqual([root, null])
-	expect(root.connected).toBe(false)
+	expect(root.attached).toBe(false)
 	scene.dispose()
 })
 
@@ -283,18 +319,37 @@ test('a manually created ref connects and disconnects only when its owner asks',
 })
 
 
-test('listener-only templates disconnect when the slot releases them', () => {
-	let listener = makePart()
-	let template = new PaintTemplateMaker(() => ({
-		roots: [new Rect()],
-		listeners: [listener],
-	})).make(null)
+test('direct listeners belong to the element even after its template is discarded', async () => {
+	class View extends PaintComponent {
 
-	template.afterConnectCallback(0)
-	template.leave()
-	expect(listener.beforeDisconnectCallback).toHaveBeenCalledOnce()
-	template.dispose()
-	expect(listener.dispose).toHaveBeenCalledOnce()
+		/** Whether the component renders the entire result. Hiding it discards the template. */
+		show = true
+
+		/** The number of calls received by the original component. */
+		hits = 0
+
+		/** Records an event from the rectangle owned by the template. */
+		record() {
+			this.hits++
+		}
+
+		protected override render() {
+			return this.show ? paint`<Rect @transition-enter-ended=${this.record} />` : null
+		}
+	}
+
+	let scene = new PaintScene()
+	let view = new View()
+	scene.mount(view)
+	await scene.untilRendered()
+	let rect = view.children[0] as Rect
+	expect(rect.hasListener('transition-enter-ended', view.record, view)).toBe(true)
+	view.show = false
+	await scene.untilRendered()
+	expect(rect.attached).toBe(false)
+	rect.fire('transition-enter-ended')
+	expect(view.hits).toBe(1)
+	scene.dispose()
 })
 
 
@@ -303,7 +358,8 @@ test('a template releases refs and components in source order', async () => {
 	class Child extends PaintComponent {}
 
 	class View extends PaintComponent {
-		/** Keep the owner mounted while its template disappears. */
+
+		/** Whether the mounted owner renders the template containing both siblings. */
 		show = true
 
 		protected override render() {
@@ -313,12 +369,12 @@ test('a template releases refs and components in source order', async () => {
 			` : null
 		}
 
-		/** Record publications separately for each sibling. */
+		/** Records reference changes for the first sibling. */
 		first(value: Child | null) {
 			calls.push(value ? 'set A' : 'clear A')
 		}
 
-		/** Record the other ref. */
+		/** Records reference changes for the second sibling. */
 		second(value: Child | null) {
 			calls.push(value ? 'set B' : 'clear B')
 		}
@@ -360,17 +416,18 @@ test('a leave callback detaching the root stops the live walk', () => {
 		root.remove()
 	})
 	template.leave()
-	expect(root.connected).toBe(false)
+	expect(root.attached).toBe(false)
 	expect(second.beforeDisconnectCallback.mock.calls).toEqual([[PartCallbackParameterMask.MoveImmediately]])
 	scene.dispose()
 })
 
 
-test('an interrupted leave restores bindings while event listeners follow physical attachment', async () => {
+test('an interrupted leave restores bindings without re-registering direct events', async () => {
 	let scene = new PaintScene()
 	let group = new PaintGroup()
 	let leaf = new Rect()
-	let listener = makePart()
+	let listener = vi.fn()
+	group.on('transition-leave-ended', listener)
 	let parent = makePart()
 	let child = makePart()
 	let leave = Promise.withResolvers<void>()
@@ -378,29 +435,31 @@ test('an interrupted leave restores bindings while event listeners follow physic
 	let template = new PaintTemplateMaker(() => ({
 		roots: [group],
 		parts: [parent, PartPositionType.DirectChildNode, child, PartPositionType.Normal],
-		listeners: [listener],
 	})).make(null)
 	let slot = new PaintTemplateSlot(scene.root)
 	slot.afterConnectCallback(0)
 	slot.updateExternalTemplate(template, [])
-	expect(listener.afterConnectCallback).toHaveBeenCalledBefore(parent.afterConnectCallback)
+	expect(group.hasListener('transition-leave-ended', listener)).toBe(true)
 
 	parent.beforeDisconnectCallback.mockReturnValueOnce(leave.promise)
 	slot.updateExternalTemplate(null, [])
-	expect(group.connected).toBe(true)
+	expect(group.attached).toBe(true)
 	expect(parent.beforeDisconnectCallback.mock.calls[0][0] & PartCallbackParameterMask.AsDirectNode).toBeTruthy()
 	expect(child.beforeDisconnectCallback.mock.calls[0][0] & PartCallbackParameterMask.AsDirectNode).toBeFalsy()
-	expect(listener.beforeDisconnectCallback).not.toHaveBeenCalled()
+	group.fire('transition-leave-ended')
+	expect(listener).toHaveBeenCalledOnce()
 
 	slot.updateExternalTemplate(template, [])
 	leave.resolve()
 	await scene.transitions.untilEnd()
-	expect(group.connected).toBe(true)
+	expect(group.attached).toBe(true)
 	expect(child.afterConnectCallback).toHaveBeenCalledTimes(2)
-	expect(listener.afterConnectCallback).toHaveBeenCalledOnce()
+	group.fire('transition-leave-ended')
+	expect(listener).toHaveBeenCalledTimes(2)
 
 	slot.beforeDisconnectCallback(PartCallbackParameterMask.MoveImmediately)
-	expect(listener.beforeDisconnectCallback).toHaveBeenCalledWith(PartCallbackParameterMask.MoveImmediately)
+	group.fire('transition-leave-ended')
+	expect(listener).toHaveBeenCalledTimes(3)
 	scene.dispose()
 })
 
@@ -452,7 +511,7 @@ test('removing a parent during connection stops the remaining child callbacks', 
 	let group = new PaintGroup()
 	let child = new PaintComponent()
 	let sibling = new Rect()
-	let attach = vi.spyOn(sibling, '$connect')
+	let attach = vi.spyOn(sibling, '$attach')
 	child.onConnected = () => group.remove()
 	group.append(child, sibling)
 
@@ -491,6 +550,30 @@ test('removal by a ref defers later bindings until the next mount', () => {
 	rect.remove()
 	expect(rect.hasListeners()).toBe(false)
 	drag.dispose()
+	scene.dispose()
+})
+
+
+test('a child removing its host during connection cancels the host update', async () => {
+	class Child extends PaintComponent {}
+
+	/** Represents a host that removes itself as its first content slot connects. */
+	class Host extends PaintComponent {
+
+		protected override render() {
+			return paint`<Child @connected=${() => this.remove()} />`
+		}
+	}
+
+	let scene = new PaintScene()
+	let host = new Host()
+	let updated = vi.fn()
+	host.on('updated', updated)
+	scene.mount(host)
+	await scene.untilRendered()
+
+	expect(host.connected).toBe(false)
+	expect(updated).not.toHaveBeenCalled()
 	scene.dispose()
 })
 
@@ -553,7 +636,7 @@ test('a pattern removing its consumer stops later resources', () => {
 	rect.fill = new Pattern(content)
 	rect.stroke = stroke
 	scene.mount(rect)
-	expect(rect.connected).toBe(false)
+	expect(rect.attached).toBe(false)
 	let invalidate = vi.spyOn(rect, 'invalidatePaint')
 	stroke.invalidate()
 	expect(invalidate).not.toHaveBeenCalled()

@@ -81,12 +81,12 @@ describe('Paint resources', () => {
 			clear() {},
 		})
 
-		expect(tile.connected).toBe(false)
+		expect(tile.attached).toBe(false)
 		scene.mount(group)
 		await scene.untilRendered()
 		expect(renderer.items).toEqual([rect, other])
 		expect(group.localBox?.width).toBe(6)
-		expect(tile.connected).toBe(true)
+		expect(tile.attached).toBe(true)
 		let measure = vi.spyOn(group, '$measure')
 		tile.width = 9
 		await scene.untilRendered()
@@ -94,9 +94,9 @@ describe('Paint resources', () => {
 		expect(renderer.frames).toHaveLength(2)
 		expect(measure).not.toHaveBeenCalled()
 		group.mask = null
-		expect(tile.connected).toBe(true)
+		expect(tile.attached).toBe(true)
 		other.mask = null
-		expect(tile.connected).toBe(false)
+		expect(tile.attached).toBe(false)
 		expect(tile.parent).toBe(pattern.content)
 		scene.dispose()
 	})
@@ -132,7 +132,7 @@ describe('Paint resources', () => {
 		await scene.untilRendered()
 		expect(renderer.frames).toHaveLength(3)
 		scene.dispose()
-		expect(tile.connected).toBe(false)
+		expect(tile.attached).toBe(false)
 	})
 
 	test('nested render errors reject the consuming frame and can recover', async () => {

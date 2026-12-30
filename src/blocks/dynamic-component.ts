@@ -13,13 +13,13 @@ type ElementConstructor = new () => PaintElement
 /** Retain the bindings for one constructor and let supplied content follow its replacement. */
 export class PaintDynamicComponentBlock implements Part {
 
-	/** Input bindings and projected children follow the active constructor. */
+	/** Whether the block is connected and can activate projected children. */
 	private connected = false
 
 	/** Insertion range owned by the containing template. */
 	private slot: PaintTemplateSlot
 
-	/** Constructor of the active element. */
+	/** The constructor of the active element. */
 	private type?: ElementConstructor
 
 	/** Property and event instructions bound to the current element. */
@@ -32,19 +32,22 @@ export class PaintDynamicComponentBlock implements Part {
 		this.slot = slot
 	}
 
-	/** An already selected constructor can return from a cached branch. */
+	/** Called after connection. Reconnects projected children when a cached branch returns. */
 	afterConnectCallback(param: PartCallbackParameterMask | 0) {
 		this.connected = true
 		this.projection?.afterConnectCallback(param)
 	}
 
-	/** The slot disconnects the instance. This block owns the projection. */
+	/**
+	 * Called before disconnection.
+	 * Disconnects projected children while the slot handles the instance.
+	 */
 	beforeDisconnectCallback(param: PartCallbackParameterMask | 0) {
 		this.connected = false
 		return this.projection?.beforeDisconnectCallback(param)
 	}
 
-	/** Initialize new inputs before mounting and release listeners only after replacement. */
+	/** Update the dynamic component constructor. */
 	update(type: ElementConstructor, result: PaintCompiledTemplateResult, children?: PaintProjectionInput) {
 		if (this.bindings && this.type === type) {
 			this.slot.updateExternalTemplate(this.bindings, result.values)

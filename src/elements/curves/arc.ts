@@ -23,6 +23,7 @@ export abstract class ArcSegment extends Segment {
 	private _largeArcFlag: 0 | 1
 
 	get largeArcFlag(): 0 | 1 {
+		this.trackGeometry()
 		return this._largeArcFlag
 	}
 
@@ -37,6 +38,7 @@ export abstract class ArcSegment extends Segment {
 	private _clockwiseFlag: 0 | 1
 
 	get clockwiseFlag(): 0 | 1 {
+		this.trackGeometry()
 		return this._clockwiseFlag
 	}
 
@@ -106,6 +108,7 @@ export class Arc extends ArcSegment {
 	private _r: number
 
 	get r(): number {
+		this.trackGeometry()
 		return this._r
 	}
 

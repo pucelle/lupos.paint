@@ -1,8 +1,8 @@
-import {Matrix, Vector, Point, MathUtils} from 'ff-kit'
+import {Matrix, Vector, Point, MathUtils, NumberUtils} from 'ff-kit'
 import {Curve} from './curve'
 import {calcPathArcParameter} from './helpers/arc-parameter'
 import {EllipseCurve} from './ellipse'
-import {arcExtremeTs, arcToCubics, closestCircularPoint, transformEllipseAxes} from './helpers/arc-geometry'
+import {arcExtremeTs, arcToCubics, closestCircularPoint, subarcFlag, transformEllipseAxes} from './helpers/arc-geometry'
 import {ArcData, CurveType} from '../types'
 
 
@@ -205,7 +205,7 @@ export class ArcCurve extends Curve {
 		for (let angle of [first, second]) {
 			let matches = MathUtils.pickPeriodicValuesInRange(angle, Math.PI * 2, min - 1e-12, max + 1e-12)
 			for (let match of matches) {
-				let t = Math.max(0, Math.min(1, (match - startAngle) / sweep))
+				let t = NumberUtils.clamp((match - startAngle) / sweep, 0, 1)
 				if (!ts.some(value => Math.abs(value - t) < 1e-12)) {
 					ts.push(t)
 				}
@@ -215,15 +215,12 @@ export class ArcCurve extends Curve {
 		return ts.sort((a, b) => a - b)
 	}
 
+	/** Returns the selected arc with its original sweep direction and a recalculated large-arc flag. */
 	protected getUnFulfilledPartOf(startT: number, endT: number): this {
-		let {startAngle, endAngle, radius} = this
-		let startPoint = this.pointAt(startT)
-		let endPoint = this.pointAt(endT)
-		let startSita = MathUtils.mix(startAngle, endAngle, startT)
-		let endSita = MathUtils.mix(startAngle, endAngle, endT)
-		let largeArcFlag: 0 | 1 = Math.abs(endSita - startSita) > Math.PI ? 1 : 0
-
-		return new ArcCurve(startPoint, endPoint, radius, largeArcFlag, this.clockwiseFlag) as this
+		let start = this.pointAt(startT)
+		let end = this.pointAt(endT)
+		let large = subarcFlag(this, startT, endT)
+		return new ArcCurve(start, end, this.radius, large, this.clockwiseFlag) as this
 	}
 
 	protected calcExtremeTs(): number[] {

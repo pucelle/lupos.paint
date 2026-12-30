@@ -20,7 +20,7 @@ export type PaintEventModifier<K extends string> = 'once' | (K extends keyof Pai
 /** Dynamic listener options for `PaintOnBinding`. */
 export interface PaintEventOptions {
 
-	/** Consume the first matching dispatch for this binding, including across remounts. */
+	/** Whether the binding handles only the first matching event, even across remounts. */
 	once?: boolean
 }
 
@@ -29,11 +29,11 @@ export interface PaintEventOptions {
 type OptionsFor<K> = PaintEventOptions & (K extends GestureEvents.EventType ? GestureEvents.Options : {})
 
 
-/** Reused by ordinary bindings without fixed modifiers. */
+/** The empty list used when the binding has no fixed modifiers. */
 const NO_MODIFIERS: readonly string[] = []
 
 
-/** Omitted gesture settings and an explicit empty object have the same lifetime. */
+/** The default settings used to treat omitted and empty gesture options alike. */
 const DEFAULT_GESTURE_OPTIONS: GestureEvents.Options = {}
 
 
@@ -61,13 +61,16 @@ export class PaintOnBinding<T extends PaintElement = PaintElement> implements Pa
 	/** Current event filters and propagation rules. */
 	private modifiers?: readonly string[]
 
-	/** Only modified input needs prepared filters. Custom once payloads can be arbitrary. */
+	/** The input filters for this registration. A lone `once` modifier accepts any payload. */
 	private filters?: EventModifiers.Prepared
 
 	/** Apply once after all filters, including self, have matched. */
 	private once = false
 
-	/** Only a new event configuration can rearm a consumed binding. */
+	/**
+	 * Whether a `once` handler has fired.
+	 * Only a change to the event configuration resets this flag.
+	 */
 	private consumed = false
 
 	/** Connection state for event name changes. */
@@ -101,7 +104,7 @@ export class PaintOnBinding<T extends PaintElement = PaintElement> implements Pa
 		let once = !!options?.once || this.defaults.includes('once') || !!modifiers?.includes('once')
 		let gesture = options && GestureEvents.hasType(name) ? options : undefined
 
-		// Removing once already creates the registration snapshot.
+		// Omitting `once` creates a copy of the gesture settings that the registration can retain.
 		let settings: GestureEvents.Options | undefined
 		if (gesture && 'once' in gesture) {
 			let {once: _, ...rest} = gesture
@@ -121,7 +124,8 @@ export class PaintOnBinding<T extends PaintElement = PaintElement> implements Pa
 
 		this.unbind()
 
-		// A compiled list is immutable. Dynamic modifiers still need a private snapshot.
+		// Compiled modifiers are immutable.
+		// Copy dynamic modifiers so later edits cannot change this registration.
 		let names = this.defaults
 		if (modifiers?.length) {
 			names = !names.length && modifiers.prepared ? modifiers : [...names, ...modifiers]
@@ -166,7 +170,10 @@ export class PaintOnBinding<T extends PaintElement = PaintElement> implements Pa
 		removeListener(this.element, this.name!, this.forward, this)
 	}
 
-	/** Restore only registrations that were released and have not fired once. */
+	/**
+	 * Called after connection.
+	 * Restores a released listener unless its `once` handler has fired.
+	 */
 	afterConnectCallback() {
 		if (!this.connected && this.name) {
 			this.connected = true
@@ -216,7 +223,7 @@ export class PaintOnBinding<T extends PaintElement = PaintElement> implements Pa
 }
 
 
-/** Cancel pending recognition when the last listener for a gesture is removed. */
+/** Removes a listener and cancels pending recognition when the gesture has no listeners left. */
 function removeListener(element: PaintElement<any>, name: string, handler: EventHandler, scope: object) {
 	if (GestureEvents.hasType(name)) {
 		PaintGestureEvents.off(element, name, handler, scope)
@@ -245,14 +252,14 @@ export class PaintEventBinding extends PaintOnBinding {
 }
 
 
-/** An event name, receiver method and optional modifiers. */
+/** Represents an event name, handler, or modifier list in a listener group. */
 type EventEntry = string | EventHandler | EventModifiers.Names
 
 
-/** Compatibility group for explicitly managed listeners. Compiled methods bind directly. */
+/** Represents a group of explicitly managed Paint listeners. Compiled methods register directly. */
 export class PaintEvents implements Part {
 
-	/** Keep modified and ordinary listeners in registration order. */
+	/** The bindings in registration order, including listeners with modifiers. */
 	private bindings: PaintEventBinding[] = []
 
 	constructor(element: PaintElement<any>, context: unknown, entries: EventEntry[]) {
@@ -267,21 +274,21 @@ export class PaintEvents implements Part {
 		}
 	}
 
-	/** Install each listener once and resume it on explicit reconnection. */
+	/** Called after connection. Activates the group's listeners in registration order. */
 	afterConnectCallback() {
 		for (let binding of this.bindings) {
 			binding.afterConnectCallback()
 		}
 	}
 
-	/** Silence the entire group without changing listener order. */
+	/** Called before disconnection. Suspends the group and preserves listener order. */
 	beforeDisconnectCallback() {
 		for (let binding of this.bindings) {
 			binding.beforeDisconnectCallback(PartCallbackParameterMask.MoveImmediately)
 		}
 	}
 
-	/** Release only the explicitly managed registrations. */
+	/** Removes the group's registrations and releases its bindings. */
 	dispose() {
 		for (let binding of this.bindings) {
 			binding.dispose()

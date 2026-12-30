@@ -1,4 +1,4 @@
-import {GestureEvents, ObjectUtils} from 'ff-kit'
+import {GestureEvents, ObjectUtils, WeakSetMap} from 'ff-kit'
 import {EventFirer} from 'lupos'
 import type {PaintElement} from '../core'
 import type {PaintTouchEvent} from './element-event'
@@ -22,7 +22,7 @@ export class Channel extends EventFirer<PaintGestureEventMap> {
 
 
 /** Default subscriptions live on the element's EventFirer. */
-const CHANNELS = new WeakMap<PaintElement, Set<Channel>>()
+const CHANNELS = new WeakSetMap<PaintElement, Channel>()
 
 
 /** Gesture registrations on logical elements, independent of renderer backends. */
@@ -52,80 +52,91 @@ export namespace PaintGestureEvents {
 			return element as EventFirer<any>
 		}
 
-		let channels = CHANNELS.get(element)
-		if (!channels) {
-			CHANNELS.set(element, channels = new Set())
-		}
-
-		for (let channel of channels) {
+		for (let channel of channelsOf(element)) {
 			if (ObjectUtils.deepEqual(channel.options, options, 1)) {
 				return channel
 			}
 		}
 
 		let result = new Channel(options)
-		channels.add(result)
+		CHANNELS.add(element, result)
 		return result
 	}
 
 
 	/** Release the matching callback without needing the original options. */
 	export function off<K extends EventType>(element: PaintElement, type: K, handler: Events[K], scope?: unknown) {
+		let group = GestureEvents.groupOf(type)
 		element.off(type, handler, scope)
-		releaseGroup(element, type)
+		releaseGroup(element, group)
 
-		for (let channel of CHANNELS.get(element) ?? []) {
+		for (let channel of channelsOf(element)) {
 			channel.off(type, handler, scope)
-			releaseGroup(channel, type)
-			releaseEmpty(element, channel)
+
+			if (channel.hasListeners()) {
+				releaseGroup(channel, group)
+			}
+			else {
+				releaseChannel(element, channel)
+			}
 		}
 	}
 }
 
 
 /** Cancel pending recognition before an obsolete registration can reach a replacement. */
-function releaseGroup(emitter: EventFirer<any>, type: GestureEvents.EventType) {
-	let group = GestureEvents.groupOf(type)
-	if (!GestureEvents.GROUPS[group].some(name => emitter.hasListenerType(name))) {
+function releaseGroup(emitter: EventFirer<any>, group: GestureEvents.Group) {
+	if (!listensToGroup(emitter, group)) {
 		cancel(emitter, group)
 	}
 }
 
 
-/** Remove unused channels after explicit removal or a once handler. */
-export function releaseEmpty(element: PaintElement, channel: Channel) {
-	if (!channel.hasListeners()) {
-		CHANNELS.get(element)?.delete(channel)
-		cancel(channel)
+/** Returns whether the element has a listener for any gesture in the group. */
+export function listensToGroup(emitter: EventFirer<any>, group: GestureEvents.Group) {
+	for (let name of GestureEvents.GROUPS[group]) {
+		if (emitter.hasListenerType(name)) {
+			return true
+		}
 	}
+	
+	return false
 }
+
+
+/** Releases a gesture channel and cancels its pending recognizers. */
+export function releaseChannel(element: PaintElement, channel: Channel) {
+	CHANNELS.delete(element, channel)
+	cancel(channel)
+}
+
+
+/** The empty channel list for elements that use only default gesture listeners. */
+const NO_CHANNELS: readonly Channel[] = []
 
 
 /** @internal Configured receivers for the same logical element. */
 export function channelsOf(element: PaintElement) {
-	return CHANNELS.get(element)
+	return CHANNELS.get(element) ?? NO_CHANNELS
 }
 
 
 /** A registered receiver may have pending contacts in several views. */
-export const CLEANUP = new WeakMap<object, Set<(group?: GestureEvents.Group) => void>>()
+export const CLEANUP = new WeakSetMap<object, (group?: GestureEvents.Group) => void>()
 
 
 /** Forget pending timers before a retained element can be reconnected. */
 function cancel(receiver: object, group?: GestureEvents.Group) {
-	for (let clear of CLEANUP.get(receiver) ?? []) {
-		clear(group)
-	}
+	CLEANUP.get(receiver)?.forEach(clear => clear(group))
 }
 
 
-/** @internal Physical detachment also drops programmatic registrations. */
+/**
+ * Cancels active contacts when the element detaches and keeps its gesture registrations.
+ * @internal
+ */
 export function disconnect(element: PaintElement) {
 	cancel(element)
-	
-	for (let channel of CHANNELS.get(element) ?? []) {
-		cancel(channel)
-	}
 
-	CHANNELS.delete(element)
+	CHANNELS.get(element)?.forEach(channel => cancel(channel))
 }

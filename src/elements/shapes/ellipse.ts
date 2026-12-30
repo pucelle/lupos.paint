@@ -11,6 +11,7 @@ export abstract class CenteredShape extends Shape<CurvePath> {
 	private _cx: number = 0
 
 	get cx(): number {
+		this.trackGeometry()
 		return this._cx
 	}
 
@@ -25,6 +26,7 @@ export abstract class CenteredShape extends Shape<CurvePath> {
 	private _cy: number = 0
 
 	get cy(): number {
+		this.trackGeometry()
 		return this._cy
 	}
 
@@ -75,6 +77,7 @@ export class Ellipse extends CenteredShape {
 	private _rx: number = 0
 
 	get rx(): number {
+		this.trackGeometry()
 		return this._rx
 	}
 
@@ -89,6 +92,7 @@ export class Ellipse extends CenteredShape {
 	private _ry: number = 0
 
 	get ry(): number {
+		this.trackGeometry()
 		return this._ry
 	}
 
@@ -103,6 +107,7 @@ export class Ellipse extends CenteredShape {
 	private _xAxisAngle: number = 0
 
 	get xAxisAngle(): number {
+		this.trackGeometry()
 		return this._xAxisAngle
 	}
 

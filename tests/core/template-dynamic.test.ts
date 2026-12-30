@@ -107,7 +107,7 @@ class Choices extends PaintComponent {
 
 
 describe('Dynamic paint templates', () => {
-	test('updates fields, transfers caller content and removes listeners on replacement', async () => {
+	test('updates fields, transfers caller content and keeps listeners on their original targets', async () => {
 		let left = new MemoryRenderer()
 		let right = new MemoryRenderer()
 		let scene = new PaintScene(left, right)
@@ -133,7 +133,7 @@ describe('Dynamic paint templates', () => {
 		let next = host.children[1] as Alternate
 		expect(next).toBeInstanceOf(Alternate)
 		expect(next.state).toBe(0)
-		expect(first.connected).toBe(false)
+		expect(first.attached).toBe(false)
 		expect(next.label).toBe('third')
 		expect(next.children[0]).toBeInstanceOf(Stack)
 		expect((next.children[0] as Stack).children[0] === supplied).toBe(true)
@@ -145,7 +145,46 @@ describe('Dynamic paint templates', () => {
 		await scene.untilRendered()
 		first.fire('select', 2)
 		next.fire('select', 3)
-		expect(host.selected.mock.calls).toEqual([['second', 1], ['third', 3]])
+		expect(host.selected.mock.calls).toEqual([['second', 1], ['third', 2], ['third', 3]])
+		scene.dispose()
+	})
+
+	test('a dynamic receiver without an outlet releases the previous layout content', async () => {
+		class Entry extends PaintComponent {}
+		class Hidden extends PaintComponent {
+
+			/** Renders the receiver's own rectangle without placing the caller's content. */
+			protected override render() {
+				return paint`<Rect />`
+			}
+		}
+
+		class View extends PaintComponent {
+
+			/** The constructor that selects direct placement or a receiver with its own template. */
+			type: typeof Row | typeof Hidden = Row
+
+			protected override render() {
+				return paint`<${this.type}><Entry /></>`
+			}
+		}
+
+		let scene = new PaintScene()
+		let view = new View()
+		scene.mount(view)
+		await scene.untilRendered()
+		let entry = (view.firstChild as Row).firstChild as Entry
+		expect(entry.connected).toBe(true)
+
+		view.type = Hidden
+		await scene.untilRendered()
+		expect(entry.attached).toBe(false)
+		expect(entry.connected).toBe(false)
+
+		view.type = Row
+		await scene.untilRendered()
+		expect((view.firstChild as Row).firstChild).toBe(entry)
+		expect(entry.connected).toBe(true)
 		scene.dispose()
 	})
 
@@ -204,7 +243,7 @@ describe('Dynamic paint templates', () => {
 		host.id = 2
 		await scene.untilRendered()
 		expect(host.children).toHaveLength(3)
-		expect(original.connected || text.connected || cached.connected || standalone.connected).toBe(false)
+		expect(original.attached || text.attached || cached.attached || standalone.attached).toBe(false)
 		expect((host.children[1] as Text).text).toBe('2')
 
 		host.label = 'C'

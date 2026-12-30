@@ -18,6 +18,7 @@ export abstract class Segment extends GeneratedPath {
 	private _x1: number
 
 	get x1(): number {
+		this.trackGeometry()
 		return this._x1
 	}
 
@@ -32,6 +33,7 @@ export abstract class Segment extends GeneratedPath {
 	private _y1: number
 
 	get y1(): number {
+		this.trackGeometry()
 		return this._y1
 	}
 
@@ -46,6 +48,7 @@ export abstract class Segment extends GeneratedPath {
 	private _x2: number
 
 	get x2(): number {
+		this.trackGeometry()
 		return this._x2
 	}
 
@@ -60,12 +63,24 @@ export abstract class Segment extends GeneratedPath {
 	private _y2: number
 
 	get y2(): number {
+		this.trackGeometry()
 		return this._y2
 	}
 
 	set y2(value: number) {
 		if (this._y2 !== value) {
 			this._y2 = value
+			this.invalidateSource()
+		}
+	}
+
+	/** Commit both endpoints as one geometry change, preserving controls and arc options. */
+	setEndpoints(x1: number, y1: number, x2: number, y2: number) {
+		if (this._x1 !== x1 || this._y1 !== y1 || this._x2 !== x2 || this._y2 !== y2) {
+			this._x1 = x1
+			this._y1 = y1
+			this._x2 = x2
+			this._y2 = y2
 			this.invalidateSource()
 		}
 	}

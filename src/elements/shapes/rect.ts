@@ -1,7 +1,10 @@
+import {trackGetOne} from 'lupos'
+import {LayoutAxis, LayoutConstraints} from '../../core/layout-types'
 import {PaintElementType} from '../../core/paint-types'
-import {Box} from 'ff-kit'
+import {Box, NumberUtils} from 'ff-kit'
 import {CurvePath} from '../../geometry'
 import {PaintSource, Shape} from './shape'
+import {NotificationKey} from '../../core/notification-keys'
 
 
 /** A filled rectangle with its origin at the top left. */
@@ -25,6 +28,7 @@ export class Rect extends Shape<CurvePath> {
 
 	/** Intrinsic width. */
 	get width() {
+		this.trackGeometry()
 		return this.rectWidth
 	}
 
@@ -37,6 +41,7 @@ export class Rect extends Shape<CurvePath> {
 
 	/** Intrinsic height. */
 	get height() {
+		this.trackGeometry()
 		return this.rectHeight
 	}
 
@@ -47,10 +52,51 @@ export class Rect extends Shape<CurvePath> {
 		}
 	}
 
+	/** Both dimensions accept exact allocations without modifying authored geometry. */
+	override get layoutAxes() {
+		return LayoutAxis.Both
+	}
+
+	/** Width used by the path and native renderers. */
+	get actualWidth() {
+		trackGetOne(this, NotificationKey.LocalBox)
+		return this.allocatedWidth ?? (this.attached ? this.rectWidth : this.width)
+	}
+
+	/** Height used by the path and native renderers. */
+	get actualHeight() {
+		trackGetOne(this, NotificationKey.LocalBox)
+		return this.allocatedHeight ?? (this.attached ? this.rectHeight : this.height)
+	}
+
+	/** Speculative measurement must leave the displayed path intact. */
+	protected override measureConstrained(limits: LayoutConstraints) {
+		return new Box(0, 0, limits.constrainWidth(this.width), limits.constrainHeight(this.height))
+	}
+
+	/** @internal Change only the rendered geometry when the allocated dimensions change. */
+	override $setLayoutSize(width: number | null, height: number | null) {
+		let changed = (this.allocatedWidth ?? this.rectWidth) !== (width ?? this.rectWidth)
+			|| (this.allocatedHeight ?? this.rectHeight) !== (height ?? this.rectHeight)
+
+		super.$setLayoutSize(width, height)
+
+		if (changed) {
+			this.invalidateRenderGeometry()
+		}
+	}
+
+	/** @internal A move to a plain group restores authored dimensions. */
+	override $resetLayout() {
+		this.$setLayoutSize(null, null)
+		super.$resetLayout()
+	}
+
 	/** Horizontal corner radius. */
 	private _rx: number = 0
 
 	get rx(): number {
+		this.trackGeometry()
 		return this._rx
 	}
 
@@ -65,6 +111,7 @@ export class Rect extends Shape<CurvePath> {
 	private _ry: number = 0
 
 	get ry(): number {
+		this.trackGeometry()
 		return this._ry
 	}
 
@@ -77,8 +124,10 @@ export class Rect extends Shape<CurvePath> {
 
 	/** Share radius normalization between the curve and native drawing backends. */
 	get cornerRadii() {
-		let rx = Math.max(0, Math.min(this.rx || this.ry, this.width / 2))
-		let ry = Math.max(0, Math.min(this.ry || this.rx, this.height / 2))
+		this.trackGeometry()
+		
+		let rx = NumberUtils.clamp(this.rx || this.ry, 0, this.actualWidth / 2)
+		let ry = NumberUtils.clamp(this.ry || this.rx, 0, this.actualHeight / 2)
 		
 		return rx && ry ? {rx, ry} : {rx: 0, ry: 0}
 	}
@@ -86,7 +135,7 @@ export class Rect extends Shape<CurvePath> {
 	/** Round corners using at most half of either edge. */
 	protected override createPath() {
 		let path = new CurvePath()
-		let {width, height} = this
+		let {actualWidth: width, actualHeight: height} = this
 		let {rx, ry} = this.cornerRadii
 
 		if (rx && ry) {

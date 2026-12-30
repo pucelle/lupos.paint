@@ -68,7 +68,7 @@ test('publish only outputs that differ from the first recorded values', async ()
 	changes.record(rect, NotificationKey.LocalBox, null)
 	changes.record(rect, NotificationKey.WorldOpacity, 0)
 
-	// Resetting the pass diagnostic must preserve the next batch.
+	// Resetting diagnostics for this pass must leave the next batch intact.
 	changes.resetDiagnostic()
 	expect(changes.lastChange).toBe('')
 	changes.publish()
@@ -310,7 +310,7 @@ test('setTranslation retains the linear part and previous snapshots', async () =
 	expect(authored.willUpdate).toHaveBeenCalledOnce()
 	expect(world.willUpdate).toHaveBeenCalledOnce()
 
-	// Two authored translations can cancel before the next world pass.
+	// The second translation cancels the first before world transforms are recomputed.
 	rect.setTranslation(10, 20)
 	rect.setTranslation(-7, 8)
 	await scene.untilRendered()
@@ -533,7 +533,7 @@ test('tree order and sibling reads follow markers, moves and connection changes'
 	group.append(a, b)
 	let order = observe(() => PaintNode.compareTreeOrder(a, b))
 	let sibling = observe(() => a.nextSibling)
-	let mount = observe(() => b.connected)
+	let mount = observe(() => b.attached)
 	scene.mount(group)
 	await scene.untilRendered()
 	expect(mount.willUpdate).toHaveBeenCalled()

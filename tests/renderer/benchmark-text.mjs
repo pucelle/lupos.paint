@@ -3,14 +3,14 @@ import {TextMeasurement} from '/paint/elements/helpers/font-text/text-measuremen
 import {measure, median, ROUNDS} from './benchmark-helpers.mjs'
 
 
-/** Compare short labels, repeated tokens and fallback wrapping with real browser fonts. */
+/** Compares short labels, repeated tokens, and fallback wrapping using browser fonts. */
 function benchmarkText(name, value, spacing = 0) {
 	let text = new Text(value)
 	text.fontFamily = 'Arial'
 	text.letterSpacing = spacing
 	let runs = [{text: value}]
 
-	/** Count provider calls separately from the timing rounds. */
+	/** Count calls to the measurer separately so instrumentation does not affect the timing rounds. */
 	let original = text.measurer
 	let calls = 0
 	text.measurer = (token, font) => {
@@ -24,7 +24,7 @@ function benchmarkText(name, value, spacing = 0) {
 	let intrinsicCalls = calls - layoutCalls
 	text.measurer = original
 
-	/** Exercise a fresh layout without reusing the text element's completed lines. */
+	/** Creates a fresh layout without reusing the element's completed lines. */
 	function layout() {
 		let result = new TextMeasurement(text, runs, 180)
 		if (result.lines.length !== sample.lines.length || result.height !== sample.height) {
@@ -32,7 +32,7 @@ function benchmarkText(name, value, spacing = 0) {
 		}
 	}
 
-	/** Isolate minimum width queries from initial wrapping. */
+	/** Measures the minimum width independently of initial wrapping. */
 	function intrinsic() {
 		if (sample.getMinWidth() !== minimum) {
 			throw new Error('Unstable minimum width for ' + name)

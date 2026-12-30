@@ -1,4 +1,5 @@
 import {Coord, Direction} from 'ff-kit'
+import {snapshotSpacing} from './spacing'
 
 
 /** Edge spacing in top, right, bottom, left shorthand order. */
@@ -31,6 +32,13 @@ export interface StackPosition {
 
 /** A child's instructions to its immediate layout parent. */
 export interface LayoutOptions {
+
+	/**
+	 * Cover the full layout frame including padding, inset by margin.
+	 * Excludes this item from measurement and takes precedence over position and anchor.
+	 * Yoy may treat it as CSS `inset(0)`.
+	 */
+	fill?: boolean
 
 	/** Space outside the item. */
 	margin?: LayoutSpacing
@@ -71,14 +79,14 @@ export interface LayoutOptions {
 
 
 /** Snapshot mutable inputs while retaining the shared direction objects. */
-export function snapshotLayoutOptions(value: LayoutOptions | null) {
+export function snapshotLayoutOptions(value: LayoutOptions | null): Readonly<LayoutOptions> | null {
 	if (!value) {
 		return null
 	}
 
 	let options = {...value}
-	if (options.margin && typeof options.margin !== 'number') {
-		options.margin = Object.freeze([...options.margin]) as LayoutSpacing
+	if (options.margin !== undefined) {
+		options.margin = snapshotSpacing(options.margin)
 	}
 
 	if (options.shift) {

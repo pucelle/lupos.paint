@@ -1,7 +1,7 @@
 import './setup'
 import {describe, expect, test, vi} from 'vitest'
-import {type Binding, type Disposable, type Part, UpdateQueue, SlotContentType} from 'lupos'
-import {PaintComponent, PaintGroup, PaintScene, PaintTemplateResult, PaintTemplateSlot, Rect, Row, Text, paint} from 'lupos.paint'
+import {type Binding, type Disposable, type Part, PartPositionType, UpdateQueue, SlotContentType} from 'lupos'
+import {PaintComponent, PaintGroup, PaintProjection, PaintScene, PaintTemplateMaker, PaintTemplateResult, PaintTemplateSlot, Rect, Row, Text, paint} from 'lupos.paint'
 
 
 /** A distinct fallback for each physical outlet. */
@@ -197,6 +197,89 @@ describe('Specialized content', () => {
 
 
 describe('Named projection and custom bindings', () => {
+	test('retains default content across named updates and defers unused names', () => {
+		let panel = new Panel()
+		let source = new PaintProjection(panel)
+		let make = (value: number) => paint`<Rect .width=${value} />`
+		let unused = make(5)
+		let init = vi.spyOn(unused.maker, 'make')
+
+		try {
+			source.update([['title', unused]])
+			expect(source.has('title')).toBe(true)
+			expect(source.has('')).toBe(false)
+			expect(init).not.toHaveBeenCalled()
+
+			source.update(make(10))
+			let body = source.resolve()![0] as Rect
+			expect(source.resolve('title')).toBeUndefined()
+
+			source.update([['title', make(20)], ['', make(30)], ['title', make(40)]])
+			let titles = source.resolve('title')! as Rect[]
+			expect(titles.map(rect => rect.width)).toEqual([20, 40])
+			expect(source.resolve('title')).toBe(titles)
+			expect(source.resolve()![0]).toBe(body)
+			expect(body.width).toBe(30)
+
+			source.update(make(50))
+			expect(source.has('title')).toBe(false)
+			expect(source.resolve('title')).toBeUndefined()
+			expect(source.resolve()![0]).toBe(body)
+			expect(body.width).toBe(50)
+		}
+		finally {
+			init.mockRestore()
+			source.dispose()
+		}
+
+		expect(panel.$projection).toBeNull()
+	})
+
+	test('connects named children in receiver order and ignores a stale outlet during transfer', () => {
+		let source = new PaintProjection(new Panel())
+		let first = new PaintTemplateSlot()
+		let second = new PaintTemplateSlot()
+		let log: string[] = []
+
+		/**
+		 * Creates a component that records connection order
+		 * independently of the caller's declaration order.
+		 */
+		function make(name: string) {
+			let part = {
+				afterConnectCallback() {
+					log.push('connect ' + name)
+				},
+				beforeDisconnectCallback() {
+					log.push('release ' + name)
+				},
+				dispose() {},
+			}
+
+			let maker = new PaintTemplateMaker(() => ({
+				roots: [new Rect()],
+				parts: [part, PartPositionType.DirectChildNode],
+			}))
+			return new PaintTemplateResult(maker, [], null)
+		}
+
+		source.update([['title', make('title')], ['', make('body')]])
+		source.resolve()
+		source.place('', first)
+		source.resolve('title')
+		source.place('title', second)
+		expect(log).toEqual([])
+
+		source.afterConnectCallback(0)
+		source.place('', new PaintTemplateSlot())
+		source.release('', first, 0)
+		expect(log).toEqual(['connect body', 'connect title'])
+
+		source.beforeDisconnectCallback(0)
+		expect(log.slice(2)).toEqual(['release body', 'release title'])
+		source.dispose()
+	})
+
 	test('interleaved names preserve evaluation, lazy fallback and identity across constructors', async () => {
 		let scene = new PaintScene()
 		let caller = new Caller()
@@ -442,6 +525,28 @@ describe('Asynchronous paint content', () => {
 		scene.dispose()
 	})
 
+	test('a settled promise waits for its slot to reconnect, even with a mounted marker', async () => {
+		let scene = new PaintScene()
+		let group = new Row()
+		scene.mount(group)
+		let source = Promise.withResolvers<string>()
+		let slot = new PaintTemplateSlot(group)
+		slot.update(source.promise)
+		slot.afterConnectCallback(0)
+		slot.beforeDisconnectCallback(0)
+		source.resolve('done')
+		await Promise.resolve()
+		await scene.untilRendered()
+		expect(labels(group)).toEqual([])
+
+		slot.afterConnectCallback(0)
+		await scene.untilRendered()
+		expect(labels(group)).toEqual(['done'])
+		slot.beforeDisconnectCallback(0)
+		slot.dispose()
+		scene.dispose()
+	})
+
 	test('disposal stops a pending source even when its marker is still mounted', async () => {
 		let scene = new PaintScene()
 		let group = new Row()
@@ -449,6 +554,7 @@ describe('Asynchronous paint content', () => {
 		let source = Promise.withResolvers<string>()
 		let slot = new PaintTemplateSlot(group)
 		slot.update(source.promise)
+		slot.afterConnectCallback(0)
 		await scene.untilRendered()
 
 		slot.dispose()

@@ -10,7 +10,10 @@ const SIDE = 16
 const SAMPLES = 512
 
 
-/** Compare row groups, ordered siblings and a deterministic permutation of the same cells. */
+/**
+ * Compares hit testing for grouped rows, ordered siblings,
+ * and a fixed permutation of the same cells.
+ */
 async function benchmark(count, tree) {
 	let grouped = tree === 'rows'
 	let renderer = new CanvasRenderer(undefined, {
@@ -31,7 +34,8 @@ async function benchmark(count, tree) {
 			scene.mount(parent)
 		}
 		for (let x = 0; x < COLUMNS; x++) {
-			// A stride coprime to both counts spreads each sibling range over the viewport.
+
+			// A stride coprime to both counts distributes each sibling range across the viewport.
 			let index = y * COLUMNS + x
 			let slot = tree === 'shuffled' ? index * 3821 % count : index
 			let left = slot % COLUMNS * PITCH

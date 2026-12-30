@@ -93,6 +93,48 @@ describe('Delegated paint interaction', () => {
 		scene.dispose()
 	})
 
+	test('a leaving branch ignores input until its template reconnects', async () => {
+		class Button extends PaintComponent {
+
+			/** Whether the target is visible. Reversing its leave reuses the same instance. */
+			show = true
+
+			protected override render() {
+				return paint`
+					<lu:if ${this.show} cache>
+						<PaintGroup :transition.leave=${fade({duration: 100})}>
+							<Rect .width=${50} .height=${20} />
+						</PaintGroup>
+					</lu:if>
+				`
+			}
+		}
+
+		let {view, send} = fixture()
+		let scene = new PaintScene(view)
+		scene.transitions.manual = true
+		let button = new Button()
+		scene.mount(button)
+		await scene.untilRendered()
+		let rect = (button.children[0] as PaintGroup).children[0] as Rect
+		let click = vi.fn()
+		rect.on('click', click)
+
+		button.show = false
+		await scene.untilRendered()
+		scene.transitions.advance(50)
+		await scene.untilRendered()
+		expect(rect.worldOpacity).toBeGreaterThan(0)
+		send(rect)
+		expect(click).not.toHaveBeenCalled()
+
+		button.show = true
+		await scene.transitions.untilEnd()
+		send(rect)
+		expect(click).toHaveBeenCalledOnce()
+		scene.dispose()
+	})
+
 	test('hover differences skip shared ancestors and track individual pointer IDs', async () => {
 		let {view, send} = fixture()
 		let scene = new PaintScene(view)

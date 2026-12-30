@@ -1,6 +1,5 @@
 import {FrameLoop} from 'lupos'
 import type {Transition} from '../transitions/transition'
-import type {PaintElement} from './nodes/element'
 import type {PaintScene} from './scene'
 
 
@@ -12,25 +11,26 @@ export class PaintSceneTransitions {
 
 	/** Includes preparations waiting for layout or an asynchronous getter. */
 	private active = new Set<Transition>()
+
+	/** The controllers waiting for their first settled layout. */
 	private preparations = new Set<Transition>()
+
+	/** The controllers that need time updates, including delayed effects. */
 	private playing = new Set<Transition>()
 
-	/** Index only active targets so removing many nodes does not scan all running effects. */
-	private targets = new WeakMap<PaintElement, Set<Transition>>()
+	/** The number of physical removals still waiting for their parts to disconnect. */
+	private removals = 0
 
-	/** Removal promises include physical detach and final binding release. */
-	private removals = new Set<Promise<void>>()
+	/** Concurrent callers share one wait until both playback and removal settle. */
+	private completion?: PromiseWithResolvers<void>
 
-	/** Clock state for automatic and externally driven playback. */
-	private loop = new FrameLoop(elapsed => {
-		let delta = elapsed - this.previous
-		this.previous = elapsed
-		if (delta > 0) {
-			this.advance(delta)
-		}
-	})
-	private previous = 0
+	/** The shared frame loop for automatic playback. */
+	private loop = FrameLoop.fromDelta(delta => this.advance(delta))
+
+	/** Whether the caller drives playback manually. */
 	private external = false
+
+	/** Whether the scene accepts new transitions. */
 	private allowed = true
 
 	constructor(scene: PaintScene) {
@@ -66,24 +66,20 @@ export class PaintSceneTransitions {
 
 	/** @internal Whether playback or the resulting physical removals are still outstanding. */
 	get $pending() {
-		return this.running || this.removals.size > 0
+		return this.running || this.removals > 0
 	}
 
 	/** Recheck at presentation in case a reversal starts another transition in the same turn. */
 	private notifyIfSettled() {
 		if (!this.$pending) {
 			this.scene.$updater.transitionsSettled()
+			this.completion?.resolve()
+			this.completion = undefined
 		}
 	}
 
 	/** @internal Resolve origins after arrangement, before the first presentation. */
 	$schedule(transition: Transition) {
-		let targets = this.targets.get(transition.el)
-		if (!targets) {
-			this.targets.set(transition.el, targets = new Set())
-		}
-		targets.add(transition)
-
 		this.active.add(transition)
 		this.preparations.add(transition)
 		this.scene.$updater.requestPaint()
@@ -111,23 +107,11 @@ export class PaintSceneTransitions {
 
 	/** @internal Release an interrupted or completed run. */
 	$delete(item: Transition) {
-		this.targets.get(item.el)?.delete(item)
 		this.preparations.delete(item)
 		this.active.delete(item)
 		this.playing.delete(item)
 		this.syncClock()
 		this.notifyIfSettled()
-	}
-
-	/** @internal Imperative transitions have no binding to perform cancellation. */
-	$detach(element: PaintElement) {
-		let targets = this.targets.get(element)
-		if (targets) {
-			for (let item of targets) {
-				item.cancel()
-			}
-			this.targets.delete(element)
-		}
 	}
 
 	/** Stop requesting frames as soon as the last effect ends. */
@@ -136,7 +120,6 @@ export class PaintSceneTransitions {
 			this.loop.cancel()
 		}
 		else if (!this.loop.running) {
-			this.previous = 0
 			this.loop.start()
 		}
 	}
@@ -168,13 +151,17 @@ export class PaintSceneTransitions {
 
 	/** @internal Include deferred detach in the completion boundary. */
 	$waitForRemoval(promise: Promise<void>) {
-		this.removals.add(promise)
+		this.removals++
+
 		let settled = () => {
-			this.removals.delete(promise)
+			this.removals--
 			this.notifyIfSettled()
 		}
 
 		promise.then(settled, error => {
+			this.completion?.reject(error)
+			this.completion = undefined
+			
 			settled()
 			this.scene.$updater.componentFailed(error)
 		})
@@ -188,7 +175,8 @@ export class PaintSceneTransitions {
 				return
 			}
 
-			await Promise.all([...Array.from(this.active, item => item.untilEnd()), ...this.removals])
+			this.completion ??= Promise.withResolvers<void>()
+			await this.completion.promise
 		} while (!this.scene.disposed)
 	}
 }

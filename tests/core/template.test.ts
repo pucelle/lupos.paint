@@ -104,7 +104,7 @@ describe('Compiled paint templates', () => {
 		scene.dispose()
 	})
 
-	test('updates a handler in place and reconnects once before connected fires', async () => {
+	test('updates a retained handler and preserves it across remounts', async () => {
 		let scene = new PaintScene()
 		let view = new Dashboard()
 		scene.mount(view)
@@ -123,7 +123,7 @@ describe('Compiled paint templates', () => {
 		await scene.untilRendered()
 		expect(row.children[1]).toBe(badge)
 		badge.fire('select', 4)
-		expect(view.calls).toEqual([0, 1, -2, 0, -4])
+		expect(view.calls).toEqual([0, 1, -2, -3, 0, -4])
 		scene.dispose()
 	})
 })

@@ -108,8 +108,8 @@ describe('Paint host for shared templates', () => {
 		slot.dispose()
 
 		let block = new PaintForBlock(null)
-		let loop = new PaintTemplateMaker(() => ({roots: [block]})).make(null)
-		expect(loop.getFirstNode()).toBe(block)
+		let loop = new PaintTemplateMaker(() => ({roots: [block.marker]})).make(null)
+		expect(loop.getFirstNode()).toBe(block.marker)
 		block.range.replace([rect])
 		expect(loop.getFirstNode()).toBe(rect)
 		block.dispose()

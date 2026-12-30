@@ -1,4 +1,5 @@
-import {Connectable, getComponentSlotParameter, PartCallbackParameterMask, runTracked, getIncrementalId, IN_DEV, Observed, promisify, untrack, Updatable, UpdateQueue, watchComponentUpdate} from 'lupos'
+import {reportUpdateError} from './scene-updater'
+import {Connectable, Part, getComponentSlotParameter, PartCallbackParameterMask, runTracked, getIncrementalId, IN_DEV, Observed, promisify, untrack, Updatable, UpdateQueue, watchComponentUpdate} from 'lupos'
 import type {PaintProjection} from '../template/projection'
 import {PaintRenderResult, PaintTemplateSlot} from '../template/template-slot'
 import {LayoutAxis, LayoutConstraints} from './layout-types'
@@ -13,29 +14,37 @@ export type {PaintRenderResult} from '../template/template-slot'
 /** Events scoped to lifecycle of a component. */
 export interface PaintComponentEvents {
 
-	/** Fired after connected to a scene and observers connected. */
+	/** Fired after `onConnected()` returns if the component is still connected. */
 	connected: () => void
 
 	/** The most recent result has been applied to the child list. */
 	updated: () => void
 
-	/** Fired before the component leaves its scene. */
+	/** Fired when disconnection begins, before the component disconnects its child parts. */
 	'will-disconnect': () => void
 }
 
 
-/** Track lifecycle milestones and retries across update passes. */
-const enum ComponentState {
-	Created = 1 << 0,
-	Ready = 1 << 1,
-	Failed = 1 << 2,
-	Connecting = 1 << 3,
+/** Represents the component's lifecycle flags. Flags shared with `lupos.html` use the same bits. */
+const enum ComponentStateMask {
+	Created = 1 << 1,
+	ReadyAlready = 1 << 2,
+	Connected = 1 << 3,
+
+	/** Whether the next successful render must retry layout. */
+	UpdateFailed = 1 << 6,
+
+	/**
+	 * Whether connection hooks are running.
+	 * A hook can remove and remount the component synchronously.
+	 */
+	Connecting = 1 << 7,
 }
 
 
 /** Reactive group whose render result is synchronized before the scene measures its elements. */
 export class PaintComponent<E = {}> extends PaintGroup<E & PaintComponentEvents>
-	implements Observed, Connectable, Updatable
+	implements Observed, Connectable, Updatable, Part
 {
 
 	/** Distinguish reactive components from plain groups. */
@@ -90,75 +99,147 @@ export class PaintComponent<E = {}> extends PaintGroup<E & PaintComponentEvents>
 		return this.sizingChild?.layoutBox ?? super.layoutBox
 	}
 
-	/** Stable identity for the Lupos update queue. */
-	readonly iid = getIncrementalId()
+	/** Stable identity for the Lupos update queue, controls update order. */
+	readonly iid: number = getIncrementalId()
 
-	/** @internal Supplied children have their caller's context and a single physical outlet. */
+	/** Creation, current connection and update states. */
+	protected $stateMask: ComponentStateMask | 0 = 0
+
+	/** Lazily allocated for components to patch render result to child contents. */
+	protected $contentSlot: PaintTemplateSlot | null = null
+
+	/** @internal The slot projection contents, if have. */
 	$projection: PaintProjection | null = null
 
-	/** @internal Dynamic layout tags can receive their children before connection. */
-	get $rendersContent() {
+	/**
+	 * Whether should delay the connection for template assigning properties firstly.
+	 * When create instance directly and manually, it persist `false.`
+	 * @internal
+	 */
+	$templateOwned = false
+
+	/**
+	 * The flags for the next content slot connection, or `undefined` if none is pending.
+	 * A value of `0` is valid.
+	 */
+	private contentSlotParam?: PartCallbackParameterMask | 0
+
+	/**
+	 * The pending leave for the current disconnection.
+	 * Reconnecting invalidates it.
+	 * @untracked
+	 */
+	declare private pendingDisconnect?: Promise<void>
+
+	/** @internal Test the render has overwritten and can render any content. */
+	get $willRenderAnyContent(): boolean {
 		return this.render !== PaintComponent.prototype.render
 	}
 
-	/** Lazily allocated only for components that supply a render result. */
-	protected $contentSlot: PaintTemplateSlot | null = null
+	/** Whether had connected. */
+	get connected(): boolean {
+		return (this.$stateMask & ComponentStateMask.Connected) > 0
+	}
 
-	/** Creation, current connection and update milestones. */
-	private lifecycleState = 0
+	/** Whether is disconnecting. */
+	get disconnecting(): boolean {
+		return !!this.pendingDisconnect
+	}
 
-	/** Queue the first update before connection hooks can wait for it. */
-	protected override onAttach(this: PaintComponent, direct = true) {
-		// A nested detach or remount takes ownership of the pending connection.
-		this.lifecycleState |= ComponentState.Connecting
-		super.onAttach(direct)
+	/** Called when the node attaches to a scene. Connects a manually mounted component. */
+	protected override onAttach() {
+		super.onAttach()
 
-		if (!(this.lifecycleState & ComponentState.Connecting)) {
-			return
-		}
-
-		if (!(this.lifecycleState & ComponentState.Created)) {
-			this.lifecycleState |= ComponentState.Created
-			this.onCreated()
-		}
-
-		if (this.lifecycleState & ComponentState.Connecting) {
-			this.willUpdate()
-			this.onConnected()
-		}
-
-		if (this.lifecycleState & ComponentState.Connecting) {
-			this.lifecycleState &= ~ComponentState.Connecting
-			this.fire('connected')
-			
-			if (this.connected) {
-				let param = direct ? PartCallbackParameterMask.AsDirectNode : 0
-				this.$contentSlot?.afterConnectCallback(getComponentSlotParameter(param, false))
-			}
+		if (!this.$templateOwned && this.scene) {
+			this.afterConnectCallback(PartCallbackParameterMask.AsDirectNode)
 		}
 	}
 
-	/** Stop dependency notifications while the old scene is still accessible. */
-	protected override onDetach(this: PaintComponent) {
-		this.lifecycleState &= ~ComponentState.Connecting
-		untrack(this)
-		this.onWillDisconnect()
-		this.fire('will-disconnect')
-		this.$contentSlot?.beforeDisconnectCallback(PartCallbackParameterMask.MoveImmediately)
+	/** Called when the node detaches. Immediately disconnects a manually mounted component. */
+	protected override onDetach() {
+		if (!this.$templateOwned) {
+			this.beforeDisconnectCallback(PartCallbackParameterMask.MoveImmediately)
+		}
+
 		super.onDetach()
 	}
 
-	/** Share Lupos's deduplication and creation ordering with HTML components. */
+	/**
+	 * Called after the template assigns inputs and references.
+	 * Child parts connect in `handleUpdated()` after rendering.
+	 */
+	afterConnectCallback(this: PaintComponent, param: PartCallbackParameterMask | 0) {
+		if (this.connected) {
+			return
+		}
+
+		if (this.pendingDisconnect) {
+			this.pendingDisconnect = undefined
+		}
+
+		this.$stateMask |= ComponentStateMask.Connected | ComponentStateMask.Connecting
+		this.contentSlotParam = getComponentSlotParameter(param, false)
+
+		if ((this.$stateMask & ComponentStateMask.Created) === 0) {
+			this.$stateMask |= ComponentStateMask.Created
+			this.onCreated()
+		}
+
+		if (this.$stateMask & ComponentStateMask.Connecting) {
+			UpdateQueue.enqueue(this)
+			this.onConnected()
+		}
+
+		if (this.$stateMask & ComponentStateMask.Connecting) {
+			this.$stateMask &= ~ComponentStateMask.Connecting
+			this.fire('connected')
+		}
+	}
+
+	/**
+	 * Called before disconnection.
+	 * Stops tracking and notifies observers before disconnecting rendered content.
+	 */
+	beforeDisconnectCallback(this: PaintComponent, param: PartCallbackParameterMask | 0): Promise<void> | void {
+		if (this.connected) {
+			this.$stateMask &= ~(ComponentStateMask.Connected | ComponentStateMask.Connecting)
+			this.contentSlotParam = undefined
+			untrack(this)
+			this.onWillDisconnect()
+			this.fire('will-disconnect')
+		}
+		else if (!this.disconnecting) {
+			return
+		}
+
+		let promise = this.$contentSlot?.beforeDisconnectCallback(getComponentSlotParameter(param, false))
+		if (promise) {
+			this.pendingDisconnect = promise
+
+			return promise.finally(() => {
+				if (this.pendingDisconnect === promise) {
+					this.pendingDisconnect = undefined
+				}
+			})
+		}
+		else if (this.pendingDisconnect) {
+			this.pendingDisconnect = undefined
+		}
+	}
+
+	/**
+	 * Schedules at most one pending update for a connected component.
+	 * Updates run in creation order.
+	 */
 	willUpdate() {
-		if (this.connected && !this.$disconnecting) {
+		if (this.connected) {
 			UpdateQueue.enqueue(this)
 		}
 	}
 
 	/** Lupos may dequeue a component after its subtree was removed. */
 	update(this: PaintComponent) {
-		let scene = this.scene
-		if (!scene) {
+		if (!this.connected) {
 			return
 		}
 
@@ -169,19 +250,41 @@ export class PaintComponent<E = {}> extends PaintGroup<E & PaintComponentEvents>
 
 			this.updateRendering()
 
-			if (this.scene === scene) {
+			if (this.connected) {
 				this.handleUpdated()
-
-				// A retry can return the same nodes while the previous layout is still pending.
-				if (this.lifecycleState & ComponentState.Failed) {
-					this.lifecycleState &= ~ComponentState.Failed
-					this.invalidateLayout()
-				}
 			}
 		}
 		catch (error) {
-			this.lifecycleState |= ComponentState.Failed
-			scene.$updater.componentFailed(error)
+			this.$stateMask |= ComponentStateMask.UpdateFailed
+			reportUpdateError(this, error)
+		}
+	}
+
+	/** Connects child parts before firing `updated` and calling `onReady()` for the first time. */
+	protected handleUpdated(this: PaintComponent) {
+		let contentSlotParam = this.contentSlotParam
+		if (contentSlotParam !== undefined) {
+			this.contentSlotParam = undefined
+			this.$contentSlot?.afterConnectCallback(contentSlotParam)
+
+			// A child can remove this component from its connection callback.
+			if (!this.connected) {
+				return
+			}
+		}
+
+		this.onUpdated()
+		this.fire('updated')
+
+		if ((this.$stateMask & ComponentStateMask.ReadyAlready) === 0) {
+			this.$stateMask |= ComponentStateMask.ReadyAlready
+			this.onReady()
+		}
+
+		// A retry can return the same nodes while the previous layout is still pending.
+		if (this.$stateMask & ComponentStateMask.UpdateFailed) {
+			this.$stateMask &= ~ComponentStateMask.UpdateFailed
+			this.invalidateLayout()
 		}
 	}
 
@@ -189,37 +292,21 @@ export class PaintComponent<E = {}> extends PaintGroup<E & PaintComponentEvents>
 	protected updateRendering(this: PaintComponent) {
 		let result = runTracked(this, () => this.render())
 
-		if (result === undefined && this.$projection) {
-			result = this.$projection.resolve()
-		}
+		if (result !== undefined || this.$projection) {
+			if (!this.$contentSlot) {
+				this.$contentSlot = this.initContentSlot()
 
-		if (result !== undefined) {
-			this.$contentSlot ??= this.initContentSlot()
-			this.$contentSlot.update(result)
-			if (this.connected) {
-				this.$contentSlot.afterConnectCallback(PartCallbackParameterMask.AsDirectNode)
+				// A new slot inserts its roots directly even when an ancestor connected the host.
+				this.contentSlotParam = PartCallbackParameterMask.AsDirectNode
+					| ((this.contentSlotParam ?? 0) & PartCallbackParameterMask.MoveImmediately)
 			}
-		}
-	}
 
-	/** Create the content slot lazily so manually managed children remain untouched. */
-	protected initContentSlot() {
-		return new PaintTemplateSlot(this)
-	}
-
-	/** Whether this component's template currently supplies any content. */
-	hasContentRendered() {
-		return this.$contentSlot?.hasContent() ?? false
-	}
-
-	/** Complete this component's update before layout and renderer presentation. */
-	protected handleUpdated(this: PaintComponent) {
-		this.onUpdated()
-		this.fire('updated')
-
-		if (!(this.lifecycleState & ComponentState.Ready)) {
-			this.lifecycleState |= ComponentState.Ready
-			this.onReady()
+			if (result === undefined) {
+				this.$contentSlot.project(this, null)
+			}
+			else {
+				this.$contentSlot.update(result)
+			}
 		}
 	}
 
@@ -229,11 +316,13 @@ export class PaintComponent<E = {}> extends PaintGroup<E & PaintComponentEvents>
 	 */
 	protected render(): PaintRenderResult | void {}
 
+	/** Create the content slot lazily so manually managed children remain untouched. */
+	protected initContentSlot() {
+		return new PaintTemplateSlot(this)
+	}
+
 	/** Initialize once after inputs are assigned and before the first render. */
 	onCreated() {}
-
-	/** Connect watchers and resources each time the component joins a scene. */
-	onConnected() {}
 
 	/** Called after reconciliation, before measurement. */
 	protected onUpdated() {}
@@ -241,25 +330,34 @@ export class PaintComponent<E = {}> extends PaintGroup<E & PaintComponentEvents>
 	/** Called once after the first successful update, before descendant layout settles. */
 	protected onReady() {}
 
-	/** Release external subscriptions before leaving the scene. */
+	/**
+	 * Called each time the component connects.
+	 * Use this hook to start watchers and acquire resources.
+	 */
+	onConnected() {}
+
+	/** Called before child parts disconnect. Use this hook to release external subscriptions. */
 	onWillDisconnect() {}
 
-	/** Wait for this turn's update unless the component disconnects first. */
+	/** Runs the callback after this turn's update unless the component disconnects first. */
 	whenUpdated(this: PaintComponent, callback: () => void) {
 		watchComponentUpdate(this, callback)
 	}
 
-	/** Run once on the next scene connection. */
+	/** Runs the callback once when the component next connects. */
 	whenConnected(this: PaintComponent, callback: () => void) {
 		this.once('connected', callback)
 	}
 
-	/** Run once before the next scene disconnection. */
+	/** Runs the callback once before the component next disconnects. */
 	whenWillDisconnect(this: PaintComponent, callback: () => void) {
 		this.once('will-disconnect', callback)
 	}
 
-	/** Wait for content in this connection. Disconnecting before the update leaves the promise pending. */
+	/**
+	 * Returns a promise that resolves after this turn's update.
+	 * It stays pending if the component disconnects first.
+	 */
 	untilUpdated(): Promise<void> {
 		return promisify(this.whenUpdated, this)
 	}
@@ -272,5 +370,10 @@ export class PaintComponent<E = {}> extends PaintGroup<E & PaintComponentEvents>
 	/** Wait for the next disconnection to begin. */
 	untilWillDisconnect(): Promise<void> {
 		return promisify(this.whenWillDisconnect, this)
+	}
+
+	/** Whether this component's template currently supplies any content. */
+	hasContentRendered() {
+		return this.$contentSlot?.hasContent() ?? false
 	}
 }

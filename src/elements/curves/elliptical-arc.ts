@@ -30,6 +30,7 @@ export class EllipticalArc extends ArcSegment {
 	private _rx: number
 
 	get rx(): number {
+		this.trackGeometry()
 		return this._rx
 	}
 
@@ -44,6 +45,7 @@ export class EllipticalArc extends ArcSegment {
 	private _ry: number
 
 	get ry(): number {
+		this.trackGeometry()
 		return this._ry
 	}
 
@@ -58,6 +60,7 @@ export class EllipticalArc extends ArcSegment {
 	private _xAxisAngle: number
 
 	get xAxisAngle(): number {
+		this.trackGeometry()
 		return this._xAxisAngle
 	}
 

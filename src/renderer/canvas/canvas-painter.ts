@@ -1,5 +1,6 @@
 import {Box, Matrix} from 'ff-kit'
-import type {PaintElement, PaintScene} from '../../core'
+import type {PaintElement, PaintGroup, PaintScene} from '../../core'
+import {CHILD_BLOCK_SIZE} from '../../core/nodes/child-blocks'
 import {PaintDamage, ViewportCuller} from '../helpers'
 import {getDetailBlock} from '../helpers/details'
 import {FitBounds} from '../helpers/fit-bounds'
@@ -7,7 +8,8 @@ import {ViewDirty} from '../view-dirty'
 import type {CanvasRenderer} from './canvas-renderer'
 import {CanvasResources} from './canvas-resources'
 import {paintImage} from './elements/image'
-import {paintShape} from './elements/shape'
+import {isTranslation} from '../../core/nodes/relative-transform'
+import {paintShape, type CanvasDrawState} from './elements/shape'
 import {paintText} from './elements/text'
 import {CanvasSurface, pixelBounds} from './helpers/surface'
 import {CanvasSurfacePool} from './helpers/surface-pool'
@@ -15,6 +17,9 @@ import {CanvasSurfacePool} from './helpers/surface-pool'
 
 /** Settings for one draw, including the absolute scene-to-bitmap transform. */
 interface Frame {
+
+	/** Valid only for draws sharing the outer save and restore pair. */
+	state?: CanvasDrawState
 
 	/** Physical pixel grid shared by the main and temporary surfaces. */
 	view: Matrix
@@ -54,7 +59,7 @@ export class CanvasPainter {
 	})
 
 	/** Conservative extent of this target's last successful draw. */
-	private damage = new PaintDamage()
+	readonly damage = new PaintDamage()
 
 	/** Scene-space limits for explicitly bounded views. */
 	private culler = new ViewportCuller()
@@ -73,9 +78,10 @@ export class CanvasPainter {
 			this.damage.clear()
 		}
 
-		let changed = this.damage.update(scene, view)
+		let changed = this.damage.update(scene, view, full)
 		let bitmap = new Box(0, 0, surface.el.width, surface.el.height)
 		let area = bitmap
+
 		if (!full) {
 			if (!changed) {
 				return
@@ -138,9 +144,7 @@ export class CanvasPainter {
 		}
 
 		if (node.isGroup() && !node.clipPath) {
-			for (let child of node.children) {
-				this.includeCrossingPaths(child, area, test, view)
-			}
+			this.forEachVisibleChild(node, test, undefined, child => this.includeCrossingPaths(child, area, test, view))
 		}
 		else if (node.isShape() || node.clipPath) {
 			if (node.isRect() && !node.clipPath && !node.rx && !node.ry && !node.stroke
@@ -177,6 +181,7 @@ export class CanvasPainter {
 		context.save()
 		try {
 			context.resetTransform()
+			frame.state = {transform: Matrix.i()}
 			let clip = new Path2D()
 			clip.rect(area.x - surface.x, area.y - surface.y, area.width, area.height)
 			context.clip(clip)
@@ -202,7 +207,15 @@ export class CanvasPainter {
 			return
 		}
 
-		let transform = node.worldTransform.preMultiply(frame.view)
+		// Children use absolute transforms, so a plain group needs no separate canvas state.
+		if (node.isGroup() && !node.clipPath && !node.mask && node.$effectiveOpacity === 1) {
+			if (node.worldTransform.getDeterminant()) {
+				this.visitChildren(surface, node, frame)
+			}
+			return
+		}
+
+		let transform = frame.view.isI() ? node.worldTransform : node.worldTransform.preMultiply(frame.view)
 		if (!transform.getDeterminant()) {
 			return
 		}
@@ -217,6 +230,64 @@ export class CanvasPainter {
 		}
 		else {
 			this.draw(surface, node, transform, frame)
+		}
+	}
+
+	/**
+	 * Visits the group's children,
+	 * restricting traversal to the selected branch during a partial export.
+	 */
+	private visitChildren(surface: CanvasSurface, group: PaintGroup, frame: Frame) {
+		let selected = frame.branch?.get(group)
+		if (selected) {
+			this.visit(surface, selected, frame)
+		}
+		else if (frame.branch) {
+			for (let child of group.children) {
+				this.visit(surface, child, frame)
+			}
+		}
+		else {
+			this.forEachVisibleChild(
+				group,
+				frame.damage,
+				frame.culler,
+				child => this.visit(surface, child, frame)
+			)
+		}
+	}
+
+	/**
+	 * Skips ranges outside the visible area
+	 * before checking individual children for damage or painting.
+	 */
+	private forEachVisibleChild(
+		group: PaintGroup,
+		damage: Box | undefined,
+		culler: ViewportCuller | undefined,
+		visit: (child: PaintElement) => void
+	) {
+		let children = group.children
+		let blocks = (damage || culler) && this.damage.$getBlocks(group)
+
+		if (!blocks) {
+			for (let child of children) {
+				visit(child)
+			}
+			return
+		}
+
+		for (let i = 0; i < blocks.length; i++) {
+			let box = blocks[i]
+			if (!box || damage && !damage.isIntersectWith(box) || culler && !culler.includes(box)) {
+				continue
+			}
+
+			let end = Math.min((i + 1) * CHILD_BLOCK_SIZE, children.length)
+
+			for (let j = i * CHILD_BLOCK_SIZE; j < end; j++) {
+				visit(children[j])
+			}
 		}
 	}
 
@@ -250,27 +321,52 @@ export class CanvasPainter {
 	/** Absolute transforms preserve inherited clips and avoid applying ancestor opacity twice. */
 	private draw(surface: CanvasSurface, node: PaintElement, transform: Matrix, frame: Frame) {
 		let context = surface.context
-		context.save()
+		let clip = node.clipPath
+
+		let state = frame.state
+
+		let isolated = clip || node.mask || node.$effectiveOpacity !== 1 || !node.isShape()
+			|| node.fillOpacity !== 1 || node.stroke && (!state || typeof node.stroke !== 'string'
+				|| node.strokeOpacity !== 1 || node.strokeDashArray.length || !isTranslation(transform)
+				|| node.fill && typeof node.fill !== 'string')
+
+		if (isolated) {
+			context.save()
+			frame.state = undefined
+		}
 		try {
 			let {a, b, c, d, e, f} = transform
-			context.setTransform(a, b, c, d, e - surface.x, f - surface.y)
-			if (node.clipPath) {
-				context.clip(this.resources.clip(node.clipPath), node.clipPath.fillRule)
+
+			// Pixel-aligned solid rectangles can use the active identity transform directly.
+			if (frame.state?.transform.isI() && node.isRect() && !node.stroke && !node.rx && !node.ry
+				&& typeof node.fill === 'string' && node.fill && node.fill !== 'none'
+				&& isTranslation(transform) && Number.isInteger(e) && Number.isInteger(f)
+				&& Number.isInteger(node.actualWidth) && Number.isInteger(node.actualHeight)
+			) {
+				if (node.actualWidth > 0 && node.actualHeight > 0) {
+					context.globalAlpha = 1
+					context.fillStyle = node.fill
+					context.fillRect(e - surface.x, f - surface.y, node.actualWidth, node.actualHeight)
+				}
+				return
+			}
+
+			if (!frame.state?.transform.equals(transform)) {
+				context.setTransform(a, b, c, d, e - surface.x, f - surface.y)
+				
+				if (frame.state) {
+					frame.state.transform = transform
+				}
+			}
+			if (clip) {
+				context.clip(this.resources.clip(clip), clip.fillRule)
 			}
 
 			if (node.isGroup()) {
-				let selected = frame.branch?.get(node)
-				if (selected) {
-					this.visit(surface, selected, frame)
-				}
-				else {
-					for (let child of node.children) {
-						this.visit(surface, child, frame)
-					}
-				}
+				this.visitChildren(surface, node, frame)
 			}
 			else if (node.isShape()) {
-				paintShape(context, node, frame.view, transform, this.resources)
+				paintShape(context, node, frame.view, transform, this.resources, frame.state)
 			}
 			else if (frame.simplified && (node.isImage() || node.isTextBlock())) {
 				let {box, fill} = getDetailBlock(node)
@@ -290,7 +386,10 @@ export class CanvasPainter {
 			}
 		}
 		finally {
-			context.restore()
+			if (isolated) {
+				frame.state = state
+				context.restore()
+			}
 		}
 	}
 

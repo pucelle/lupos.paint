@@ -22,7 +22,7 @@ export interface TextFont {
 
 
 /** Measured advance and optional distances to the alphabetic baseline. */
-export interface TextMetricsResult {
+interface TextMetricsResult {
 
 	/** Advance before letter spacing. */
 	width: number

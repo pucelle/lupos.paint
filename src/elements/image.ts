@@ -168,8 +168,8 @@ export class Image extends PaintGraphic<ImageEvents> {
 	}
 
 	/** Load only for a live scene, including resource scenes. */
-	protected override onAttach(direct = true) {
-		super.onAttach(direct)
+	protected override onAttach() {
+		super.onAttach()
 		this.load()
 	}
 
@@ -181,7 +181,7 @@ export class Image extends PaintGraphic<ImageEvents> {
 
 	/** Share the promise without letting a previous request overwrite a newer one. */
 	private load() {
-		if (!this.connected || !this.url) {
+		if (!this.attached || !this.url) {
 			return
 		}
 

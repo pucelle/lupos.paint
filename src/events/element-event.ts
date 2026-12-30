@@ -83,12 +83,12 @@ export class PaintElementEvent<E extends Event = Event> {
 
 	/** Convert a scene position into another element's coordinates. */
 	getLocalPoint(element: PaintElement) {
-		let matrix = element.worldTransform
-		if (!matrix.getDeterminant()) {
+		let point = element.sceneToLocal(this.scenePoint)
+		if (!point) {
 			throw new RangeError('Cannot invert a singular element transform.')
 		}
 
-		return matrix.inverse().transformPoint(this.scenePoint)
+		return point
 	}
 
 	/** Whether the native default action was canceled. */

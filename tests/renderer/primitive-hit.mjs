@@ -3,7 +3,7 @@ import {CanvasRenderer, Circle, Ellipse, PaintComment, PaintGroup, PaintScene, R
 import {primitivePath} from '/paint/renderer/canvas/helpers/path.js'
 
 
-/** Compare analytic fills to Chromium winding after translating each primitive. */
+/** Compares calculated fill hits with Chromium's winding tests after translating each shape. */
 async function testFills() {
 	let renderer = new CanvasRenderer(undefined, {width: 160, height: 160})
 	let scene = new PaintScene(renderer)
@@ -34,7 +34,7 @@ async function testFills() {
 }
 
 
-/** Preserve front-to-back ordering, including live edits across several blocks. */
+/** Checks front-to-back hit order across blocks as children change. */
 async function testBlocks() {
 	let renderer = new CanvasRenderer(undefined, {width: 800, height: 100})
 	let scene = new PaintScene(renderer)
@@ -48,7 +48,7 @@ async function testBlocks() {
 	group.insertBefore(new PaintComment(), nodes[13])
 	scene.mount(group)
 
-	/** Resolve a point after each batch of mutations. */
+	/** Checks which element the point hits after a batch of edits. */
 	async function check(x, y, target) {
 		await scene.untilRendered()
 		if (renderer.hitTest({x, y}) !== target) {
@@ -73,7 +73,7 @@ async function testBlocks() {
 }
 
 
-/** A permutation spreads every block across the scene and forces expensive misses. */
+/** Tests indexed picking with a permutation that spreads each block across the scene. */
 async function testGrid() {
 	let renderer = new CanvasRenderer(undefined, {width: 640, height: 640, pixelRatio: 1, culling: true})
 	let scene = new PaintScene(renderer)
@@ -88,7 +88,7 @@ async function testGrid() {
 	scene.mount(group)
 	await scene.untilRendered()
 
-	/** Check exact target identity across the transition to indexed picking. */
+	/** Checks the exact target before and after the hit grid becomes active. */
 	function check(x, y, expected) {
 		if (renderer.hitTest({x, y}) !== expected) {
 			throw new Error('Unexpected grid hit at ' + [x, y])
@@ -103,7 +103,7 @@ async function testGrid() {
 		check(slot % 20 * 32, Math.floor(slot / 20) * 32, node)
 	}
 
-	/** Check reuse explicitly so a fallback scan cannot mask stale membership. */
+	/** Returns the current grid so a fallback scan cannot hide stale cell membership. */
 	function getGrid() {
 		let tester = renderer.tester
 		return tester.grids.get(tester.bounds.getBlocks(group))
@@ -132,7 +132,7 @@ async function testGrid() {
 		throw new Error('Local edits discarded the grid')
 	}
 
-	// A disabled foreground sibling still paints in front after a viewport change.
+	// A disabled foreground sibling still paints in front after the viewport moves.
 	nodes[30].fill = 'blue'
 	nodes[100].fill = 'red'
 	nodes[100].disabled = true
@@ -149,7 +149,7 @@ async function testGrid() {
 		throw new Error('Culled frame differs from viewport export')
 	}
 
-	// Pan back through the origin to pick a point in a negative cell.
+	// Pan across the origin to test a cell with a negative index.
 	renderer.viewport.transform = Matrix.i().translate(16, 16)
 	await scene.untilRendered()
 	check(13, 13, nodes[0])
@@ -166,7 +166,7 @@ async function testGrid() {
 		throw new Error('Structural edit retained old indices')
 	}
 
-	// Rebuild, then exceed the replication limit with a single wide child.
+	// Rebuild the grid before adding a child wide enough to exceed the cell limit.
 	for (let i = 0; i < 8; i++) {
 		check(275, 275, null)
 	}

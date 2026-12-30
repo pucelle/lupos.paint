@@ -142,8 +142,27 @@ export abstract class PaintResource {
 }
 
 
-/** Validate before either a reference assignment or a subtree move mutates the graph. */
-export function checkResourceCycle(parent: PaintElement, child: PaintElement | PaintResource) {
+/** Validates a replacement resource before changing the current reference or subscription. */
+export function setElementResource(element: PaintElement, key: string, resource: PaintResource | null) {
+	let previous = element.$resources?.get(key)
+	if (resource) {
+		checkForCycles(element, resource)
+		element.$resources ??= new Map()
+		element.$resources.set(key, resource)
+	}
+	else {
+		element.$resources?.delete(key)
+	}
+
+	if (element.scene) {
+		previous?.$release(element)
+		resource?.$use(element)
+	}
+}
+
+
+/** Checks the parent chain for tree and resource cycles before changing either graph. */
+export function checkForCycles(parent: PaintElement, child: PaintElement | PaintResource) {
 	if (!(child instanceof PaintResource)) {
 		let owner = CONTENT_OWNERS.get(child)
 		if (owner && (!parent.isGroup() || !owner.$canMount(parent))) {
@@ -159,6 +178,10 @@ export function checkResourceCycle(parent: PaintElement, child: PaintElement | P
 	}
 
 	for (let node: PaintElement | null = parent; node; node = node.parent) {
+		if (node === child) {
+			throw new Error('A node cannot contain itself or its ancestor.')
+		}
+
 		let owner = CONTENT_OWNERS.get(node)
 		if (owner && reaches(child, owner, new Set())) {
 			throw new Error('Cyclic paint resource reference.')

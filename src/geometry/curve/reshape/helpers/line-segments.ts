@@ -61,7 +61,7 @@ export function makeRadial(points: Point[], index: number, direction: 1 | -1): R
  * Make tangent vector from point at index, and it's neighbor.
  * direction decided the vector direction, `-1` means from lower to upper .
  */
-export function makeNormalTangent(points: Point[], index: number, direction: 1 | -1): Vector {
+function makeNormalTangent(points: Point[], index: number, direction: 1 | -1): Vector {
 	let tangent: Vector
 
 	if (direction === 1) {

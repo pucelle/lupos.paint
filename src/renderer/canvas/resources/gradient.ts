@@ -1,4 +1,4 @@
-import {Color} from 'ff-kit'
+import {Color, NumberUtils} from 'ff-kit'
 import type {LinearGradient, RadialGradient} from '../../../elements'
 
 
@@ -13,13 +13,15 @@ export function createGradient(context: CanvasRenderingContext2D, source: Linear
 	for (let {offset, color, opacity} of source.colorStops) {
 
 		// Preserve stop order and duplicate offsets as SVG does.
-		previous = Math.max(previous, Math.min(1, offset))
+		previous = NumberUtils.clamp(offset, previous, 1)
 		
 		if (opacity !== undefined && opacity !== 1) {
 			context.save()
 			context.fillStyle = color
+
 			let normalized = Color.fromString(context.fillStyle)
 			context.restore()
+			
 			if (normalized) {
 				color = normalized.alpha(normalized.a * opacity).toString()
 			}

@@ -1,3 +1,4 @@
+import {PaintDirty} from '../../core/dirty'
 import type {CurvePath} from '../../geometry'
 import {Path} from '../path'
 import type {PaintSource} from '../shapes/shape'
@@ -7,7 +8,7 @@ import type {PaintSource} from '../shapes/shape'
 export abstract class GeneratedPath extends Path {
 
 	/** Unmodified geometry shared by all reshape options and views. */
-	private generated: CurvePath | undefined
+	protected generated: CurvePath | undefined
 
 	constructor(fill: PaintSource, stroke: PaintSource) {
 		super(null, fill)
@@ -16,7 +17,14 @@ export abstract class GeneratedPath extends Path {
 
 	/** Generate the source only when measurement or rendering needs it. */
 	override get path(): CurvePath {
+		this.trackGeometry()
 		return this.generated ??= this.createSource()
+	}
+
+	/** A materialized path may have been edited in place. Reshaping can also change its bounds. */
+	protected get canMeasureSource() {
+		let options = this.reshape
+		return !this.generated && !options?.partial && !options?.smooth
 	}
 
 	/** Build one continuous path in local coordinates. */
@@ -24,7 +32,12 @@ export abstract class GeneratedPath extends Path {
 
 	/** Only changes to the input coordinates require rebuilding the source. */
 	protected invalidateSource() {
-		this.generated = undefined
-		this.invalidateGeometry()
+		if (!this.generated && this.pendingMeasurementInputs & PaintDirty.Geometry) {
+			this.advanceGeometry()
+		}
+		else {
+			this.generated = undefined
+			this.invalidateGeometry()
+		}
 	}
 }

@@ -1,21 +1,21 @@
 import {CurveType} from '../../../geometry'
-import type {Circle, Ellipse, Rect, ShapePath} from '../../../elements'
+import type {Circle, Ellipse, Line, Rect, ShapePath} from '../../../elements'
 
 
 /** Common primitives bypass curve allocation and serialization altogether. */
-export function primitivePath(shape: Rect | Circle | Ellipse) {
+export function primitivePath(shape: Rect | Circle | Ellipse | Line) {
 	let path = new Path2D()
 	if (shape.isRect()) {
-		if (shape.width <= 0 || shape.height <= 0) {
+		if (shape.actualWidth <= 0 || shape.actualHeight <= 0) {
 			return null
 		}
 
 		let {rx, ry} = shape.cornerRadii
 		if (!rx || !ry) {
-			path.rect(0, 0, shape.width, shape.height)
+			path.rect(0, 0, shape.actualWidth, shape.actualHeight)
 		}
 		else if (path.roundRect) {
-			path.roundRect(0, 0, shape.width, shape.height, {x: rx, y: ry})
+			path.roundRect(0, 0, shape.actualWidth, shape.actualHeight, {x: rx, y: ry})
 		}
 		else {
 			return createCanvasPath(shape.getPath())
@@ -28,6 +28,10 @@ export function primitivePath(shape: Rect | Circle | Ellipse) {
 
 		path.arc(shape.cx, shape.cy, shape.r, 0, 2 * Math.PI)
 		path.closePath()
+	}
+	else if (shape.isPath()) {
+		path.moveTo(shape.x1, shape.y1)
+		path.lineTo(shape.x2, shape.y2)
 	}
 	else {
 		if (shape.rx <= 0 || shape.ry <= 0) {

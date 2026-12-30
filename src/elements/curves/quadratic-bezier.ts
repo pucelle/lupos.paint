@@ -1,5 +1,6 @@
+import {Point} from 'ff-kit'
 import {PaintElementType} from '../../core/paint-types'
-import type {CurvePath} from '../../geometry'
+import {QuadraticBezierCurve, type CurvePath} from '../../geometry'
 import type {PaintSource} from '../shapes/shape'
 import {Segment} from './segment'
 
@@ -26,6 +27,7 @@ export class QuadraticBezier extends Segment {
 	private _cx: number
 
 	get cx(): number {
+		this.trackGeometry()
 		return this._cx
 	}
 
@@ -40,6 +42,7 @@ export class QuadraticBezier extends Segment {
 	private _cy: number
 
 	get cy(): number {
+		this.trackGeometry()
 		return this._cy
 	}
 
@@ -48,6 +51,21 @@ export class QuadraticBezier extends Segment {
 			this._cy = value
 			this.invalidateSource()
 		}
+	}
+
+	/** Use the curve's exact extrema without materializing an editable path. */
+	protected override measure() {
+		if (this.constructor !== QuadraticBezier || !this.canMeasureSource) {
+			return super.measure()
+		}
+
+		let curve = new QuadraticBezierCurve(
+			new Point(this.x1, this.y1),
+			new Point(this.x2, this.y2),
+			new Point(this.cx, this.cy),
+		)
+		
+		return curve.getBox().clone()
 	}
 
 	/** Pass the endpoint before the control coordinates, as in CurvePath. */

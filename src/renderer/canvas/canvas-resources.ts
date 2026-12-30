@@ -2,7 +2,8 @@ import {Box, Matrix} from 'ff-kit'
 import {PaintDirty, PaintElement, PaintResource, PaintResourceCache, PaintScene} from '../../core'
 import type {ClipPath, Mask, PaintSource, Pattern, Shape, ShapePath} from '../../elements'
 import {getRenderScale} from '../helpers'
-import {getShapeRenderPath} from '../helpers/shape'
+import {ResourceReferences} from '../helpers/resource-references'
+import {canDrawLine, getShapeRenderPath} from '../helpers/shape'
 import {createCanvasPath, primitivePath} from './helpers/path'
 import {CanvasSurface} from './helpers/surface'
 import {createGradient} from './resources/gradient'
@@ -34,7 +35,10 @@ export class CanvasResources {
 	private paths = new WeakMap<Shape, {geometry: ShapePath, path: Path2D}>()
 
 	/** Consumer snapshots permit release after removal or replacement. */
-	private references = new WeakMap<PaintElement, Set<PaintResource>>()
+	private references = new ResourceReferences<PaintElement>({
+		acquire: resource => this.counts.set(resource, (this.counts.get(resource) ?? 0) + 1),
+		release: resource => this.release(resource),
+	})
 
 	/** Count distinct elements, including offscreen consumers. */
 	private counts = new Map<PaintResource, number>()
@@ -54,7 +58,7 @@ export class CanvasResources {
 	/** Update references even when the affected area lies outside the bitmap. */
 	sync(scene: PaintScene) {
 		for (let node of scene.removedNodes) {
-			this.updateReferences(node, undefined)
+			this.references.update(node, null)
 
 			if (node.isShape()) {
 				this.paths.delete(node)
@@ -63,7 +67,7 @@ export class CanvasResources {
 
 		for (let [node, flags] of scene.dirtyNodes) {
 			if (flags & PaintDirty.Style) {
-				this.updateReferences(node, node.$resources?.size ? new Set(node.$resources.values()) : undefined)
+				this.references.update(node, node.$resources)
 			}
 
 			if (node.isShape() && flags & (PaintDirty.Geometry | PaintDirty.RenderGeometry)) {
@@ -73,43 +77,24 @@ export class CanvasResources {
 	}
 
 	/** Clear native state on the last release without scanning unchanged branches. */
-	private updateReferences(node: PaintElement, next: Set<PaintResource> | undefined) {
-		let previous = this.references.get(node)
-		if (previous) {
-			for (let resource of previous) {
-				if (next?.has(resource)) {
-					continue
-				}
-
-				let count = this.counts.get(resource)! - 1
-				if (count) {
-					this.counts.set(resource, count)
-				}
-				else {
-					this.counts.delete(resource)
-					this.clips.delete(resource)
-					this.gradients.delete(resource)
-					this.rasters.delete(resource)
-				}
-			}
-			this.references.delete(node)
+	private release(resource: PaintResource) {
+		let count = this.counts.get(resource)! - 1
+		if (count) {
+			this.counts.set(resource, count)
 		}
-
-		if (next) {
-			for (let resource of next) {
-				if (!previous?.has(resource)) {
-					this.counts.set(resource, (this.counts.get(resource) ?? 0) + 1)
-				}
-			}
-
-			this.references.set(node, next)
+		else {
+			this.counts.delete(resource)
+			this.clips.delete(resource)
+			this.gradients.delete(resource)
+			this.rasters.delete(resource)
 		}
 	}
 
 	/** Rebuild for changed geometry, including explicit in-place invalidation. */
-	pathEntry(shape: Shape, view: Matrix) {
+	pathEntry(shape: Shape, view: Matrix, transform?: Matrix) {
 		let entry = this.paths.get(shape)
-		if (shape.isRect() || shape.isCircle() || shape.isEllipse()) {
+		
+		if (shape.isRect() || shape.isCircle() || shape.isEllipse() || canDrawLine(shape)) {
 			if (entry) {
 				return entry
 			}
@@ -125,7 +110,7 @@ export class CanvasResources {
 			return entry
 		}
 
-		let geometry = getShapeRenderPath(shape, view)
+		let geometry = getShapeRenderPath(shape, view, transform)
 		if (!geometry) {
 			return null
 		}
@@ -217,7 +202,7 @@ export class CanvasResources {
 
 	/** Release every native resource, including persistent pattern and mask surfaces. */
 	clear() {
-		this.references = new WeakMap()
+		this.references.clear()
 		this.paths = new WeakMap()
 		this.counts.clear()
 		this.clips.clear()

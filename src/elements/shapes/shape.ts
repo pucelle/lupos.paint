@@ -1,3 +1,4 @@
+import {trackGetOne, runUntracked} from 'lupos'
 import {PaintElementFlags, PaintElementType} from '../../core/paint-types'
 import {ObjectUtils} from 'ff-kit'
 import {PaintDirty, PaintGraphic} from '../../core'
@@ -5,6 +6,7 @@ import type {CurvePath, CurvePathGroup} from '../../geometry'
 import type {LinearGradient} from '../linear-gradient'
 import type {RadialGradient} from '../radial-gradient'
 import type {Pattern} from '../pattern'
+import {NotificationKey} from '../../core/notification-keys'
 
 
 /** Null disables a fill or stroke. Resources can be shared by several consumers. */
@@ -195,16 +197,43 @@ export abstract class Shape<P extends ShapePath = ShapePath> extends PaintGraphi
 		this.invalidatePaint()
 	}
 
+	/** Mutable paths and primitive parameters share a logical geometry dependency. */
+	private $geometryRevision = 0
+
+	/** A generated path may retain its identity after an explicit in-place edit. */
+	protected trackGeometry() {
+		trackGetOne(this, NotificationKey.GeometryRevision)
+	}
+
+	/** Clear the path for logical changes only. Renderer-specific sampling is independent. */
+	private resetGeometry() {
+		this.geometry = undefined
+		this.advanceGeometry()
+	}
+
+	/** Record every authored edit, even when no intermediate path was generated. */
+	protected advanceGeometry() {
+		let previous = this.$geometryRevision++
+		this.geometryChanged(NotificationKey.GeometryRevision, previous)
+	}
+
 	/** Geometry changes invalidate measurement and any derived paths. */
 	invalidateGeometry() {
-		this.geometry = undefined
+		this.resetGeometry()
 		this.invalidate(PaintDirty.Geometry)
+	}
+
+	/** Drop the rendered path while preserving the natural measurement. */
+	protected invalidateRenderGeometry() {
+		this.resetGeometry()
+		this.invalidate(PaintDirty.RenderGeometry)
 	}
 
 	/** A renderer may draw a primitive directly and never request a curve path. */
 	getPath(): P {
+		this.trackGeometry()
 		if (this.geometry === undefined) {
-			this.geometry = this.createPath()
+			this.geometry = runUntracked(() => this.createPath())
 		}
 
 		return this.geometry

@@ -4,6 +4,15 @@ import type {EllipseCurve} from '../ellipse'
 import {CubicBezierCurve} from '../cubic-bezier'
 
 
+/** Returns `1` if the selected sweep exceeds half a turn, or `0` otherwise. */
+export function subarcFlag(curve: ArcCurve | EllipseCurve, startT: number, endT: number): 0 | 1 {
+	let {startAngle, endAngle} = curve
+	let start = MathUtils.mix(startAngle, endAngle, startT)
+	let end = MathUtils.mix(startAngle, endAngle, endT)
+	return Math.abs(end - start) > Math.PI ? 1 : 0
+}
+
+
 /** Map periodic extrema to increasing parameters, including counterclockwise sweeps. */
 export function arcExtremeTs(curve: ArcCurve | EllipseCurve, angle: number, period = Math.PI): number[] {
 	let {startAngle, endAngle} = curve

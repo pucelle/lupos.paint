@@ -19,7 +19,7 @@ class measure {
 /** A component with custom events and a nonempty default input. */
 class Item extends PaintComponent<{select(id: number): void, open(id: number): void}> {
 
-	/** Initial label before any input is assigned. */
+	/** The label before the first input assignment. */
 	label = 'original'
 
 	protected override render() {
@@ -123,7 +123,10 @@ class Bags extends PaintComponent {
 	props: PaintProps<Rect> = {width: 10, height: 20}
 	inputs: PaintProps<Item> = {label: 'initial'}
 
-	/** Only the reference participates in connection changes. */
+	/**
+	 * The property binding exposed by the reference.
+	 * Only the reference receives connection callbacks.
+	 */
 	binding: PaintPropsBinding<Item> | null = null
 	active = true
 
@@ -142,7 +145,10 @@ describe('Paint template bindings', () => {
 	test('literal binding refs survive parent removal', async () => {
 		class View extends PaintComponent {
 
-			/** The ref targets the last binding, even across an ordinary attribute. */
+			/**
+			 * The last binding before the reference,
+			 * even when an ordinary attribute separates them.
+			 */
 			current: measure | null = null
 
 			protected override render() {
@@ -384,7 +390,7 @@ test('compiled dynamic and static listeners preserve order when their owner chan
 	child.fire('open', 2)
 	b.mount(view)
 	child.fire('open', 3)
-	expect(view.calls).toEqual([10, 1, 30, 3])
+	expect(view.calls).toEqual([10, 1, 20, 2, 30, 3])
 	a.dispose()
 	b.dispose()
 })
@@ -417,6 +423,6 @@ test('shares stable listeners while retaining once, callbacks, guards and connec
 	scene.mount(view)
 	await scene.untilRendered()
 	item.fire('select', 9)
-	expect(view.calls).toEqual([-1, 2, 30, 5, -5, 600, 7])
+	expect(view.calls).toEqual([-1, 2, 30, 5, -5, 600, 7, 8])
 	scene.dispose()
 })

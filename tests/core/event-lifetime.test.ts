@@ -1,11 +1,11 @@
 import './setup'
-import {EventModifiers, PartCallbackParameterMask} from 'lupos'
+import {type Disposable, type Part, PartPositionType, EventModifiers, PartCallbackParameterMask} from 'lupos'
 import {GestureInput} from '../../out/renderer/interaction/gesture-input.js'
 import {channelsOf, CLEANUP} from '../../out/events/gesture-events.js'
 import {expect, test, vi} from 'vitest'
 import {
 	PaintEvents, PaintEventBinding, PaintGestureEvents, PaintOnBinding, PaintPartDelegator,
-	PaintTemplateMaker, type PaintTemplateInitResult, PaintScene, Rect, PaintMouseEvent, type PaintPointerEvent, PaintTouchEvent,
+	PaintTemplateMaker, PaintScene, Rect, PaintMouseEvent, type PaintPointerEvent, PaintTouchEvent,
 } from 'lupos.paint'
 
 
@@ -60,21 +60,25 @@ test('prepared once can consume an event with no input payload', () => {
 })
 
 
-/** Exercise the same explicit template lifetime used by a slot. */
-function listenerHost(rect: Rect, listeners: PaintTemplateInitResult['listeners']) {
-	let template = new PaintTemplateMaker(() => ({roots: [rect], listeners})).make(null)
+/** Creates a template that manages standalone listener bindings as parts. */
+function listenerHost(rect: Rect, listeners: (Part & Disposable)[]) {
+	let template = new PaintTemplateMaker(() => ({
+		roots: [rect],
+		parts: listeners.flatMap(listener => [listener, PartPositionType.Normal]),
+	})).make(null)
 
 	return {
-		/** A transfer disconnects the old owner first. */
+
+		/** Mounts the template in a scene, disconnecting its previous owner first. */
 		mount(scene: PaintScene) {
-			if (rect.connected) {
+			if (rect.attached) {
 				this.remove()
 			}
 			scene.mount(rect)
 			template.afterConnectCallback(0)
 		},
 
-		/** Physical detach keeps retained input registrations. */
+		/** Detaches the node while retaining its input registrations. */
 		remove() {
 			template.beforeDisconnectCallback(PartCallbackParameterMask.MoveImmediately)
 			rect.remove()
@@ -117,7 +121,7 @@ test('static input follows the element across scenes and is released on disposal
 })
 
 
-test('compiled custom listeners are silent before attachment and between mounts', () => {
+test('explicitly disconnected standalone listeners are silent before attachment and between mounts', () => {
 	let scene = new PaintScene()
 	let rect = new Rect()
 	let handler = vi.fn()
@@ -136,6 +140,37 @@ test('compiled custom listeners are silent before attachment and between mounts'
 	rect.fire('transition-enter-ended')
 	expect(handler).toHaveBeenCalledTimes(2)
 	part.dispose()
+	scene.dispose()
+})
+
+
+test('disposing a detached template releases its custom listeners before element reuse', () => {
+	let scene = new PaintScene()
+	let rect = new Rect()
+	let handler = vi.fn()
+	let group = new PaintEvents(rect, {}, ['transition-enter-ended', handler])
+	let dynamic = new PaintOnBinding(rect, {})
+	dynamic.update('transition-leave-ended', handler)
+	let template = new PaintTemplateMaker(() => ({
+		roots: [rect],
+		parts: [group, PartPositionType.Normal, dynamic, PartPositionType.Normal],
+	})).make(null)
+
+	scene.mount(rect)
+	template.afterConnectCallback(0)
+	template.beforeDisconnectCallback(PartCallbackParameterMask.MoveImmediately)
+	rect.remove()
+	expect(rect.hasListenerType('transition-enter-ended')).toBe(true)
+	expect(rect.hasListenerType('transition-leave-ended')).toBe(true)
+	rect.fire('transition-leave-ended')
+	expect(handler).not.toHaveBeenCalled()
+
+	template.dispose()
+	expect(rect.hasListeners()).toBe(false)
+	scene.mount(rect)
+	rect.fire('transition-enter-ended')
+	rect.fire('transition-leave-ended')
+	expect(handler).not.toHaveBeenCalled()
 	scene.dispose()
 })
 
@@ -378,7 +413,7 @@ test.each([true, false])('gesture thresholds are snapshotted across in-place edi
 })
 
 
-test('a static input callback is installed once, observes updates and stays silent off scene', () => {
+test('an explicitly disconnected input is installed once and observes updates', () => {
 	let scene = new PaintScene()
 	let rect = new Rect()
 	let register = vi.spyOn(rect, 'on')
@@ -433,7 +468,7 @@ test('a retained group keeps its input registrations across repeated mounts', ()
 })
 
 
-test('mixed groups reconnect gestures and custom handlers in order without reinstalling inputs', () => {
+test('mixed groups keep inputs and gestures in order across mounts', () => {
 	let scene = new PaintScene()
 	let rect = new Rect()
 	let calls: string[] = []
@@ -453,8 +488,10 @@ test('mixed groups reconnect gestures and custom handlers in order without reins
 	host.mount(scene)
 	host.remove()
 	expect(rect.hasListenerType('click')).toBe(true)
-	expect(rect.hasListenerType('tap')).toBe(false)
-	expect(rect.hasListenerType('transition-enter-ended')).toBe(false)
+	expect(rect.hasListenerType('tap')).toBe(true)
+	rect.fire('tap', {} as PaintTouchEvent)
+	expect(rect.hasListenerType('transition-enter-ended')).toBe(true)
+	rect.fire('transition-enter-ended')
 	rect.fire('click', event)
 	expect(calls).toEqual([])
 
@@ -469,7 +506,7 @@ test('mixed groups reconnect gestures and custom handlers in order without reins
 	rect.fire('click', event)
 	rect.fire('transition-enter-ended')
 	expect(calls).toEqual(['first', 'last', 'start', 'end'])
-	expect(register.mock.calls.filter(([type]) => type === 'click')).toHaveLength(3)
+	expect(register).toHaveBeenCalledTimes(7)
 
 	host.remove()
 	part.dispose()
@@ -506,6 +543,30 @@ test('a retained modifier handler survives cached moves and is skipped after dis
 })
 
 
+test('a retained gesture ignores detached dispatch and forwards every argument once', () => {
+	let scene = new PaintScene()
+	let rect = new Rect()
+	let handler = vi.fn()
+	let part = new PaintEvents(rect, {}, ['slide', handler, ['once']])
+	let host = listenerHost(rect, [part])
+	let event = {} as PaintTouchEvent
+	let start = {x: 1, y: 2}
+
+	host.mount(scene)
+	host.remove()
+	expect(rect.hasListenerType('slide')).toBe(true)
+	rect.fire('slide', event, 'left', start)
+	expect(handler).not.toHaveBeenCalled()
+
+	host.mount(scene)
+	rect.fire('slide', event, 'left', start)
+	rect.fire('slide', event, 'left', start)
+	expect(handler).toHaveBeenCalledExactlyOnceWith(event, 'left', start)
+	part.dispose()
+	scene.dispose()
+})
+
+
 test('replacing the last grouped tap handler cancels the original contact', () => {
 	let scene = new PaintScene()
 	let rect = new Rect()
@@ -515,7 +576,7 @@ test('replacing the last grouped tap handler cancels the original contact', () =
 	scene.mount(rect)
 	part.afterConnectCallback()
 
-	/** Send one contact through the renderer's gesture recognizer. */
+	/** Sends a single contact through the renderer's gesture recognizer. */
 	function feed(type: 'touchstart' | 'touchend', timeStamp: number) {
 		let touch = {identifier: 0, clientX: 1, clientY: 1} as Touch
 		let original = {timeStamp, changedTouches: [touch]} as unknown as TouchEvent

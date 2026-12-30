@@ -1,61 +1,49 @@
-import {Point} from 'ff-kit'
+import {NumberUtils, Point} from 'ff-kit'
 
 
-/** The intermediate result when analyzing arc. */
-export interface ArcParameter{
+/** Represents the center and directed angles of a circular arc defined by its endpoints. */
+interface ArcParameter {
 
-	/** Center coordinate. */
+	/** The center of the arc in the original coordinate system. */
 	center: Readonly<Point>
 
-	/** Betweens -2π ~ 2π. */
+	/** The starting angle in radians. */
 	startAngle: number
 
-	/** Betweens -2π ~ 2π. */
+	/** The ending angle in radians, unwrapped in the requested sweep direction. */
 	endAngle: number
 }
 
 
-/** Same with ellipse, but more simple. */
+/** Returns the center and angles of a circular arc by scaling its chord to the unit circle. */
 export function calcPathArcParameter(
 	start: Point,
 	end: Point,
 	radius: number,
 	largeArcFlag: number,
 	clockwiseFlag: number
-): ArcParameter
-{
+): ArcParameter {
 	let dx = (start.x - end.x) / radius
 	let dy = (start.y - end.y) / radius
-	let mathClockWiseFlag = clockwiseFlag ? -1 : 1
+	let {startAngle, endAngle} = unitArcAngles(dx, dy, largeArcFlag, clockwiseFlag)
+	let cx = start.x - radius * Math.cos(startAngle)
+	let cy = start.y - radius * Math.sin(startAngle)
 
-	let sinB = Math.sqrt(dx * dx + dy * dy) / 2 * mathClockWiseFlag
+	return {center: new Point(cx, cy), startAngle, endAngle}
+}
 
-	// Required, or `Math.asin` may got `NaN`.
-	sinB = Math.min(Math.max(sinB, -1), 1)
 
-	// -π/2 ~ π/2
-	let b = Math.asin(sinB)
+/** Returns the start and end angles of a unit arc from the chord vector pointing from end to start. */
+export function unitArcAngles(dx: number, dy: number, largeArcFlag: number, clockwiseFlag: number) {
+	let direction = clockwiseFlag ? -1 : 1
+	let halfChord = Math.sqrt(dx * dx + dy * dy) / 2
 
-	// Reflect from right to left,
-	// ensure can always interpolate betweens two radians angle.
-	// -π/2 ~ 3π/2
+	// Rounding can push a diameter just outside the domain of `Math.asin()`.
+	let half = Math.asin(NumberUtils.clamp(halfChord * direction, -1, 1))
 	if (largeArcFlag) {
-		b = Math.PI * mathClockWiseFlag - b
+		half = Math.PI * direction - half
 	}
 
-	// -π/2 ~ π/2
-	let a = Math.atan2(-dx * mathClockWiseFlag, dy * mathClockWiseFlag)
-	let startAngle = a + b	// θ1
-	let endAngle = a - b		// θ2
-
-	let cosSita1 = Math.cos(startAngle)
-	let sinSita1 = Math.sin(startAngle)
-	let cx = start.x - radius * cosSita1
-	let cy = start.y - radius * sinSita1
-
-	return {
-		center: new Point(cx, cy),
-		startAngle,
-		endAngle,
-	}
+	let middle = Math.atan2(-dx * direction, dy * direction)
+	return {startAngle: middle + half, endAngle: middle - half}
 }

@@ -1,9 +1,10 @@
 import './setup'
 import {describe, expect, test, vi} from 'vitest'
 import {Direction, Matrix} from 'ff-kit'
+import {DIRECT_PART_CHANGE, PartPositionType} from 'lupos'
 import {
-	fade, fly, frameRange, Line, MemoryRenderer, paint, PaintComponent, PaintGroup, PaintScene, PaintTransitionBinding, Pattern,
-	pathGrow, pathMove, Rect, rotate, scale, Transition,
+	fade, fly, frameRange, Line, MemoryRenderer, paint, PaintComponent, PaintGroup, PaintScene, PaintTemplateMaker,
+	PaintTransitionBinding, Pattern, pathGrow, pathMove, Rect, rotate, scale, Transition,
 } from 'lupos.paint'
 
 
@@ -163,10 +164,62 @@ class ListView extends PaintComponent {
 
 
 describe('Compiled transition bindings', () => {
+	test('a leaving component stops updates while attached and resumes on reversal', async () => {
+		class Child extends PaintComponent {
+
+			/** Renders a rectangle whose leave transition keeps the component visible. */
+			protected override render() {
+				return paint`<Rect :transition.global=${fade(TIMING)} />`
+			}
+		}
+
+		class View extends PaintComponent {
+
+			/**
+			 * Whether the cached component is visible.
+			 * Interrupting its leave preserves the instance.
+			 */
+			show = true
+
+			protected override render() {
+				return paint`<lu:if ${this.show} cache><Child /></lu:if>`
+			}
+		}
+
+		let scene = manualScene()
+		let view = new View()
+		scene.mount(view)
+		await scene.untilRendered()
+		await advance(scene, 100)
+		let child = view.firstChild as Child
+		let updated = vi.fn()
+		child.on('updated', updated)
+
+		view.show = false
+		child.willUpdate()
+		await scene.untilRendered()
+		expect(child.attached).toBe(true)
+		expect(child.connected).toBe(false)
+		expect(child.disconnecting).toBe(true)
+		expect(updated).not.toHaveBeenCalled()
+
+		await advance(scene, 40)
+		view.show = true
+		await scene.untilRendered()
+		await advance(scene, 100)
+		await scene.transitions.untilEnd()
+		expect(view.firstChild).toBe(child)
+		expect(child.attached).toBe(true)
+		expect(child.connected).toBe(true)
+		expect(child.disconnecting).toBe(false)
+		expect(updated).toHaveBeenCalledOnce()
+		scene.dispose()
+	})
+
 	test('a template waits for loop rows and pending await content', async () => {
 		class View extends PaintComponent {
 
-			/** Remove the wrapper while both blocks have visible content. */
+			/** Whether the wrapper containing both active blocks is visible. */
 			show = true
 			items = [1]
 			source = Promise.withResolvers<null>()
@@ -195,13 +248,13 @@ describe('Compiled transition bindings', () => {
 		view.show = false
 		await scene.untilRendered()
 		await advance(scene, 100)
-		expect(group.connected).toBe(true)
+		expect(group.attached).toBe(true)
 		expect(row.worldOpacity).toBe(0)
 		expect(pending.worldOpacity).toBeCloseTo(0.5)
 
 		await advance(scene, 100)
 		await scene.transitions.untilEnd()
-		expect(group.connected).toBe(false)
+		expect(group.attached).toBe(false)
 		view.source.resolve(null)
 		scene.dispose()
 	})
@@ -209,7 +262,8 @@ describe('Compiled transition bindings', () => {
 	test('only siblings in the same template wait for a leave', async () => {
 		for (let split of [false, true]) {
 			class Pair extends PaintComponent {
-				/** Drop both siblings during the same render. */
+
+				/** Whether both siblings are rendered together. */
 				show = true
 
 				protected override render() {
@@ -231,13 +285,13 @@ describe('Compiled transition bindings', () => {
 
 			view.show = false
 			await scene.untilRendered()
-			expect(first.connected).toBe(true)
-			expect(second.connected).toBe(!split)
+			expect(first.attached).toBe(true)
+			expect(second.attached).toBe(!split)
 
 			await advance(scene, 100)
 			await scene.transitions.untilEnd()
-			expect(first.connected).toBe(false)
-			expect(second.connected).toBe(false)
+			expect(first.attached).toBe(false)
+			expect(second.attached).toBe(false)
 			scene.dispose()
 		}
 	})
@@ -269,10 +323,10 @@ describe('Compiled transition bindings', () => {
 		await scene.untilRendered()
 		await advance(scene, 100)
 		await scene.transitions.untilEnd()
-		expect(group.connected).toBe(false)
+		expect(group.attached).toBe(false)
 		expect(view.ended).toHaveBeenCalledOnce()
 		group.fire('transition-leave-ended')
-		expect(view.ended).toHaveBeenCalledOnce()
+		expect(view.ended).toHaveBeenCalledTimes(2)
 		view.show = true
 		await scene.untilRendered()
 		expect(view.children[0]).toBe(group)
@@ -283,7 +337,7 @@ describe('Compiled transition bindings', () => {
 	test('a cached subtree holds a finished leave frame only until physical detach', async () => {
 		class View extends PaintComponent {
 
-			/** Keep the same subtree for the next connection. */
+			/** Whether the retained subtree is visible in the current connection. */
 			show = true
 
 			protected override render() {
@@ -308,13 +362,13 @@ describe('Compiled transition bindings', () => {
 		view.show = false
 		await scene.untilRendered()
 		await advance(scene, 100)
-		expect(first.connected).toBe(true)
+		expect(first.attached).toBe(true)
 		expect(first.worldOpacity).toBe(0)
 		expect(second.worldOpacity).toBeCloseTo(0.5)
 
 		await advance(scene, 100)
 		await scene.transitions.untilEnd()
-		expect(group.connected).toBe(false)
+		expect(group.attached).toBe(false)
 		expect(first.$effectiveOpacity).toBe(1)
 		expect(second.$effectiveOpacity).toBe(1)
 
@@ -329,10 +383,10 @@ describe('Compiled transition bindings', () => {
 	test('unkeyed duplicate rows return in occurrence order during leave', async () => {
 		class Repeated extends PaintComponent {
 
-			/** Identical values still own distinct physical rows. */
+			/** The repeated values, each of which occupies a separate row. */
 			items = [2, 2, 2]
 
-			/** Render an independent transition for every occurrence. */
+			/** Renders a separate transition for each occurrence of a value. */
 			protected override render() {
 				return paint`
 					<lu:for ${item} of ${this.items}>
@@ -358,7 +412,7 @@ describe('Compiled transition bindings', () => {
 		expect(view.children).toHaveLength(2)
 		expect(view.children[0]).toBe(first)
 		expect(view.children[1]).toBe(second)
-		expect(third.connected).toBe(false)
+		expect(third.attached).toBe(false)
 		scene.dispose()
 	})
 
@@ -372,17 +426,18 @@ describe('Compiled transition bindings', () => {
 
 		let original = view.children.slice()
 		let leaving = original[12]
-		let pending = scene.removeWithTransition(leaving)
+		let items = view.items
+		view.items = items.filter((_, i) => i !== 12)
 		await scene.untilRendered()
 		await advance(scene, 30)
 		expect(leaving.worldOpacity).toBeCloseTo(0.7)
 
-		view.items = view.items.slice().reverse()
+		view.items = items.slice().reverse()
 		await scene.untilRendered()
 		await advance(scene, 100)
-		await pending
+		await scene.transitions.untilEnd()
 		expect(view.children).toEqual(original.reverse())
-		expect(leaving.connected).toBe(true)
+		expect(leaving.attached).toBe(true)
 		expect(leaving.worldOpacity).toBe(1)
 		scene.dispose()
 	})
@@ -459,7 +514,7 @@ describe('Transition interruption and disposal', () => {
 		await scene.untilRendered()
 		await advance(scene, 200)
 		await scene.transitions.untilEnd()
-		expect(child.connected).toBe(false)
+		expect(child.attached).toBe(false)
 		expect(view.ended).toHaveBeenCalledOnce()
 		view.show = true
 		await scene.untilRendered()
@@ -467,7 +522,126 @@ describe('Transition interruption and disposal', () => {
 		scene.dispose()
 	})
 
-	test('explicit removal skips a descendant disposed by an earlier leave getter', async () => {
+	test('same-scene moves preserve playback and immediate removal skips part callbacks', async () => {
+		let scene = manualScene()
+		let group = new PaintGroup()
+		let rect = new Rect()
+		let binding = new PaintTransitionBinding(rect, null)
+		binding.update(fade(TIMING))
+		scene.root.append(group, rect)
+		binding.afterConnectCallback(DIRECT_PART_CHANGE)
+		let connect = vi.spyOn(binding, 'afterConnectCallback')
+		let disconnect = vi.spyOn(binding, 'beforeDisconnectCallback')
+
+		await scene.untilRendered()
+		await advance(scene, 50)
+		group.appendChild(rect)
+		expect(rect.worldOpacity).toBeCloseTo(0.5)
+		await advance(scene, 10)
+		expect(rect.worldOpacity).toBeCloseTo(0.6)
+
+		rect.remove()
+		expect(scene.transitions.running).toBe(false)
+		scene.mount(rect)
+		await scene.untilRendered()
+		expect(rect.attached).toBe(true)
+		expect(rect.worldOpacity).toBe(1)
+		expect(connect).not.toHaveBeenCalled()
+		expect(disconnect).not.toHaveBeenCalled()
+
+		binding.dispose()
+		scene.dispose()
+	})
+
+	test('detaching a subtree cancels retained and running effects on the same element', async () => {
+		class Binding extends PaintTransitionBinding {
+
+			/** Returns a spy that records cancellation even after the effect leaves the scene clock. */
+			watchCancellation() {
+				return vi.spyOn(this.transition, 'cancel')
+			}
+		}
+
+		let scene = manualScene()
+		let group = new PaintGroup()
+		let rect = new Rect()
+		group.appendChild(rect)
+		scene.mount(group)
+
+		let fast = new Binding(rect, null, ['leave'])
+		let slow = new Binding(rect, null, ['leave'])
+		fast.update(fade(TIMING))
+		slow.update(fly({...TIMING, duration: 200, x: 30}))
+		fast.afterConnectCallback(DIRECT_PART_CHANGE)
+		slow.afterConnectCallback(DIRECT_PART_CHANGE)
+
+		let first = fast.beforeDisconnectCallback(DIRECT_PART_CHANGE)
+		let second = slow.beforeDisconnectCallback(DIRECT_PART_CHANGE)
+		let imperative = new Transition(rect).enter(fade({...TIMING, duration: 200}))
+		await scene.untilRendered()
+		await advance(scene, 100)
+		await first
+		expect(rect.worldOpacity).toBe(0)
+		expect(rect.worldTransform.e).toBe(15)
+
+		let retained = fast.watchCancellation()
+		let active = slow.watchCancellation()
+		group.remove()
+		expect(retained).toHaveBeenCalledOnce()
+		expect(active).toHaveBeenCalledOnce()
+		expect(await imperative).toBe(false)
+		await second
+		expect(scene.transitions.running).toBe(false)
+
+		fast.dispose()
+		slow.dispose()
+		retained.mockClear()
+		active.mockClear()
+		scene.mount(group)
+		await scene.untilRendered()
+		expect(rect.worldOpacity).toBe(1)
+		expect(rect.worldTransform.e).toBe(0)
+		scene.dispose()
+		expect(retained).not.toHaveBeenCalled()
+		expect(active).not.toHaveBeenCalled()
+	})
+
+	test('restoring a cached branch cancels leave when its provider returns no enter effect', async () => {
+		class View extends PaintComponent {
+
+			/** Whether the branch is visible. Only the outgoing branch supplies a transition. */
+			show = true
+
+			protected override render() {
+				return paint`
+					<lu:if ${this.show} cache>
+						<Rect :transition=${() => this.show ? null : fade(TIMING)} />
+					</lu:if>
+				`
+			}
+		}
+
+		let scene = manualScene()
+		let view = new View()
+		scene.mount(view)
+		await scene.untilRendered()
+		let rect = view.children[0]
+
+		view.show = false
+		await scene.untilRendered()
+		await advance(scene, 50)
+		expect(rect.worldOpacity).toBeCloseTo(0.5)
+		view.show = true
+		await scene.untilRendered()
+		expect(scene.transitions.running).toBe(false)
+		await scene.transitions.untilEnd()
+		expect(view.children[0]).toBe(rect)
+		expect(rect.attached).toBe(true)
+		expect(rect.worldOpacity).toBe(1)
+		scene.dispose()
+	})
+
+	test('template leave skips a descendant disposed by an earlier leave getter', async () => {
 		let scene = manualScene()
 		let group = new PaintGroup()
 		let child = new Rect()
@@ -483,39 +657,46 @@ describe('Transition interruption and disposal', () => {
 			return fade(TIMING)
 		})
 
-		parent.afterConnectCallback(0)
-		descendant.afterConnectCallback(0)
+		let template = new PaintTemplateMaker(() => ({
+			roots: [group],
+			parts: [parent, PartPositionType.DirectChildNode, descendant, PartPositionType.Normal],
+		})).make(null)
+		template.afterConnectCallback(DIRECT_PART_CHANGE)
 		await scene.untilRendered()
 
-		let first = scene.removeWithTransition(group)
-		let second = scene.removeWithTransition(group)
+		let first = template.leave()
+		let second = template.leave()
 		await scene.untilRendered()
-		expect(group.connected).toBe(true)
+		expect(group.attached).toBe(true)
 		expect(effect).not.toHaveBeenCalled()
 
 		await advance(scene, 100)
 		await Promise.all([first, second])
-		expect(group.connected).toBe(false)
-		parent.dispose()
+		expect(group.attached).toBe(false)
+		template.dispose()
 		scene.dispose()
 	})
 
-	test('animated scene removal waits for global children and immediate unmount cancels playback', async () => {
+	test('unmounting during a template leave cancels the root and global child effects', async () => {
 		let scene = manualScene()
 		let view = new CachedView()
 		scene.mount(view)
 		await scene.untilRendered()
 		await advance(scene, 100)
-		let wait = scene.removeWithTransition(view)
+		let group = view.children[0] as PaintGroup
+		view.show = false
 		await scene.untilRendered()
-		expect(view.connected).toBe(true)
+		expect(group.attached).toBe(true)
 		await advance(scene, 50)
-		expect(view.children[0].worldOpacity).toBe(1)
-		expect((view.children[0] as PaintGroup).children[1].worldTransform.a).toBeCloseTo(0.5)
+		expect(group.worldOpacity).toBeCloseTo(0.5)
+		expect(group.children[1].worldTransform.a).toBeCloseTo(0.5)
 		scene.unmount(view)
+		expect(group.attached).toBe(false)
+		expect(scene.transitions.running).toBe(false)
 		scene.mount(view)
-		await wait
-		expect(view.connected).toBe(true)
+		await scene.transitions.untilEnd()
+		expect(view.attached).toBe(true)
+		expect(view.ended).not.toHaveBeenCalled()
 		scene.dispose()
 		expect(scene.transitions.running).toBe(false)
 	})
@@ -545,11 +726,15 @@ describe('Transition interruption and disposal', () => {
 
 	test('observes split phase modifiers, zero duration and disabled scenes', async () => {
 		class Split extends PaintComponent {
+
+			/** Whether the template includes the direct root with a local leave transition. */
+			show = true
+
 			protected override render() {
-				return paint`
+				return this.show ? paint`
 					<Rect :transition.enter=${fade({duration: 0})}
 						:transition.leave.local=${fly({...TIMING, x: 30})} />
-				`
+				` : null
 			}
 		}
 
@@ -559,13 +744,13 @@ describe('Transition interruption and disposal', () => {
 		await scene.untilRendered()
 		expect(scene.transitions.running).toBe(false)
 		let child = view.children[0]
-		let wait = scene.removeWithTransition(child)
+		view.show = false
 		await scene.untilRendered()
 		await advance(scene, 50)
 		expect(child.worldTransform.e).toBe(15)
 		scene.transitions.enabled = false
-		await wait
-		expect(child.connected).toBe(false)
+		await scene.transitions.untilEnd()
+		expect(child.attached).toBe(false)
 		scene.mount(child)
 		expect(scene.transitions.running).toBe(false)
 		scene.dispose()
@@ -690,14 +875,14 @@ test('a deferred renderer sees the final detach and settled layout only once', a
 	view.show = false
 	await scene.untilRendered()
 	await advance(scene, 50)
-	expect(child.connected).toBe(true)
+	expect(child.attached).toBe(true)
 	expect(minimap.frames).toHaveLength(1)
 	scene.transitions.advance(50)
 	expect(scene.transitions.running).toBe(false)
 	expect(scene.transitions.$pending).toBe(true)
 	await scene.transitions.untilEnd()
 	expect(scene.transitions.$pending).toBe(false)
-	expect(child.connected).toBe(false)
+	expect(child.attached).toBe(false)
 	expect(minimap.frames).toHaveLength(2)
 	expect(minimap.frames[1]).toEqual({changed: [], removed: [id]})
 	expect(main.frames.length).toBeGreaterThan(2)

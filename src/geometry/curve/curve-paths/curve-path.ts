@@ -1,34 +1,19 @@
+import {buildPath, CurvePathBuilder} from './curve-path-builder'
 import {StrokeTester, type StrokeHitOptions} from './helpers/stroke-tester'
 import {distanceSquared} from '../curves/helpers/closest-point'
 import {Box, IntegralLookup, MathUtils, Matrix, Point, Vector} from 'ff-kit'
 import {CurveData, CurveType} from '../types'
 import {ArcCurve, Curve, CubicBezierCurve, LineCurve, QuadraticBezierCurve, EllipseCurve} from '../curves'
 import {makeSVGPathD} from './helpers/svg-path-d'
-import {CurvePathMixer} from './helpers/path-mixer'
+import {pairCurves} from './helpers/path-mixer'
 
 
-/** 
- * Contains a list of curves that connected in sequence,
- * and keep consistent APIs with Curve.
- * All curves inside must be continuous.
- */
-export class CurvePath {
+/** Represents a continuous path that caches its length, bounds, and stroke geometry. */
+export class CurvePath extends CurvePathBuilder {
 
-	/** Make a curve path from curve data list. */
+	/** Creates a path from serialized commands, or returns `null` for an empty list. */
 	static fromCurveData(dataList: readonly CurveData[]): CurvePath | null {
-		if (dataList.length === 0) {
-			return null
-		}
-
-		if (dataList[0].type !== CurveType.MoveTo) {
-			throw new Error(`Curve data must start with a "MoveTo"!`)
-		}
-
-		let path = new CurvePath()
-
-		path.addCurveDataList(dataList)
-
-		return path
+		return buildPath(CurvePath, dataList)
 	}
 
 	/** Make a curve path from curve list. */
@@ -69,14 +54,11 @@ export class CurvePath {
 	/** Curve list. */
 	readonly curves: Curve[] = []
 
-	/** 
-	 * Whether path closed.
-	 * Readonly outside.
-	 */
-	closed: boolean = false
-	
-	/** Start point that move to. */
-	private moveToPoint: Point = null as any
+	/** Whether `closePath()` closes the path by returning to its starting point. */
+	closed = false
+
+	/** The starting position before the first segment is appended. */
+	private moveToPoint: Point | null = null
 
 	/** Cached accumulative length array. */
 	private cachedLengths: number[] | null = null
@@ -110,6 +92,7 @@ export class CurvePath {
 		}
 	}
 
+	/** Clears the cached results that depend on the previous segments. */
 	private clearCache() {
 		this.cachedLengths = null
 		this.cachedBox = null
@@ -148,234 +131,10 @@ export class CurvePath {
 		})
 	}
 
-	/** Draw a line to target position. */
-	lineTo(x: number, y: number) {
-		this.addCurveData({
-			type: CurveType.LineTo,
-			x,
-			y,
-		})
-	}
-
-	/** Draw a line by a relative position, based on shifting current position. */
-	lineBy(dx: number, dy: number) {
-		let endPoint = this.endPoint
-
-		this.addCurveData({
-			type: CurveType.LineTo,
-			x: endPoint.x + dx,
-			y: endPoint.y + dy,
-		})
-	}
-
-	/** Draw a horizontal line to target position. */
-	hLineTo(x: number) {
-		let endPoint = this.endPoint
-
-		this.addCurveData({
-			type: CurveType.LineTo,
-			x,
-			y: endPoint.y,
-		})
-	}
-
-	/** Draw a horizontal line by a relative position, based on shifting current position. */
-	hLineBy(dx: number) {
-		let endPoint = this.endPoint
-
-		this.addCurveData({
-			type: CurveType.LineTo,
-			x: endPoint.x + dx,
-			y: endPoint.y,
-		})
-	}
-
-	/** Draw a vertical line to target position. */
-	vLineTo(y: number) {
-		let endPoint = this.endPoint
-
-		this.addCurveData({
-			type: CurveType.LineTo,
-			x: endPoint.x,
-			y,
-		})
-	}
-
-	/** Draw a vertical line by a relative position, based on shifting current position. */
-	vLineBy(dy: number) {
-		let endPoint = this.endPoint
-
-		this.addCurveData({
-			type: CurveType.LineTo,
-			x: endPoint.x,
-			y: endPoint.y + dy,
-		})
-	}
-
-	/** Draw an arc to target position. */
-	arcTo(
-		x: number,
-		y: number,
-		r: number,
-		largeArcFlag: 0 | 1 = 1,
-		clockwiseFlag: 0 | 1 = 1
-	) {
-		this.addCurveData({
-			type: CurveType.ArcTo,
-			x,
-			y,
-			r,
-			largeArcFlag,
-			clockwiseFlag,
-		})
-	}
-
-	/** Draw an arc by a relative position, based on shifting current position. */
-	arcBy(
-		dx: number,
-		dy: number,
-		r: number,
-		largeArcFlag: 0 | 1 = 1,
-		clockwiseFlag: 0 | 1 = 1
-	) {
-		let endPoint = this.endPoint
-
-		this.addCurveData({
-			type: CurveType.ArcTo,
-			x: endPoint.x + dx,
-			y: endPoint.y + dy,
-			r,
-			largeArcFlag,
-			clockwiseFlag,
-		})
-	}
-
-	/** Draw an ellipse to target position. */
-	ellipseTo(
-		x: number,
-		y: number,
-		rx: number,
-		ry: number,
-		xAxisAngle: number = 0,
-		largeArcFlag: 0 | 1 = 1,
-		clockwiseFlag: 0 | 1 = 1
-	) {
-		this.addCurveData({
-			type: CurveType.EllipseTo,
-			x,
-			y,
-			rx,
-			ry,
-			xAxisAngle,
-			largeArcFlag,
-			clockwiseFlag,
-		})
-	}
-
-	/** Draw an ellipse by a relative position, based on shifting current position. */
-	ellipseBy(
-		dx: number,
-		dy: number,
-		rx: number,
-		ry: number,
-		xAxisAngle: number = 0,
-		largeArcFlag: 0 | 1 = 1,
-		clockwiseFlag: 0 | 1 = 1
-	) {
-		let endPoint = this.endPoint
-
-		this.addCurveData({
-			type: CurveType.EllipseTo,
-			x: endPoint.x + dx,
-			y: endPoint.y + dy,
-			rx,
-			ry,
-			xAxisAngle,
-			largeArcFlag,
-			clockwiseFlag,
-		})
-	}
-
-	/** Draw a quadratic bezier to target position. */
-	quadraticBezierTo(
-		x: number,
-		y: number,
-		cx: number,
-		cy: number
-	) {
-		this.addCurveData({
-			type: CurveType.QuadraticBezierTo,
-			x,
-			y,
-			cx,
-			cy,
-		})
-	}
-
-	/** Draw a quadratic bezier by a relative position, based on shifting current position. */
-	quadraticBezierBy(
-		dx: number,
-		dy: number,
-		dcx: number,
-		dcy: number
-	) {
-		let endPoint = this.endPoint
-		
-		this.addCurveData({
-			type: CurveType.QuadraticBezierTo,
-			x: dx + endPoint.x,
-			y: dy + endPoint.y,
-			cx: dcx + endPoint.x,
-			cy: dcy + endPoint.y,
-		})
-	}
-
-	/** Draw a cubic bezier to target position. */
-	cubicBezierTo(
-		x: number,
-		y: number,
-		cx1: number,
-		cy1: number,
-		cx2: number,
-		cy2: number
-	) {
-		this.addCurveData({
-			type: CurveType.CubicBezierTo,
-			x,
-			y,
-			cx1,
-			cy1,
-			cx2,
-			cy2,
-		})
-	}
-
-	/** Draw a cubic bezier by a relative position, based on shifting current position. */
-	cubicBezierBy(
-		dx: number,
-		dy: number,
-		dcx1: number,
-		dcy1: number,
-		dcx2: number,
-		dcy2: number
-	) {
-		let endPoint = this.endPoint
-
-		this.addCurveData({
-			type: CurveType.CubicBezierTo,
-			x: dx + endPoint.x,
-			y: dy + endPoint.y,
-			cx1: dcx1 + endPoint.x,
-			cy1: dcy1 + endPoint.y,
-			cx2: dcx2 + endPoint.x,
-			cy2: dcy2 + endPoint.y,
-		})
-	}
-
 	/** Close current path, add a line from end point to start point. */
 	closePath() {
-		let startPoint = this.startPoint!
-		let endPoint = this.endPoint!
+		let startPoint = this.startPoint
+		let endPoint = this.endPoint
 
 		if (!startPoint.equals(endPoint)) {
 			this.curves.push(new LineCurve(endPoint, startPoint))
@@ -453,17 +212,7 @@ export class CurvePath {
 		}
 	}
 
-	/** Append serialized commands in order, including the initial move and final close. */
-	addCurveDataList(dataList: readonly CurveData[]) {
-		for (let data of dataList) {
-			this.addCurveData(data)
-		}
-	}
-
-	/**
-	 * Get an accumulated arc length list.
-	 * It's list length is `curves.length` and is cacheable.
-	 */
+	/** Returns the cumulative arc length at the end of each segment. */
 	getLengths(): number[] {
 		if (this.cachedLengths) {
 			return this.cachedLengths
@@ -480,16 +229,13 @@ export class CurvePath {
 		return this.cachedLengths = lengths
 	}
 
-	/** 
-	 * Get total curve arc length.
-	 * This is not a accurate result, but normally no hurt. 
-	 */
+	/** Returns the approximate length of the entire path. */
 	getLength(): number {
 		let lengths = this.getLengths()
 		return lengths.at(-1) ?? 0
 	}
 
-	/** Map it's global arc length rate parameter `u` to global generating parameter `t`. */
+	/** Converts a fraction of the total arc length to a path parameter. */
 	mapU2T(globalU: number): number {
 		let {i, u} = this.mapGlobalU2Local(globalU)
 		let curve = this.curves[i]
@@ -498,7 +244,7 @@ export class CurvePath {
 		return (i + t) / this.curves.length
 	}
 
-	/** Map it's generating parameter `t` to global arc length rate parameter `u`. */
+	/** Converts a path parameter to a fraction of the total arc length. */
 	mapT2U(globalT: number): number {
 		let {i, t} = this.mapGlobalT2Local(globalT)
 		let curve = this.curves[i]
@@ -508,9 +254,9 @@ export class CurvePath {
 		return IntegralLookup.lookupYRateByXRate(index, this.getLengths())
 	}
 
-	/** 
-	 * Map a global generating parameter `t` to curve index and a local `u` parameter,
-	 * according to comparing curve arc length.
+	/**
+	 * Returns the segment index and local parameter.
+	 * Each segment spans an equal parameter interval.
 	 */
 	mapGlobalT2Local(globalT: number): {i: number, t: number} {
 		let index = globalT * this.curves.length
@@ -525,18 +271,12 @@ export class CurvePath {
 		return {i, t}
 	}
 
-	/** 
-	 * Map curve index and associated local generating parameter `t`
-	 * to global `t` parameter, according to comparing curve arc length.
-	 */
+	/** Converts a segment's local parameter to a parameter on the entire path. */
 	mapLocalT2Global(curveIndex: number, curveT: number): number {
 		return (curveIndex + curveT) / this.curves.length
 	}
 
-	/** 
-	 * Map a global arc length rate parameter `u` to curve index and a local `u` parameter,
-	 * according to comparing curve arc length.
-	 */
+	/** Returns the segment index and local length fraction for a fraction of the total arc length. */
 	mapGlobalU2Local(globalU: number): {i: number, u: number} {
 		let il = IntegralLookup.lookupXRateByYRate(globalU, this.getLengths()) * this.curves.length
 		let i = Math.min(Math.floor(il), this.curves.length - 1)
@@ -545,10 +285,7 @@ export class CurvePath {
 		return {i, u}
 	}
 
-	/** 
-	 * Map curve index and associated local arc length rate parameter `u`
-	 * to global `u` parameter, according to comparing curve arc length.
-	 */
+	/** Converts a fraction of one segment's length to a fraction of the total arc length. */
 	mapLocalU2Global(curveIndex: number, curveU: number): number {
 		let lengths = this.getLengths()
 		let startLength = curveIndex === 0 ? 0 : lengths[curveIndex - 1]
@@ -556,14 +293,14 @@ export class CurvePath {
 
 		return MathUtils.mix(startLength, endLength, curveU) / this.getLength()
 	}
-	
-	/** Get point by global generating parameter `t` betweens 0~1. */
+
+	/** Returns the point at a path parameter between `0` and `1`. */
 	pointAt(globalT: number): Point {
 		let {i, t} = this.mapGlobalT2Local(globalT)
 		return this.curves[i].pointAt(t)
 	}
 
-	/** Get point at arc length percentage, `u` betweens 0~1. */
+	/** Returns the point at the specified fraction of the total arc length. */
 	spacedPointAt(globalU: number): Point {
 		let {i, u} = this.mapGlobalU2Local(globalU)
 		return this.curves[i].spacedPointAt(u)
@@ -585,47 +322,35 @@ export class CurvePath {
 		return this.spacedPointAt(u)
 	}
 
-	/** 
-	 * Get a sequence of points based on divisions of equal-distanced `t`.
-	 * Length of returned list is `divisions + 1`
-	 * Not it normally doesn't include edge points.
-	 */
+	/** Returns points at equal parameter intervals, including both endpoints. */
 	getPoints(divisions: number): Readonly<Point>[] {
-		let points: Point[] = [this.startPoint]
-		
-		for (let d = 1; d < divisions; d++) {
-			points.push(this.pointAt(d / divisions))
-		}
-
-		points.push(this.endPoint)
-
-		return points
+		return this.samplePoints(divisions, false)
 	}
 
-	/** 
-	 * Get a sequence of points based on divisions of equal-arc length `u`.
-	 * Length of returned list is `divisions + 1`
-	 * Not it normally doesn't include edge points.
-	 */
+	/** Returns points at equal distances along the path. */
 	getSpacedPoints(divisions: number): Readonly<Point>[] {
-		let points: Point[] = [this.startPoint]
+		return this.samplePoints(divisions, true)
+	}
 
-		for (let d = 1; d < divisions; d++) {
-			points.push(this.spacedPointAt(d / divisions))
+	/**
+	 * Samples the path while preserving the original endpoint objects,
+	 * even for zero-length segments.
+	 */
+	private samplePoints(divisions: number, spaced: boolean) {
+		let points: Point[] = [this.startPoint]
+		for (let i = 1; i < divisions; i++) {
+			let rate = i / divisions
+			points.push(spaced ? this.spacedPointAt(rate) : this.pointAt(rate))
 		}
 
 		points.push(this.endPoint)
-
 		return points
 	}
 
-	/** 
-	 * Get a sequence of generating parameter t based on divisions of equal-distanced arc length rate `u`.
-	 * Length of returned list is `divisions + 1`.
-	 */
+	/** Returns the parameters of equally spaced points, including both endpoints. */
 	getSpacedTs(divisions: number): number[] {
 		let ts: number[] = [0]
-		
+
 		for (let d = 1; d < divisions; d++) {
 			let u = d / divisions
 			ts.push(this.mapU2T(u))
@@ -636,7 +361,7 @@ export class CurvePath {
 		return ts
 	}
 
-	/** 
+	/**
 	 * Get a sequence of generating parameter t based on divisions of curvature adaptive.
 	 * The bigger the curvature is, the more divisions to make.
 	 */
@@ -661,7 +386,7 @@ export class CurvePath {
 		return ts
 	}
 
-	/** 
+	/**
 	 * Get a sequence of points based on adaptive divisions.
 	 * The bigger the curvature is, the more divisions to make.
 	 */
@@ -686,7 +411,7 @@ export class CurvePath {
 		return points
 	}
 
-	/** 
+	/**
 	 * Get tangent vector by generating parameter `t`.
 	 * The returned vector length also represent the changing speed of curve point based on t.
 	 */
@@ -695,7 +420,7 @@ export class CurvePath {
 		return this.curves[i].tangentAt(t)
 	}
 
-	/** 
+	/**
 	 * Get unit normal vector by generating parameter `t`.
 	 * Normal vector direction is always equals tangent vector rotate 90° clockwise.
 	 */
@@ -710,7 +435,7 @@ export class CurvePath {
 		return this.curves[i].curvatureAt(t)
 	}
 
-	/** 
+	/**
 	 * Get bounding rect of the curve - a rect box.
 	 * Note its not affected by outer transform and stroking width.
 	 */
@@ -787,7 +512,7 @@ export class CurvePath {
 		if (this.closed !== curvePath.closed) {
 			return false
 		}
-		
+
 		if (this.curves.length !== curvePath.curves.length) {
 			return false
 		}
@@ -809,10 +534,12 @@ export class CurvePath {
 
 	/** Make a mixer to mix from current curve to target. */
 	makeMixer(to: CurvePath): (rate: number) => CurvePath {
-		let mixer = new CurvePathMixer(this, to)
+		let {left, right} = pairCurves(this, to)
+		let closed = this.closed
 
-		return function(rate: number) {
-			return mixer.mix(rate)
+		return rate => {
+			let curves = left.map((curve, i) => curve.mix(right[i], rate))
+			return CurvePath.fromCurves(curves, closed)!
 		}
 	}
 
@@ -887,14 +614,14 @@ export class CurvePath {
 		for (let i = 0; i < this.curves.length; i++) {
 			let curve = this.curves[i]
 			let curveTs = curve.calcTsByY(y)
-			
+
 			ts.push(...curveTs.map(t => this.mapLocalT2Global(i, t)))
 		}
 
 		return ts
 	}
 
-	/** 
+	/**
 	 * Check whether a point inside the shape consist of points.
 	 * Default value of `fillRule` is `nonzero`.
 	 */
@@ -945,7 +672,7 @@ export class CurvePath {
 		return this.strokeTester.contains(point, strokeWidth, style)
 	}
 
-	/** 
+	/**
 	 * Get the distance from a point to curve path.
 	 * Returns negative value if `considerFill=true` and point inside fill area of curve path.
 	 */

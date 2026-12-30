@@ -1,5 +1,6 @@
+import {Point} from 'ff-kit'
 import {PaintElementType} from '../../core/paint-types'
-import type {CurvePath} from '../../geometry'
+import {CubicBezierCurve, type CurvePath} from '../../geometry'
 import type {PaintSource} from '../shapes/shape'
 import {Segment} from './segment'
 
@@ -29,6 +30,7 @@ export class CubicBezier extends Segment {
 	private _cx1: number
 
 	get cx1(): number {
+		this.trackGeometry()
 		return this._cx1
 	}
 
@@ -43,6 +45,7 @@ export class CubicBezier extends Segment {
 	private _cy1: number
 
 	get cy1(): number {
+		this.trackGeometry()
 		return this._cy1
 	}
 
@@ -57,6 +60,7 @@ export class CubicBezier extends Segment {
 	private _cx2: number
 
 	get cx2(): number {
+		this.trackGeometry()
 		return this._cx2
 	}
 
@@ -71,6 +75,7 @@ export class CubicBezier extends Segment {
 	private _cy2: number
 
 	get cy2(): number {
+		this.trackGeometry()
 		return this._cy2
 	}
 
@@ -79,6 +84,22 @@ export class CubicBezier extends Segment {
 			this._cy2 = value
 			this.invalidateSource()
 		}
+	}
+
+	/** Use the curve's exact extrema without materializing an editable path. */
+	protected override measure() {
+		if (this.constructor !== CubicBezier || !this.canMeasureSource) {
+			return super.measure()
+		}
+
+		let curve = new CubicBezierCurve(
+			new Point(this.x1, this.y1),
+			new Point(this.x2, this.y2),
+			new Point(this.cx1, this.cy1),
+			new Point(this.cx2, this.cy2),
+		)
+		
+		return curve.getBox().clone()
 	}
 
 	/** Pass the endpoint before the control coordinates, as in CurvePath. */

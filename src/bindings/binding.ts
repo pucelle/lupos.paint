@@ -2,7 +2,7 @@ import {Binding, BindingConstructor, Disposable, PartDelegator, RefCallback} fro
 import type {PaintElement} from '../core/nodes/element'
 
 
-/** A conditional binding follows the physical connection of its target. */
+/** Represents a conditional Paint binding whose template controls activation and disposal. */
 export class PaintPartDelegator extends PartDelegator implements Disposable {
 
 	constructor(

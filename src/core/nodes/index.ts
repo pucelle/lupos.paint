@@ -1,4 +1,5 @@
 export * from './node'
+export * as TreeUtils from './tree-utils'
 export * from './comment'
 export * from './element'
 export * from './group'

@@ -2,17 +2,19 @@ import {disconnect as disconnectGestures} from '../../events/gesture-events'
 import type {PaintHitTestMode, PaintInteractEvents} from '../../events'
 import {PaintElementFlags, PaintElementType} from '../paint-types'
 import type {Circle, Ellipse, Image, Path, Rect, Shape, TextBlock} from '../../elements'
+import {cancelTransitions} from '../../transitions/removal'
 import {PaintTransitionState, TransitionFrame} from '../../transitions/transition-state'
-import {applyMixins, Box, Matrix, MatrixLike, ObjectUtils, Point} from 'ff-kit'
-import {EventFirer} from 'lupos'
-import {connectPaintBindings, disconnectPaintBindings} from '../../bindings/connection'
+import {applyMixins, Box, Coord, Matrix, MatrixLike, ObjectUtils, Point} from 'ff-kit'
+import {EventFirer, hasSubscribers, runUntracked, trackGetOne, trackSetOne} from 'lupos'
 import type {ClipPath} from '../../elements/clip-path'
 import type {Mask} from '../../elements/mask'
 import {LayoutOptions, snapshotLayoutOptions} from '../layout-options'
 import {IntrinsicSizes, LayoutAxis, LayoutConstraints} from '../layout-types'
-import {PaintDirty} from '../dirty'
-import {checkResourceCycle, PaintResource} from '../resource'
+import {INHERITED, MEASUREMENT_INPUTS, PaintDirty} from '../dirty'
+import {setElementResource, type PaintResource} from '../resource'
 import {PaintNode, PaintNodeType} from './node'
+import {isTranslation, relativeTransform} from './relative-transform'
+import {NotificationKey} from '../notification-keys'
 
 
 /** Non-bubbling notifications emitted by the active playback controller. */
@@ -29,14 +31,15 @@ export type PaintElementEvents<E> = E & PaintTransitionEvents & PaintInteractEve
 
 
 /** Share the structural operations of PaintNode with comments. */
-export interface PaintElement<E = {}> extends PaintNode {}
+export interface PaintElement<E = {}> extends PaintNode {
+
+	/** @internal Default click action after propagation. */
+	$activate?(event: import('../../events').PaintElementEvent): void
+}
 
 
 /** An element participates in measurement, placement and scene presentation. */
 export abstract class PaintElement<E = {}> extends EventFirer<PaintElementEvents<E>> {
-
-	/** Retain custom event types for :on inference through subclasses without emitting a field. */
-	declare protected readonly $eventTypes: PaintElementEvents<E>
 
 	/** Built-in representation used for exact renderer dispatch. */
 	get elementType(): PaintElementType {
@@ -93,15 +96,6 @@ export abstract class PaintElement<E = {}> extends EventFirer<PaintElementEvents
 		return PaintNodeType.Element
 	}
 
-	/** Authored transform, independent of placement by a layout. */
-	private localTransform = Matrix.i()
-
-	/** Translation assigned by the current parent. */
-	private _layoutOffset = new Point()
-
-	/** Local alpha multiplier. */
-	private alpha = 1
-
 	/** Allocated only while an effect contributes to this element. */
 	private transitionState?: PaintTransitionState
 
@@ -117,7 +111,7 @@ export abstract class PaintElement<E = {}> extends EventFirer<PaintElementEvents
 		if (!state.frames.size) {
 			this.transitionState = undefined
 		}
-		
+
 		this.invalidate(flags)
 	}
 
@@ -131,36 +125,6 @@ export abstract class PaintElement<E = {}> extends EventFirer<PaintElementEvents
 		return this.transitionState?.reveal ?? 1
 	}
 
-	/** Intrinsic bounds measured before arrangement. */
-	private measured: Box | null | undefined
-
-	/** Instructions consumed by the parent, preserved when moving this node. */
-	private _layout: Readonly<LayoutOptions> | null = null
-
-	/** Lazily derived from the current authored content. */
-	private intrinsic: IntrinsicSizes | undefined
-
-	/** Last constrained query, independent of the committed placement. */
-	private query: {limits: LayoutConstraints, box: Box | null} | undefined
-
-	/** Width assigned by the parent. */
-	protected allocatedWidth: number | null = null
-
-	/** Height assigned by the parent. */
-	protected allocatedHeight: number | null = null
-
-	/** Bounds including the final placements of children. */
-	protected bounds: Box | null = null
-
-	/** Composed transform from local coordinates to scene coordinates. */
-	private world = Matrix.i()
-
-	/** Effective opacity including ancestors. */
-	private combinedAlpha = 1
-
-	/** Combined visibility does not affect the layout box. */
-	private shown = true
-
 	/** @internal Allocated only when the element references a resource. */
 	$resources: Map<string, PaintResource> | null = null
 
@@ -170,12 +134,18 @@ export abstract class PaintElement<E = {}> extends EventFirer<PaintElementEvents
 	}
 
 	/** Newly mounted elements need their initial geometry and inherited properties. */
-	protected onAttach(direct = true) {
-		connectPaintBindings(this, direct)
+	protected onAttach() {
 
+		// A pattern can remove the element while its resources are being registered.
 		if (this.$resources) {
+			let scene = this.scene
+
 			for (let resource of this.$resources.values()) {
 				resource.$use(this)
+
+				if (this.scene !== scene) {
+					return
+				}
 			}
 		}
 
@@ -186,8 +156,8 @@ export abstract class PaintElement<E = {}> extends EventFirer<PaintElementEvents
 
 	/** Stop pending work while the old scene is still available. */
 	protected onDetach() {
-		disconnectPaintBindings(this)
 		disconnectGestures(this)
+		this.queuedInputs = PaintDirty.None
 		this.transitionState = undefined
 
 		if (this.$resources) {
@@ -196,8 +166,8 @@ export abstract class PaintElement<E = {}> extends EventFirer<PaintElementEvents
 			}
 		}
 
+		cancelTransitions(this)
 		this.scene!.$updater.detach(this)
-		this.removeAllListeners()
 	}
 
 	/** Clip the element or the entire group in its local coordinates. */
@@ -226,72 +196,59 @@ export abstract class PaintElement<E = {}> extends EventFirer<PaintElementEvents
 
 	/** Change subscriptions only after the proposed resource graph is valid. */
 	protected setResource(key: string, resource: PaintResource | null) {
-		let previous = this.$resources?.get(key)
-		if (resource) {
-			checkResourceCycle(this, resource)
-			this.$resources ??= new Map()
-			this.$resources.set(key, resource)
-		}
-		else {
-			this.$resources?.delete(key)
-		}
-
-		if (this.connected) {
-			previous?.$release(this)
-			resource?.$use(this)
-		}
+		runUntracked(() => setElementResource(this, key, resource))
 	}
 
-	/** Parent-facing layout configuration, compared by value for template updates. */
-	get layout(): Readonly<LayoutOptions> | null {
-		return this._layout
-	}
+	/** Authored transform, independent of placement by a layout. */
+	private localTransform = Matrix.i()
 
-	set layout(value: LayoutOptions | null) {
-		let previous = this._layout
-		if (!ObjectUtils.deepEqual(previous, value)) {
-			this._layout = snapshotLayoutOptions(value)
+	/** Translation assigned by the current parent. */
+	private _layoutOffset = new Point()
 
-			let before = previous?.shift
-			let after = this._layout?.shift
-			if ((before?.x ?? 0) !== (after?.x ?? 0) || (before?.y ?? 0) !== (after?.y ?? 0)) {
-				this.invalidate(PaintDirty.Transform)
-			}
-
-			this.parent?.$layoutOptionsChanged(this, previous, this._layout)
-		}
-	}
-
-	/** @internal Clear only state assigned by the previous parent. */
-	$resetLayout() {
-		this._layoutOffset = new Point()
-		this.allocatedWidth = null
-		this.allocatedHeight = null
-		this.query = undefined
-	}
+	/** Local alpha multiplier. */
+	private alpha = 1
 
 	/** Replace the local transform to schedule a new measurement. */
 	get transform(): Readonly<Matrix> {
+		trackGetOne(this, NotificationKey.Transform)
 		return this.localTransform
 	}
 
 	set transform(value: MatrixLike) {
 		if (!this.localTransform.equals(value)) {
-			this.localTransform = Matrix.fromMatrixLike(value)
-			this.invalidate(PaintDirty.Transform | PaintDirty.Layout)
+			this.commitTransform(Matrix.fromMatrixLike(value), Matrix.sameLinearPart(this.localTransform, value))
 		}
+	}
+
+	/** Replace the parent-space translation, retaining scale, rotation and skew. */
+	setTranslation(x: number, y: number) {
+		let {a, b, c, d, e, f} = this.localTransform
+
+		if (x !== e || y !== f) {
+			this.commitTransform(new Matrix(a, b, c, d, x, y), true)
+		}
+	}
+
+	/** Publish an owned snapshot and invalidate the parent's footprint once. */
+	private commitTransform(value: Matrix, translated: boolean) {
+		this.localTransform = value
+		trackSetOne(this, NotificationKey.Transform)
+		this.invalidate(PaintDirty.Transform)
+		runUntracked(() => this.parent?.$childTransformChanged(this, translated))
 	}
 
 	/** Hide painting of this subtree without changing its layout. */
 	private _visible: boolean = true
 
 	get visible(): boolean {
+		trackGetOne(this, NotificationKey.Visible)
 		return this._visible
 	}
 
 	set visible(value: boolean) {
 		if (this._visible !== value) {
 			this._visible = value
+			trackSetOne(this, NotificationKey.Visible)
 			this.invalidate(PaintDirty.Visibility)
 		}
 	}
@@ -340,24 +297,121 @@ export abstract class PaintElement<E = {}> extends EventFirer<PaintElementEvents
 
 	/** A change to opacity affects painting only. */
 	get opacity() {
+		trackGetOne(this, NotificationKey.Opacity)
 		return this.alpha
 	}
 
 	set opacity(value: number) {
 		if (value !== this.alpha) {
 			this.alpha = value
+			trackSetOne(this, NotificationKey.Opacity)
 			this.invalidate(PaintDirty.Opacity)
 		}
 	}
 
+	/** Direct geometry and layout requests already queued for the next measurement. */
+	private queuedInputs = PaintDirty.None
+
+	/** @internal Whether placement can reuse the measured extent and authored transform. */
+	get $matchesMeasurement() {
+		let measured = this.measured
+
+		return (measured === this.bounds || !!measured && !!this.bounds && measured.equals(this.bounds))
+			&& this.bounds === this.$targetLocalBox
+			&& this.allocatedWidth === null && this.allocatedHeight === null
+			&& !this._layoutOffset.x && !this._layoutOffset.y && !this._layout?.shift
+			&& !this.$hasMotion && !this.clipPath
+	}
+
+	/** Intrinsic bounds measured before arrangement. */
+	private measured: Box | null | undefined
+
+	/** Instructions consumed by the parent, preserved when moving this node. */
+	private _layout: Readonly<LayoutOptions> | null = null
+
+	/** Lazily derived from the current authored content. */
+	private intrinsic: IntrinsicSizes | undefined
+
+	/** Last constrained query, independent of the committed placement. */
+	private query: {limits: LayoutConstraints, box: Box | null} | undefined
+
+	/** Width assigned by the parent. */
+	protected allocatedWidth: number | null = null
+
+	/** Height assigned by the parent. */
+	protected allocatedHeight: number | null = null
+
+	/** Queue a committed change, or notify directly when no scene owns the node. */
+	protected geometryChanged(key: NotificationKey, previous: unknown) {
+		let scene = this.scene
+		if (scene) {
+			if (hasSubscribers(this, key)) {
+				scene.$updater.geometry.record(this, key, previous)
+			}
+		}
+		else {
+			trackSetOne(this, key)
+		}
+	}
+
+	/** Reuse equal bounds across speculative measurements and repeated arrangements. */
+	protected setBounds(value: Box | null) {
+		if (this.bounds === value || this.bounds && value && this.bounds.equals(value)) {
+			return
+		}
+
+		this.geometryChanged(NotificationKey.LocalBox, this.bounds)
+		this.bounds = value
+	}
+
+	/** Bounds including the final placements of children. */
+	protected bounds: Box | null = null
+
+	/** Parent-facing layout configuration, compared by value for template updates. */
+	get layout(): Readonly<LayoutOptions> | null {
+		trackGetOne(this, NotificationKey.Layout)
+		return this._layout
+	}
+
+	set layout(value: LayoutOptions | null) {
+		let previous = this._layout
+
+		if (!ObjectUtils.deepEqual(previous, value)) {
+			this._layout = snapshotLayoutOptions(value)
+			trackSetOne(this, NotificationKey.Layout)
+
+			let before = previous?.shift
+			let after = this._layout?.shift
+			if ((before?.x ?? 0) !== (after?.x ?? 0) || (before?.y ?? 0) !== (after?.y ?? 0)) {
+				this.invalidate(PaintDirty.Transform)
+			}
+
+			runUntracked(() => this.parent?.$layoutOptionsChanged(this, previous, this._layout))
+		}
+	}
+
+	/** @internal Clear only state assigned by the previous parent. */
+	$resetLayout() {
+		if (this._layoutOffset.x || this._layoutOffset.y) {
+			this.geometryChanged(NotificationKey.LayoutOffset, this._layoutOffset)
+			this._layoutOffset = new Point()
+		}
+
+		this.allocatedWidth = null
+		this.allocatedHeight = null
+		this.query = undefined
+	}
+
 	/** Placement relative to the parent, applied after the authored transform. */
 	get layoutOffset(): Readonly<Point> {
+		trackGetOne(this, NotificationKey.LayoutOffset)
 		return this._layoutOffset
 	}
 
 	/** @internal Place this child without overwriting its own transform or intrinsic size. */
 	$setLayoutOffset(x: number, y: number) {
 		if (this._layoutOffset.x !== x || this._layoutOffset.y !== y) {
+			this.geometryChanged(NotificationKey.LayoutOffset, this._layoutOffset)
 			this._layoutOffset = new Point(x, y)
 			this.invalidate(PaintDirty.Transform)
 		}
@@ -386,9 +440,49 @@ export abstract class PaintElement<E = {}> extends EventFirer<PaintElementEvents
 		}
 	}
 
+	/**
+	 * Clears cached measurements and invalidates the parent block.
+	 * Returns `false` if a queued ancestor still has no cached measurements.
+	 * @internal
+	 */
+	$invalidateMeasurement(alreadyQueued = false, placed = false) {
+		if (alreadyQueued && this.measured === undefined && !this.intrinsic && !this.query) {
+			return false
+		}
+
+		this.parent?.$invalidateChildBlock(this, true, placed)
+		this.measured = undefined
+		this.intrinsic = undefined
+		this.query = undefined
+
+		return true
+	}
+
+	/** @internal Children have already computed their natural sizes. */
+	$measure() {
+		this.queuedInputs = PaintDirty.None
+		this.measured = runUntracked(() => this.measure())
+	}
+
+	/** Subclasses provide intrinsic bounds in local coordinates. */
+	protected measure(): Box | null {
+		return null
+	}
+
+	/** @internal Resolve the committed footprint independently of speculative queries. */
+	$updateBounds() {
+		if (this.allocatedWidth === null && this.allocatedHeight === null) {
+			this.setBounds(this.measured ?? null)
+		}
+		else {
+			let limits = LayoutConstraints.exact(this.allocatedWidth, this.allocatedHeight)
+			this.setBounds(this.measureFor(limits)?.clone() ?? null)
+		}
+	}
+
 	/** Preferred size range used by allocating parents. */
 	get intrinsicSizes(): IntrinsicSizes {
-		return this.intrinsic ??= this.measureIntrinsic()
+		return this.intrinsic ??= runUntracked(() => this.measureIntrinsic())
 	}
 
 	/** A fixed element has a single possible size. */
@@ -412,7 +506,7 @@ export abstract class PaintElement<E = {}> extends EventFirer<PaintElementEvents
 			: new LayoutConstraints(limits.minWidth, limits.maxWidth, limits.minHeight, limits.maxHeight)
 
 		if (!this.query?.limits.equals(constraints)) {
-			let box = this.measureConstrained(constraints)
+			let box = runUntracked(() => this.measureConstrained(constraints))
 			this.query = {limits: constraints, box}
 		}
 
@@ -426,7 +520,7 @@ export abstract class PaintElement<E = {}> extends EventFirer<PaintElementEvents
 
 	/** Resolved local footprint, excluding overflow from child elements. */
 	get layoutBox(): Readonly<Box> | null {
-		return this.bounds
+		return this.localBox
 	}
 
 	/** Natural local bounds, before the parent assigns placement. */
@@ -438,28 +532,196 @@ export abstract class PaintElement<E = {}> extends EventFirer<PaintElementEvents
 		return this.measured ?? null
 	}
 
+	/** @internal Committed geometry used by the placement pass. */
+	get $localBox(): Readonly<Box> | null {
+		return this.bounds
+	}
+
+	/** @internal Only groups may have a separate settled extent. */
+	get $targetLocalBox(): Readonly<Box> | null {
+		return this.bounds
+	}
+
+	/** @internal Natural measurement excludes offsets and transition effects. */
+	get $authoredTransform(): Readonly<Matrix> {
+		return this.localTransform
+	}
+
 	/** Final local bounds, including child offsets. */
 	get localBox(): Readonly<Box> | null {
+		trackGetOne(this, NotificationKey.LocalBox)
 		return this.bounds
+	}
+
+	/** Composed transform from local coordinates to scene coordinates. */
+	private world: Readonly<Matrix> = Matrix.i()
+
+	/** Shared with world whenever temporary transforms are absent. */
+	private targetWorld = this.world
+
+	/** Effective opacity including ancestors. */
+	private combinedAlpha = 1
+
+	/** Combined visibility does not affect the layout box. */
+	private shown = true
+
+	/** @internal Compose after the parent's world properties have settled. */
+	$updateWorld(flags: PaintDirty) {
+		if (flags & PaintDirty.Transform) {
+			let parent = this.parent
+			let target = composeWorld(parent?.targetWorld, this.$boundsTransform(true))
+
+			let separate = this.$hasMotion || parent && parent.world !== parent.targetWorld
+
+			// Both sets of observers need notification even though the transforms share a value.
+			if (this.scene && !separate && this.world === this.targetWorld) {
+				if (!this.world.equals(target)) {
+					this.geometryChanged(NotificationKey.TargetWorldTransform, this.targetWorld)
+					this.geometryChanged(NotificationKey.WorldTransform, this.world)
+					this.world = this.targetWorld = target
+				}
+			}
+			else {
+				if (!this.targetWorld.equals(target)) {
+					this.geometryChanged(NotificationKey.TargetWorldTransform, this.targetWorld)
+					this.targetWorld = target
+				}
+
+				let world = separate ? composeWorld(parent?.world, this.$boundsTransform()) : this.targetWorld
+				if (!this.world.equals(world)) {
+					this.geometryChanged(NotificationKey.WorldTransform, this.world)
+					this.world = world
+				}
+			}
+		}
+
+		if (flags & PaintDirty.Visibility) {
+			let shown = this.visible && (this.parent?.shown ?? true)
+			if (shown !== this.shown) {
+				this.geometryChanged(NotificationKey.WorldVisible, this.shown)
+				this.shown = shown
+			}
+		}
+
+		if (flags & PaintDirty.Opacity) {
+			let opacity = (this.parent?.combinedAlpha ?? 1) * this.$effectiveOpacity
+			if (opacity !== this.combinedAlpha) {
+				this.geometryChanged(NotificationKey.WorldOpacity, this.combinedAlpha)
+				this.combinedAlpha = opacity
+			}
+		}
+	}
+
+	/** @internal Only spatial effects can change an ancestor's target bounds. */
+	get $hasMotion() {
+		let state = this.transitionState
+		return !!(state?.transform || state?.x || state?.y)
+	}
+
+	/** @internal Bounds can borrow the authored matrix when no extra placement is needed. */
+	$boundsTransform(target = false): Readonly<Matrix> {
+		if (this._layoutOffset.x || this._layoutOffset.y || this._layout?.shift || !target && this.$hasMotion) {
+			return this.$placedTransform(target)
+		}
+
+		return this.localTransform
+	}
+
+	/** @internal Translate in parent space so local scaling cannot scale the layout offset. */
+	$placedTransform(target = false) {
+		let shift = this._layout?.shift
+		let state = target ? undefined : this.transitionState
+		let matrix = state?.transform ? this.localTransform.multiply(state.transform) : this.localTransform
+
+		return matrix.translate(
+			this._layoutOffset.x + (shift?.x ?? 0) + (state?.x ?? 0),
+			this._layoutOffset.y + (shift?.y ?? 0) + (state?.y ?? 0)
+		)
 	}
 
 	/** Matrix mapping this node's local coordinates into the scene. */
 	get worldTransform(): Readonly<Matrix> {
+		trackGetOne(this, NotificationKey.WorldTransform)
 		return this.world
+	}
+
+	/** Inverse of the last presented world transform, or null for a collapsed axis. */
+	get sceneToLocalTransform(): Matrix | null {
+		return this.worldTransform.tryInverse()
+	}
+
+	/** Map a local point into the scene. */
+	localToScene(point: Coord): Point {
+		return this.worldTransform.transformPoint(point)
+	}
+
+	/** A collapsed element has no unique local position. */
+	sceneToLocal(point: Coord): Point | null {
+		return this.sceneToLocalTransform?.transformPoint(point) ?? null
+	}
+
+	/**
+	 * Returns the transform from this element to another in the same scene or detached tree,
+	 * or `null` if no mapping exists.
+	 */
+	getTransformRelativeTo(other: PaintElement): Matrix | null {
+		return relativeTransform(this, other)
+	}
+
+	/** Enclose the original local corners only once, even for rotated ancestors. */
+	getBoxRelativeTo(other: PaintElement): Box | null {
+		let box = this.localBox
+		return box && relativeTransform(this, other, false, box)
 	}
 
 	/** Bounding box in scene coordinates. */
 	get worldBox(): Box | null {
-		return this.bounds && this.world.transformBox(this.bounds)
+		let box = this.localBox
+		return box && this.worldTransform.transformBox(box)
+	}
+
+	/** Local bounds excluding temporary child transformations. */
+	get targetLocalBox(): Readonly<Box> | null {
+		return this.localBox
+	}
+
+	/** Settled layout placement including ancestors, independent of playback. */
+	get targetWorldTransform(): Readonly<Matrix> {
+		trackGetOne(this, NotificationKey.TargetWorldTransform)
+		return this.targetWorld
+	}
+
+	/** Inverse of the settled placement, unavailable on a collapsed axis. */
+	get targetSceneToLocalTransform(): Matrix | null {
+		return this.targetWorldTransform.tryInverse()
+	}
+
+	/** Scene bounds without temporary movement. */
+	get targetWorldBox(): Box | null {
+		let box = this.targetLocalBox
+		return box && this.targetWorldTransform.transformBox(box)
+	}
+
+	/** Map settled geometry into the destination's settled coordinate system. */
+	getTargetTransformRelativeTo(other: PaintElement): Matrix | null {
+		return relativeTransform(this, other, true)
+	}
+
+	/** Enclose the original corners after applying the relative target transform. */
+	getTargetBoxRelativeTo(other: PaintElement): Box | null {
+		let box = this.targetLocalBox
+		return box && relativeTransform(this, other, true, box)
 	}
 
 	/** Effective visibility after applying all ancestors. */
 	get worldVisible() {
+		trackGetOne(this, NotificationKey.WorldVisible)
 		return this.shown
 	}
 
 	/** Opacity multiplied through the parent chain. */
 	get worldOpacity() {
+		trackGetOne(this, NotificationKey.WorldOpacity)
 		return this.combinedAlpha
 	}
 
@@ -468,25 +730,58 @@ export abstract class PaintElement<E = {}> extends EventFirer<PaintElementEvents
 		return this.scene?.dirtyNodes.get(this) ?? PaintDirty.None
 	}
 
-	/** Accumulate changes for this connection. Mounting always invalidates all inputs. */
+	/**
+	 * The revision of the local transform, opacity, and visibility.
+	 * Inherited changes leave it unchanged.
+	 * @internal
+	 */
+	$localRevision = 0
+
+	/**
+	 * Marks the specified inputs as changed for this attachment.
+	 * Attaching the element invalidates all inputs.
+	 */
 	invalidate(flags: PaintDirty) {
-		if (flags !== PaintDirty.None) {
-			if (this.scene) {
-				this.scene.$updater.invalidate(this, flags)
-			}
-			else if (flags & (PaintDirty.Structure | PaintDirty.Geometry | PaintDirty.Layout)) {
-				for (let node: PaintElement | null = this; node; node = node.parent) {
-					node.$invalidateMeasurement()
-				}
-			}
+		if (flags & INHERITED) {
+			this.$localRevision++
+		}
+
+		if (flags & MEASUREMENT_INPUTS) {
+			runUntracked(() => this.invalidateMeasurementInputs(flags))
+		}
+		else if (flags) {
+			this.scene?.$updater.invalidate(this, flags)
 		}
 	}
 
-	/** @internal Forget queries as soon as their inputs change, including detached edits. */
-	$invalidateMeasurement() {
-		this.measured = undefined
-		this.intrinsic = undefined
-		this.query = undefined
+	/** Synchronous measurement clears queuedInputs. Intrinsic and constrained queries can refill independently. */
+	protected get pendingMeasurementInputs(): PaintDirty {
+		return this.queuedInputs && !this.intrinsic && !this.query && this.scene?.$updater.pending
+			? this.queuedInputs
+			: PaintDirty.None
+	}
+
+	/** Invalidates measurements without subscribing the writer to layout decisions. */
+	private invalidateMeasurementInputs(flags: PaintDirty) {
+		let updater = this.scene?.$updater
+		if (updater) {
+
+			// Speculative queries can refill caches between two writes in the same batch.
+			let inputs = flags & (PaintDirty.Geometry | PaintDirty.Layout)
+			if (inputs) {
+				flags &= ~this.pendingMeasurementInputs
+				this.queuedInputs |= inputs
+			}
+
+			if (flags) {
+				updater.invalidate(this, flags)
+			}
+		}
+		else {
+			for (let node: PaintElement | null = this; node; node = node.parent) {
+				node.$invalidateMeasurement()
+			}
+		}
 	}
 
 	/** Request a placement pass without remeasuring the branch. */
@@ -503,57 +798,25 @@ export abstract class PaintElement<E = {}> extends EventFirer<PaintElementEvents
 	invalidatePaint() {
 		this.invalidate(PaintDirty.Style)
 	}
-
-	/** @internal Children have already computed their natural sizes. */
-	$measure() {
-		this.measured = this.measure()
-	}
-
-	/** Subclasses provide intrinsic bounds in local coordinates. */
-	protected measure(): Box | null {
-		return null
-	}
-
-	/** @internal Resolve the committed footprint independently of speculative queries. */
-	$updateBounds() {
-		if (this.allocatedWidth === null && this.allocatedHeight === null) {
-			this.bounds = this.measured ?? null
-		}
-		else {
-			let limits = LayoutConstraints.exact(this.allocatedWidth, this.allocatedHeight)
-			this.bounds = this.measureFor(limits)?.clone() ?? null
-		}
-	}
-
-	/** @internal Compose after the parent's world properties have settled. */
-	$updateWorld(flags: PaintDirty) {
-		if (flags & PaintDirty.Transform) {
-			let transform = this.$placedTransform()
-			this.world = this.parent ? this.parent.world.multiply(transform) : transform
-		}
-
-		if (flags & PaintDirty.Visibility) {
-			this.shown = this.visible && (this.parent?.shown ?? true)
-		}
-
-		if (flags & PaintDirty.Opacity) {
-			this.combinedAlpha = (this.parent?.combinedAlpha ?? 1) * this.$effectiveOpacity
-		}
-	}
-
-	/** @internal Translate in parent space so local scaling cannot scale the layout offset. */
-	$placedTransform() {
-		let shift = this._layout?.shift
-		
-		let state = this.transitionState
-		let matrix = state?.transform ? this.localTransform.multiply(state.transform) : this.localTransform
-
-		return matrix.translate(
-			this._layoutOffset.x + (shift?.x ?? 0) + (state?.x ?? 0),
-			this._layoutOffset.y + (shift?.y ?? 0) + (state?.y ?? 0)
-		)
-	}
 }
 
 
 applyMixins(PaintElement, PaintNode)
+
+
+/** Published matrices are immutable snapshots. Never multiply into a borrowed operand. */
+function composeWorld(parent: Readonly<Matrix> | undefined, local: Readonly<Matrix>): Readonly<Matrix> {
+	if (!parent || parent.isI()) {
+		return local
+	}
+
+	if (local.isI()) {
+		return parent
+	}
+
+	if (isTranslation(parent) && isTranslation(local)) {
+		return new Matrix(1, 0, 0, 1, parent.e + local.e, parent.f + local.f)
+	}
+
+	return parent.multiply(local)
+}

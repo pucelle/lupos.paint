@@ -1,13 +1,9 @@
 /** Use these special property names to do notify and subscription. */
 export const enum NotificationKey {
 
-	/** 
-	 * Tree relationships and authored inputs are published immediately.
-	 * To notify tree changes before layout.
-	 */
+	/** Parent, scene and authored input changes are published before layout. */
 	Parent = 'parent',
 	Scene = 'scene',
-	StructureRevision = '$structureRevision',
 	Transform = 'transform',
 	Visible = 'visible',
 	Opacity = 'opacity',

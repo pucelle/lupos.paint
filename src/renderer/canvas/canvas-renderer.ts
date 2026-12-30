@@ -1,4 +1,4 @@
-import {Box, Coord, Point} from 'ff-kit'
+import {Box, Coord, Matrix, Point} from 'ff-kit'
 import {PaintDirty, PaintScene} from '../../core'
 import {ViewDirty} from '../view-dirty'
 import {PaintViewRenderer, PaintViewRendererOptions} from '../view-renderer'
@@ -73,23 +73,14 @@ export class CanvasRenderer extends PaintViewRenderer<HTMLCanvasElement> {
 		)
 	}
 
-	/** Client pixels to logical canvas units. */
-	clientToView(point: Coord) {
-		let box = this.contentBox()
-		if (!box.width || !box.height) {
-			return null
-		}
-		return new Point((point.x - box.x) * this.width / box.width, (point.y - box.y) * this.height / box.height)
-	}
-
-	/** Logical canvas units to client pixels. */
-	viewToClient(point: Coord) {
+	/** Logical units exclude backing-store scaling, borders and padding. */
+	get viewToClientTransform(): Matrix | null {
 		let box = this.contentBox()
 		if (!box.width || !box.height || !this.width || !this.height) {
 			return null
 		}
-		
-		return new Point(box.x + point.x * box.width / this.width, box.y + point.y * box.height / this.height)
+
+		return new Matrix(box.width / this.width, 0, 0, box.height / this.height, box.x, box.y)
 	}
 
 	/** Query live geometry after layout, without touching the destination bitmap. */
@@ -98,8 +89,22 @@ export class CanvasRenderer extends PaintViewRenderer<HTMLCanvasElement> {
 			return null
 		}
 
-		this.tester ??= new CanvasHitTester(this, this.painter.resources)
-		return this.tester.hit(this.scene!.root, this.viewport.viewToScene(point), this.simplifyDetails)
+		return this.hitScene(this.viewport.viewToScene(point))
+	}
+
+	/** Returns the picked element, reusing input coordinates unless the renderer overrides picking. */
+	protected override pick(point: Coord, scenePoint?: Point) {
+		if (scenePoint && this.hitTest === CanvasRenderer.prototype.hitTest) {
+			return this.hitScene(scenePoint)
+		}
+		
+		return this.hitTest(point)
+	}
+
+	/** Returns the hit at a scene point for both manual and native input. */
+	private hitScene(point: Point) {
+		this.tester ??= new CanvasHitTester(this, this.painter)
+		return this.tester.hit(this.scene!.root, point, this.simplifyDetails)
 	}
 
 	/** Changing resolution leaves logical dimensions and pointer coordinates intact. */
@@ -140,14 +145,11 @@ export class CanvasRenderer extends PaintViewRenderer<HTMLCanvasElement> {
 			this.surface.resize(Math.ceil(this.width * this.ratio), Math.ceil(this.height * this.ratio))
 		}
 
-		this.tester?.update(scene, this)
-
-		if (!changes && !scene.removedNodes.size && scene.dirtyNodes.size
-			&& this.onlyInteractionChanged(scene)) {
-			return
+		if (changes || scene.removedNodes.size || !scene.dirtyNodes.size || !this.onlyInteractionChanged(scene)) {
+			this.painter.render(this.surface, scene, this, changes)
 		}
 
-		this.painter.render(this.surface, scene, this, changes)
+		this.tester?.update(scene, this)
 	}
 
 	/** Do not repaint when only hit eligibility or a cursor changed. */
