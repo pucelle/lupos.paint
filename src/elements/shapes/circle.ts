@@ -1,3 +1,5 @@
+import type {Box} from 'ff-kit'
+import type {CurvePath} from '../../geometry'
 import {PaintElementType} from '../../core/paint-types'
 import {CenteredShape} from './ellipse'
 import type {PaintSource} from './shape'
@@ -31,14 +33,14 @@ export class Circle extends CenteredShape {
 	}
 
 	/** Natural bounds independent of stroke properties. */
-	protected override measure() {
+	protected override measure(): Box | null {
 		return this.r > 0
 			? this.centeredBox(this.r, this.r)
 			: null
 	}
 
 	/** The same curve representation as an ellipse with equal radii. */
-	protected override createPath() {
+	protected override createPath(): CurvePath {
 		return this.makeEllipse(this.r, this.r, 0)
 	}
 }

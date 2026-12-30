@@ -3,7 +3,10 @@ import type {LinearGradient, RadialGradient} from '../../../elements'
 
 
 /** Native gradients are expressed in the current element's local user units. */
-export function createGradient(context: CanvasRenderingContext2D, source: LinearGradient | RadialGradient) {
+export function createGradient(
+	context: CanvasRenderingContext2D,
+	source: LinearGradient | RadialGradient
+): CanvasGradient {
 	let gradient = source.isLinearGradient()
 		? context.createLinearGradient(source.x1, source.y1, source.x2, source.y2)
 		: context.createRadialGradient(source.fx, source.fy, source.fr, source.cx, source.cy, source.r)

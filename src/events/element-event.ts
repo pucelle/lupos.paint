@@ -61,12 +61,12 @@ export class PaintElementEvent<E extends Event = Event> {
 	}
 
 	/** Enter and leave are dispatched separately to each affected ancestor. */
-	get bubbles() {
+	get bubbles(): boolean {
 		return !this.type.endsWith('enter') && !this.type.endsWith('leave')
 	}
 
 	/** Element whose listeners are currently running. */
-	get currentTarget() {
+	get currentTarget(): PaintElement {
 		return this.receiver
 	}
 
@@ -82,7 +82,7 @@ export class PaintElementEvent<E extends Event = Event> {
 	}
 
 	/** Convert a scene position into another element's coordinates. */
-	getLocalPoint(element: PaintElement) {
+	getLocalPoint(element: PaintElement): Point {
 		let point = element.sceneToLocal(this.scenePoint)
 		if (!point) {
 			throw new RangeError('Cannot invert a singular element transform.')
@@ -92,7 +92,7 @@ export class PaintElementEvent<E extends Event = Event> {
 	}
 
 	/** Whether the native default action was canceled. */
-	get defaultPrevented() {
+	get defaultPrevented(): boolean {
 		return this.originalEvent.defaultPrevented
 	}
 
@@ -102,7 +102,7 @@ export class PaintElementEvent<E extends Event = Event> {
 	}
 
 	/** Whether further ancestors should be skipped. */
-	get propagationStopped() {
+	get propagationStopped(): boolean {
 		return this.stopped
 	}
 
@@ -117,22 +117,22 @@ export class PaintElementEvent<E extends Event = Event> {
 /** Mouse buttons and keyboard modifiers common to pointer and wheel input. */
 export class PaintMouseEvent<E extends MouseEvent = MouseEvent> extends PaintElementEvent<E> {
 
-	get button() { return this.originalEvent.button }
-	get buttons() { return this.originalEvent.buttons }
-	get altKey() { return this.originalEvent.altKey }
-	get ctrlKey() { return this.originalEvent.ctrlKey }
-	get shiftKey() { return this.originalEvent.shiftKey }
-	get metaKey() { return this.originalEvent.metaKey }
+	get button(): number { return this.originalEvent.button }
+	get buttons(): number { return this.originalEvent.buttons }
+	get altKey(): boolean { return this.originalEvent.altKey }
+	get ctrlKey(): boolean { return this.originalEvent.ctrlKey }
+	get shiftKey(): boolean { return this.originalEvent.shiftKey }
+	get metaKey(): boolean { return this.originalEvent.metaKey }
 }
 
 
 /** Capture belongs to the view and current listener, including a bubbling ancestor. */
 export class PaintPointerEvent extends PaintMouseEvent<PointerEvent> {
 
-	get pointerId() { return this.originalEvent.pointerId }
-	get pointerType() { return this.originalEvent.pointerType }
-	get isPrimary() { return this.originalEvent.isPrimary }
-	get pressure() { return this.originalEvent.pressure }
+	get pointerId(): number { return this.originalEvent.pointerId }
+	get pointerType(): string { return this.originalEvent.pointerType }
+	get isPrimary(): boolean { return this.originalEvent.isPrimary }
+	get pressure(): number { return this.originalEvent.pressure }
 
 	/** Route subsequent pointer events to the current receiver. */
 	setPointerCapture() {
@@ -147,7 +147,7 @@ export class PaintPointerEvent extends PaintMouseEvent<PointerEvent> {
 	}
 
 	/** Check the logical receiver, independent of the native host. */
-	hasPointerCapture() {
+	hasPointerCapture(): boolean {
 		return this.renderer.getPointerCapture(this.pointerId) === this.currentTarget
 	}
 }
@@ -156,10 +156,10 @@ export class PaintPointerEvent extends PaintMouseEvent<PointerEvent> {
 /** Preserve the browser's wheel units. */
 export class PaintWheelEvent extends PaintMouseEvent<WheelEvent> {
 
-	get deltaX() { return this.originalEvent.deltaX }
-	get deltaY() { return this.originalEvent.deltaY }
-	get deltaZ() { return this.originalEvent.deltaZ }
-	get deltaMode() { return this.originalEvent.deltaMode }
+	get deltaX(): number { return this.originalEvent.deltaX }
+	get deltaY(): number { return this.originalEvent.deltaY }
+	get deltaZ(): number { return this.originalEvent.deltaZ }
+	get deltaMode(): number { return this.originalEvent.deltaMode }
 }
 
 
@@ -170,7 +170,7 @@ export class PaintTouchEvent extends PaintElementEvent<TouchEvent> {
 	$touch!: Touch
 
 	/** Contact whose coordinates and initial target are used. */
-	get touch() { return this.$touch }
-	get touches() { return this.originalEvent.touches }
-	get changedTouches() { return this.originalEvent.changedTouches }
+	get touch(): Touch { return this.$touch }
+	get touches(): TouchList { return this.originalEvent.touches }
+	get changedTouches(): TouchList { return this.originalEvent.changedTouches }
 }

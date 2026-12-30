@@ -367,7 +367,7 @@ export abstract class Curve {
 	}
 
 	/** Golden-section search retains one interior sample when narrowing the interval. */
-	private refineClosest(point: Point, low: number, high: number) {
+	private refineClosest(point: Point, low: number, high: number): Point {
 		let ratio = (Math.sqrt(5) - 1) / 2
 		let left = this.pointAt(high - ratio * (high - low))
 		let right = this.pointAt(low + ratio * (high - low))

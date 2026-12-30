@@ -162,7 +162,7 @@ export class TextMeasurement {
 	}
 
 	/** Widest single character under the same fallback wrapping rules as the line breaker. */
-	getMinWidth() {
+	getMinWidth(): number {
 		let seen = new SetMap<string, string>()
 		let width = 0
 
@@ -238,7 +238,7 @@ export class TextMeasurement {
 	}
 
 	/** Resolve the run once, keeping layout state out of renderer-facing data. */
-	private resolveFont(run: TextRun) {
+	private resolveFont(run: TextRun): TextFont & InlinePaint {
 		let defaults = this.options
 		return {
 			fontFamily: run.fontFamily ?? defaults.fontFamily,
@@ -425,14 +425,14 @@ export class TextMeasurement {
 	}
 
 	/** Final block width after wrapping. */
-	get blockWidth() {
+	get blockWidth(): number {
 		return this.width
 	}
 }
 
 
 /** Returns a cache key for all font properties available to a custom measurer. */
-function fontKey(font: TextFont) {
+function fontKey(font: TextFont): string {
 	let {fontStyle, fontWeight, fontSize, lineHeight, letterSpacing, fontFamily} = font
 	return `${fontStyle}:${fontWeight}:${fontSize}:${lineHeight}:${letterSpacing}:${fontFamily}`
 }

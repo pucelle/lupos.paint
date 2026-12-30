@@ -1,14 +1,15 @@
+import {EventFirer} from 'lupos'
+import type {PaintPointerEvent} from '../events'
 import {PaintInteraction} from './interaction/interaction'
-import {Box, Coord, Point, ResizeWatcher} from 'ff-kit'
+import {Box, Coord, Matrix, Point, ResizeWatcher} from 'ff-kit'
 import type {LayoutSpacing, PaintElement, PaintRenderer, PaintScene} from '../core'
 import type {PaintExportOptions} from './export-options'
-import {FitBounds} from './helpers/fit-bounds'
-import {fitContentBounds} from './helpers/export-bounds'
+import {ViewFitting} from './view-fitting'
 import {ViewDirty} from './view-dirty'
 import {PaintViewport} from './viewport'
 
 
-/** Presentation options local to one visual target. */
+/** Base options for renderer. */
 export interface PaintViewRendererOptions {
 
 	/** Delegate native input on this host. */
@@ -44,8 +45,37 @@ export interface PaintViewRendererOptions {
 type ViewHost = SVGSVGElement | HTMLCanvasElement
 
 
-/** Shared lifecycle, sizing and view changes for renderers with a DOM host. */
-export abstract class PaintViewRenderer<E extends ViewHost = ViewHost> implements PaintRenderer {
+/** Successful presentation after a rendering. */
+export interface PaintViewPresentation {
+
+	/** Renderer that completed the draw. */
+	renderer: PaintViewRenderer
+
+	/** Local presentation changes. */
+	changes: ViewDirty
+
+	/** Content changed independently of the viewport. */
+	sceneChanged: boolean
+}
+
+/** Hooks for renderer-local controls. */
+interface ViewEvents {
+
+	/** Fired when pointer capture ends, even if the captured target has left the scene. */
+	lostpointercapture(event: PaintPointerEvent): void
+
+	rendered(frame: PaintViewPresentation): void
+	attached(scene: PaintScene): void
+	detached(): void
+	removed(): void
+	mounted(): void
+}
+
+/** Base class for other typed renderers. */
+export abstract class PaintViewRenderer<E extends ViewHost = ViewHost> extends EventFirer<ViewEvents> implements PaintRenderer {
+
+	/** @internal Correct a live anchor after layout without scheduling another draw. */
+	$adjustView?: () => boolean
 
 	/** Native target. Its DOM attachment is independent of scene membership. */
 	readonly el: E
@@ -53,8 +83,7 @@ export abstract class PaintViewRenderer<E extends ViewHost = ViewHost> implement
 	/** Manual transforms take over from automatic fitting. */
 	readonly viewport = new PaintViewport(flags => {
 		if (flags === ViewDirty.Transform || flags === ViewDirty.None) {
-			this.fitContent = false
-			this.fitOnce = false
+			this.fitting.cancel()
 		}
 
 		this.invalidate(flags)
@@ -90,23 +119,18 @@ export abstract class PaintViewRenderer<E extends ViewHost = ViewHost> implement
 	/** Replace fine details in overview views. */
 	private simplified: boolean
 
-	/** Continuous fitting and pending one-time requests. */
-	private fitting: boolean
-	private fitOnce = false
-
-	/** Snapshot of the configured fitting padding. */
-	private inset: LayoutSpacing = 0
-
-	/** Keep fitting independent of culling and offscreen native handles. */
-	private fitted = new FitBounds()
+	/** The fitting state for this view's settled geometry. */
+	private fitting = new ViewFitting(flags => this.invalidate(flags))
 
 	protected constructor(el: E, options: PaintViewRendererOptions = {}) {
+		super()
+
 		this.el = el
 		this.syncSize = options.syncContainerSize ?? false
 		this.backdrop = options.background ?? null
 		this.cull = options.culling ?? true
 		this.simplified = options.simplifyDetails ?? false
-		this.fitting = options.fitContent ?? false
+		this.fitContent = options.fitContent ?? false
 		this.padding = options.padding ?? 0
 		this.enabled = options.interactable ?? false
 
@@ -129,7 +153,7 @@ export abstract class PaintViewRenderer<E extends ViewHost = ViewHost> implement
 	/** A deferred or failed frame cannot safely resolve live targets. */
 	private ready = false
 
-	get interactable() {
+	get interactable(): boolean {
 		return this.enabled
 	}
 
@@ -158,31 +182,71 @@ export abstract class PaintViewRenderer<E extends ViewHost = ViewHost> implement
 	}
 
 	/** @internal No interaction against stale or collapsed views. */
-	get $readyForInput() {
+	get $readyForInput(): boolean {
 		return this.ready && !this.failed && !!this.viewport.transform.getDeterminant()
 	}
 
+	/** Logical view to browser pixels, independent of the scene camera. */
+	abstract get viewToClientTransform(): Matrix | null
+
+	/** Map client points, vectors or boxes into the logical view. */
+	get clientToViewTransform(): Matrix | null {
+		return this.viewToClientTransform?.tryInverse() ?? null
+	}
+
+	/** Compose before mapping a box so rotation expands its bounds only once. */
+	get sceneToClientTransform(): Matrix | null {
+		return this.viewToClientTransform?.multiplySelf(this.viewport.transform) ?? null
+	}
+
+	/** Map client geometry directly into scene coordinates for this renderer. */
+	get clientToSceneTransform(): Matrix | null {
+		return this.sceneToClientTransform?.tryInverse() ?? null
+	}
+
 	/** Convert a browser client position into logical view coordinates. */
-	abstract clientToView(point: Coord): Point | null
+	clientToView(point: Coord): Point | null {
+		return this.clientToViewTransform?.transformPoint(point) ?? null
+	}
 
 	/** Convert a logical position to browser client coordinates. */
-	abstract viewToClient(point: Coord): Point | null
+	viewToClient(point: Coord): Point | null {
+		return this.viewToClientTransform?.transformPoint(point) ?? null
+	}
+
+	/** Convert a browser client position directly into scene coordinates. */
+	clientToScene(point: Coord): Point | null {
+		return this.clientToSceneTransform?.transformPoint(point) ?? null
+	}
+
+	/** Convert a scene position into browser client coordinates. */
+	sceneToClient(point: Coord): Point | null {
+		return this.sceneToClientTransform?.transformPoint(point) ?? null
+	}
 
 	/** Frontmost painted element at a logical view position. */
 	abstract hitTest(point: Coord): PaintElement | null
 
 	/** @internal Include the scene root for empty space inside this view. */
-	$targetAt(point: Coord): PaintElement | null {
-		if (!this.$readyForInput || !this.localBox.containsPoint(new Point(point.x, point.y))) {
+	$targetAt(point: Coord, scenePoint?: Point): PaintElement | null {
+		if (!this.$readyForInput || !this.localBox.containsPoint(point instanceof Point ? point : new Point(point.x, point.y))) {
 			return null
 		}
 
-		return this.hitTest(point) ?? this.owner!.root
+		return this.pick(point, scenePoint) ?? this.owner!.root
+	}
+
+	/**
+	 * Returns the element at the view coordinates, or `null` if nothing is hit.
+	 * Native input can also supply a scene point.
+	 */
+	protected pick(point: Coord, _scenePoint?: Point): PaintElement | null {
+		return this.hitTest(point)
 	}
 
 	/** @internal Map native input or a boundary's related target. */
-	$resolveEventTarget(target: EventTarget | null, point: Coord): PaintElement | null {
-		return target === this.el ? this.$targetAt(point) : null
+	$resolveEventTarget(target: EventTarget | null, point: Coord, scenePoint?: Point): PaintElement | null {
+		return target === this.el ? this.$targetAt(point, scenePoint) : null
 	}
 
 	/** Capture a pointer on this view for a mounted element. */
@@ -193,28 +257,33 @@ export abstract class PaintViewRenderer<E extends ViewHost = ViewHost> implement
 		this.input.capture(pointerId, element)
 	}
 
+	/** @internal Prevent the click following a recognized drag. */
+	$suppressClick(pointerId: number) {
+		this.input?.suppressClick(pointerId)
+	}
+
 	/** Release a captured pointer if it is still held. */
 	releasePointerCapture(pointerId: number) {
 		this.input?.release(pointerId)
 	}
 
 	/** Logical capture target for a single pointer. */
-	getPointerCapture(pointerId: number) {
+	getPointerCapture(pointerId: number): PaintElement | null {
 		return this.input?.getCapture(pointerId) ?? null
 	}
 
 	/** Current attachment, or null when detached. */
-	get scene() {
+	get scene(): PaintScene | null {
 		return this.owner
 	}
 
 	/** Logical view size before any device scaling. */
-	get width() {
+	get width(): number {
 		return this.size.width
 	}
 
 	/** Logical height in view units. */
-	get height() {
+	get height(): number {
 		return this.size.height
 	}
 
@@ -236,7 +305,7 @@ export abstract class PaintViewRenderer<E extends ViewHost = ViewHost> implement
 	}
 
 	/** Observe the parent only while a scene owns this target. */
-	get syncContainerSize() {
+	get syncContainerSize(): boolean {
 		return this.syncSize
 	}
 
@@ -249,12 +318,14 @@ export abstract class PaintViewRenderer<E extends ViewHost = ViewHost> implement
 	appendTo(container: Element) {
 		container.appendChild(this.el)
 		this.watchContainer()
+		this.fire('mounted')
 	}
 
 	/** Stop observing the parent while retaining the scene attachment. */
 	remove() {
 		this.input?.reset()
 		this.el.remove()
+		this.fire('removed')
 		this.watchContainer()
 	}
 
@@ -288,7 +359,7 @@ export abstract class PaintViewRenderer<E extends ViewHost = ViewHost> implement
 	}
 
 	/** Optional backdrop also inherited by exports. */
-	get background() {
+	get background(): string | null {
 		return this.backdrop
 	}
 
@@ -300,7 +371,7 @@ export abstract class PaintViewRenderer<E extends ViewHost = ViewHost> implement
 	}
 
 	/** Reevaluate visibility without touching scene layout. */
-	get culling() {
+	get culling(): boolean {
 		return this.cull
 	}
 
@@ -312,7 +383,7 @@ export abstract class PaintViewRenderer<E extends ViewHost = ViewHost> implement
 	}
 
 	/** Replace text and images in this view only. */
-	get simplifyDetails() {
+	get simplifyDetails(): boolean {
 		return this.simplified
 	}
 
@@ -324,41 +395,26 @@ export abstract class PaintViewRenderer<E extends ViewHost = ViewHost> implement
 	}
 
 	/** Keep all painted bounds visible as the scene changes. */
-	get fitContent() {
-		return this.fitting
+	get fitContent(): boolean {
+		return this.fitting.fitContent
 	}
 
 	set fitContent(value: boolean) {
-		if (this.fitting !== value) {
-			this.fitting = value
-			this.fitted.clear()
-
-			if (value) {
-				this.invalidate(ViewDirty.Bounds)
-			}
-		}
+		this.fitting.fitContent = value
 	}
 
 	/** Logical insets for both one-time and continuous fitting. */
 	get padding(): LayoutSpacing {
-		return this.inset
+		return this.fitting.padding
 	}
 
 	set padding(value: LayoutSpacing) {
-		if (value === this.inset) {
-			return
-		}
-
-		this.inset = typeof value === 'number' ? value : Object.freeze([...value]) as LayoutSpacing
-		if (this.fitting) {
-			this.invalidate(ViewDirty.Bounds)
-		}
+		this.fitting.padding = value
 	}
 
-	/** Fit once during the next presentation, after queued layout and removals. */
+	/** Fits the view once after pending layout and removals finish. */
 	fitToContent() {
-		this.fitOnce = true
-		this.invalidate(ViewDirty.Bounds)
+		this.fitting.fitToContent()
 	}
 
 	/** Refuse simultaneous attachment to another scene. */
@@ -368,6 +424,7 @@ export abstract class PaintViewRenderer<E extends ViewHost = ViewHost> implement
 		}
 
 		this.owner = scene
+		this.fire('attached', scene)
 		this.connectInput()
 		this.watchContainer()
 	}
@@ -388,7 +445,7 @@ export abstract class PaintViewRenderer<E extends ViewHost = ViewHost> implement
 		}
 
 		if (this.failed) {
-			this.fitted.clear()
+			this.fitting.clear()
 			this.dirty = ViewDirty.All
 		}
 
@@ -396,34 +453,28 @@ export abstract class PaintViewRenderer<E extends ViewHost = ViewHost> implement
 		this.dirty = ViewDirty.None
 		this.failed = true
 
-		if (this.fitting || this.fitOnce) {
-			let fit = this.fitOnce || changes & (ViewDirty.Bounds | ViewDirty.Size)
-			this.fitOnce = false
+		changes = this.fitting.update(scene, this.viewport, this.localBox, changes)
 
-			let bounds = this.fitted.update(scene)
-			if (bounds && (fit || this.fitted.changed)) {
-				let target = this.viewport.bounds ?? this.localBox
-				let matrix = fitContentBounds(bounds, target, this.padding)
-
-				if (this.viewport.$setTransform(matrix)) {
-					changes |= ViewDirty.Transform
-				}
-			}
-		}
-
-		if (!this.fitting && this.fitted.changed) {
-			this.fitted.clear()
+		if (this.$adjustView?.()) {
+			changes |= ViewDirty.Transform
 		}
 
 		this.draw(scene, changes)
 		this.failed = false
 		this.ready = true
+
 		if (this.$readyForInput) {
 			this.input?.refresh()
 		}
 		else {
 			this.input?.reset()
 		}
+
+		this.fire('rendered', {
+			renderer: this,
+			changes,
+			sceneChanged: !!(scene.dirtyNodes.size || scene.removedNodes.size),
+		})
 	}
 
 	/** Release native state and observers without removing the supplied host. */
@@ -432,15 +483,16 @@ export abstract class PaintViewRenderer<E extends ViewHost = ViewHost> implement
 		this.input?.disconnect()
 		this.input = undefined
 		this.owner = null
+		this.fire('detached')
 		this.watchContainer()
-		this.fitted.clear()
+		this.fitting.clear()
 		this.failed = false
 		this.dirty = ViewDirty.All
 		this.reset()
 	}
 
 	/** Resolve pending layout and reject exports from a stale attachment. */
-	protected async prepareExport(options: PaintExportOptions) {
+	protected async prepareExport(options: PaintExportOptions): Promise<PaintElement> {
 		let scene = this.owner
 		if (!scene) {
 			throw new Error('Export requires an attached scene.')

@@ -1,4 +1,9 @@
-export function getCurvatureAdaptiveDivisions(averageCurvatureSqrt: number, length: number, maxPixelDiff: number, scaling: number) {
+export function getCurvatureAdaptiveDivisions(
+	averageCurvatureSqrt: number,
+	length: number,
+	maxPixelDiff: number,
+	scaling: number
+): number {
 	// Let R be radius, C = 1/R, Arc is Arc Length after subdivision
 	// MaxPixelDiff
 	// 		= R * (1 - cos(Arc / R / 2))

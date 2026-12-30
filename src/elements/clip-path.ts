@@ -20,7 +20,7 @@ export class ClipPath extends PaintResource {
 	}
 
 	/** Geometry inside which painting is visible. */
-	get path() {
+	get path(): ShapePath {
 		return this.geometry
 	}
 

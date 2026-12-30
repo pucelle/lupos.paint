@@ -336,7 +336,7 @@ export class CurvePath extends CurvePathBuilder {
 	 * Samples the path while preserving the original endpoint objects,
 	 * even for zero-length segments.
 	 */
-	private samplePoints(divisions: number, spaced: boolean) {
+	private samplePoints(divisions: number, spaced: boolean): Point[] {
 		let points: Point[] = [this.startPoint]
 		for (let i = 1; i < divisions; i++) {
 			let rate = i / divisions
@@ -430,7 +430,7 @@ export class CurvePath extends CurvePathBuilder {
 	}
 
 	/** Get curvature, which means `1 / Curvature Radius`. */
-	curvatureAt(globalT: number) {
+	curvatureAt(globalT: number): number {
 		let {i, t} = this.mapGlobalT2Local(globalT)
 		return this.curves[i].curvatureAt(t)
 	}
@@ -661,7 +661,7 @@ export class CurvePath extends CurvePathBuilder {
 	}
 
 	/** Whether the renderer can use local geometry for this stroke style. */
-	$supportsStrokeHit(style: StrokeHitOptions) {
+	$supportsStrokeHit(style: StrokeHitOptions): boolean {
 		this.strokeTester ??= new StrokeTester(this)
 		return this.strokeTester.supports(style)
 	}

@@ -39,7 +39,7 @@ export class RichText extends TextBlock {
 	}
 
 	/** Resolve relative sizes again when the block's font size changes. */
-	protected override get content() {
+	protected override get content(): TextRun[] {
 		if (this.cleaned === null || this.baseSize !== this.fontSize) {
 			this.cleaned ??= HTMLUtils.cleanUnsafeHTML(this.source, {
 				wrapParagraphs: true,

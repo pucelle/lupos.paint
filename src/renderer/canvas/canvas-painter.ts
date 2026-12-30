@@ -117,7 +117,7 @@ export class CanvasPainter {
 	 * Clipping through a native curve can change edge coverage even away from the clip.
 	 * Include crossing paths, falling back to a full draw for large or cascading overlaps.
 	 */
-	private expandDamage(root: PaintElement, area: Box, bitmap: Box, view: Matrix) {
+	private expandDamage(root: PaintElement, area: Box, bitmap: Box, view: Matrix): Box {
 		if (!view.getDeterminant()) {
 			return bitmap
 		}

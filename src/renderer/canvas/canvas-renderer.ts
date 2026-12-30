@@ -1,5 +1,5 @@
 import {Box, Coord, Matrix, Point} from 'ff-kit'
-import {PaintDirty, PaintScene} from '../../core'
+import {PaintDirty, type PaintElement, PaintScene} from '../../core'
 import {ViewDirty} from '../view-dirty'
 import {PaintViewRenderer, PaintViewRendererOptions} from '../view-renderer'
 import {CanvasExportOptions, exportCanvas} from './canvas-export'
@@ -57,7 +57,7 @@ export class CanvasRenderer extends PaintViewRenderer<HTMLCanvasElement> {
 	private tester?: CanvasHitTester
 
 	/** Convert the CSS content box without applying backing-store pixel scaling. */
-	private contentBox() {
+	private contentBox(): Box {
 		let rect = this.el.getBoundingClientRect()
 		let style = this.el.ownerDocument.defaultView!.getComputedStyle(this.el)
 		let sx = rect.width / this.el.offsetWidth
@@ -84,7 +84,7 @@ export class CanvasRenderer extends PaintViewRenderer<HTMLCanvasElement> {
 	}
 
 	/** Query live geometry after layout, without touching the destination bitmap. */
-	hitTest(point: Coord) {
+	hitTest(point: Coord): PaintElement | null {
 		if (!this.$readyForInput || !this.localBox.containsPoint(new Point(point.x, point.y))) {
 			return null
 		}
@@ -93,7 +93,7 @@ export class CanvasRenderer extends PaintViewRenderer<HTMLCanvasElement> {
 	}
 
 	/** Returns the picked element, reusing input coordinates unless the renderer overrides picking. */
-	protected override pick(point: Coord, scenePoint?: Point) {
+	protected override pick(point: Coord, scenePoint?: Point): PaintElement | null {
 		if (scenePoint && this.hitTest === CanvasRenderer.prototype.hitTest) {
 			return this.hitScene(scenePoint)
 		}
@@ -102,13 +102,13 @@ export class CanvasRenderer extends PaintViewRenderer<HTMLCanvasElement> {
 	}
 
 	/** Returns the hit at a scene point for both manual and native input. */
-	private hitScene(point: Point) {
+	private hitScene(point: Point): PaintElement | null {
 		this.tester ??= new CanvasHitTester(this, this.painter)
 		return this.tester.hit(this.scene!.root, point, this.simplifyDetails)
 	}
 
 	/** Changing resolution leaves logical dimensions and pointer coordinates intact. */
-	get pixelRatio() {
+	get pixelRatio(): number {
 		return this.ratio
 	}
 
@@ -120,7 +120,7 @@ export class CanvasRenderer extends PaintViewRenderer<HTMLCanvasElement> {
 	}
 
 	/** Force complete repaints when comparing or diagnosing incremental updates. */
-	get partialRendering() {
+	get partialRendering(): boolean {
 		return this.partial
 	}
 
@@ -153,7 +153,7 @@ export class CanvasRenderer extends PaintViewRenderer<HTMLCanvasElement> {
 	}
 
 	/** Do not repaint when only hit eligibility or a cursor changed. */
-	private onlyInteractionChanged(scene: PaintScene) {
+	private onlyInteractionChanged(scene: PaintScene): boolean {
 		for (let flags of scene.dirtyNodes.values()) {
 			if (flags & ~PaintDirty.Interaction) {
 				return false
@@ -171,7 +171,7 @@ export class CanvasRenderer extends PaintViewRenderer<HTMLCanvasElement> {
 	}
 
 	/** Draw a detached, full-detail bitmap directly from settled nodes. */
-	async exportCanvas(options: CanvasExportOptions = {}) {
+	async exportCanvas(options: CanvasExportOptions = {}): Promise<HTMLCanvasElement> {
 		let root = await this.prepareExport(options)
 		let background = options.background === undefined ? this.background : options.background
 
@@ -179,7 +179,7 @@ export class CanvasRenderer extends PaintViewRenderer<HTMLCanvasElement> {
 	}
 
 	/** Encode with the browser's native PNG, JPEG or WebP encoder. */
-	async exportBlob(options: CanvasExportOptions = {}) {
+	async exportBlob(options: CanvasExportOptions = {}): Promise<Blob> {
 		let canvas = await this.exportCanvas(options)
 		
 		return new Promise<Blob>((resolve, reject) => {
@@ -197,7 +197,7 @@ export class CanvasRenderer extends PaintViewRenderer<HTMLCanvasElement> {
 
 
 /** Backing dimensions and transformation scale must agree. */
-function checkPixelRatio(value: number) {
+function checkPixelRatio(value: number): number {
 	if (!Number.isFinite(value) || value <= 0) {
 		throw new RangeError('Expected a positive pixel ratio.')
 	}

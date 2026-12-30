@@ -39,7 +39,7 @@ export class PaintTemplateMaker implements TemplateMaker<PaintTemplate, unknown,
 	}
 
 	/** Initialize a detached subtree before applying expression values. */
-	make(context: unknown, element?: PaintElement) {
+	make(context: unknown, element?: PaintElement): PaintTemplate {
 		return new PaintTemplate(this.init(context, element), this, context)
 	}
 }

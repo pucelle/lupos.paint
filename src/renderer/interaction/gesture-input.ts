@@ -12,7 +12,7 @@ type Receiver = PaintElement | Channel
 const GROUPS = Object.keys(GestureEvents.GROUPS) as GestureEvents.Group[]
 
 
-/** A single renderer owns the contact history and timers of its active receivers. */
+/** It help to convert paint event to be recognized by standard `GestureEvents`. */
 export class GestureInput {
 
 	/** Track contact origins until release so invalidation cancels an entire sequence. */
@@ -97,7 +97,7 @@ export class GestureInput {
 	}
 
 	/** Register a cleanup hook on the receiver for immediate removal during a gesture. */
-	private create(node: PaintElement, receiver: Receiver) {
+	private create(node: PaintElement, receiver: Receiver): Session {
 		let session: Session = {
 			node,
 			contacts: new Map(),
@@ -137,6 +137,7 @@ export class GestureInput {
 		let event = new PaintTouchEvent(input.renderer, input.originalEvent, name, input.target, input)
 		event.$touch = input.touch
 		event.$setCurrentTarget(node)
+
 		let emitter: EventFirer<any> = receiver
 		emitter.fire(name, event, ...args)
 
@@ -145,6 +146,7 @@ export class GestureInput {
 			if (!stops) {
 				this.stopped.set(input, stops = new Map())
 			}
+			
 			stops.set(name, node)
 		}
 

@@ -29,7 +29,7 @@ export type PaintPrimitiveRenderResult =
 
 
 /** @internal Track array mutations without registering null or primitive union members. */
-export function $trackPaintList<T>(value: T) {
+export function $trackPaintList<T>(value: T): T {
 	if (Array.isArray(value)) {
 		trackGet(value, '')
 	}
@@ -44,6 +44,26 @@ type SlotItem = PaintTemplate | PaintNode | {text: Text} | PaintTemplateSlot
 
 /** Retain compatible templates, raw nodes and implicit text in one insertion range. */
 export class PaintTemplateSlot implements Part {
+
+	/** Disconnects row or projection slots that share a position in the enclosing template. */
+	static disconnectSlots(
+		slots: Iterable<Part>,
+		param: PartCallbackParameterMask | 0,
+		position: PartPositionType
+	): Promise<void> | void {
+		if (Array.isArray(slots) && slots.length === 1) {
+			return (slots[0] as Part).beforeDisconnectCallback(getTemplatePartParameter(param, position))
+		}
+
+		return Template.disconnectParts(positioned(), param)
+
+		/** Yields each slot with its position for the shared part dispatcher. */
+		function* positioned(): IterableIterator<[Part, PartPositionType]> {
+			for (let slot of slots) {
+				yield [slot, position]
+			}
+		}
+	}
 
 	/** Whether the slot can connect content and apply asynchronous results. */
 	connected = false
@@ -85,7 +105,7 @@ export class PaintTemplateSlot implements Part {
 	afterConnectCallback(param: PartCallbackParameterMask | 0) {
 		if (!this.connected) {
 			this.connected = true
-			
+
 			try {
 				this.request?.connect()
 				this.connectContent(param)
@@ -101,32 +121,12 @@ export class PaintTemplateSlot implements Part {
 		}
 	}
 
-	/** Disconnects row or projection slots that share a position in the enclosing template. */
-	static disconnectSlots(
-		slots: Iterable<Part>,
-		param: PartCallbackParameterMask | 0,
-		position: PartPositionType
-	) {
-		if (Array.isArray(slots) && slots.length === 1) {
-			return (slots[0] as Part).beforeDisconnectCallback(getTemplatePartParameter(param, position))
-		}
-
-		return Template.disconnectParts(positioned(), param)
-
-		/** Yields each slot with its position for the shared part dispatcher. */
-		function* positioned(): IterableIterator<[Part, PartPositionType]> {
-			for (let slot of slots) {
-				yield [slot, position]
-			}
-		}
-	}
-
 	/**
 	 * Called before disconnection.
 	 * Releases projected content or disconnects active templates,
 	 * leaving cached alternatives untouched.
 	 */
-	beforeDisconnectCallback(param: PartCallbackParameterMask | 0) {
+	beforeDisconnectCallback(param: PartCallbackParameterMask | 0): Promise<void> | void {
 		this.connected = false
 		this.request?.disconnect()
 		if (this.projection) {
@@ -315,7 +315,7 @@ export class PaintTemplateSlot implements Part {
 	}
 
 	/** Initialize a detached instance. Its owner applies the first inputs. */
-	makeTemplate(maker: PaintTemplateMaker, context: unknown) {
+	makeTemplate(maker: PaintTemplateMaker, context: unknown): PaintTemplate {
 		if (this.departing) {
 			for (let template of this.departing.keys()) {
 				if (template.maker === maker && template.context === context) {
@@ -340,7 +340,7 @@ export class PaintTemplateSlot implements Part {
 	}
 
 	/** A slot may own a regular list or display an externally managed branch. */
-	hasContent() {
+	hasContent(): boolean {
 		return !!this.external || this.items.length > 0
 	}
 
@@ -483,7 +483,7 @@ export class PaintTemplateSlot implements Part {
 	 * Starts leaving the slot's content.
 	 * A removed row can return before its transitions finish.
 	 */
-	leave() {
+	leave(): Promise<void> | void {
 		this.connected = false
 		this.request?.disconnect()
 		return this.leaveReplaced(null)

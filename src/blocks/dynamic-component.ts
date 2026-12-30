@@ -42,7 +42,7 @@ export class PaintDynamicComponentBlock implements Part {
 	 * Called before disconnection.
 	 * Disconnects projected children while the slot handles the instance.
 	 */
-	beforeDisconnectCallback(param: PartCallbackParameterMask | 0) {
+	beforeDisconnectCallback(param: PartCallbackParameterMask | 0): Promise<void> | void | undefined {
 		this.connected = false
 		return this.projectionSource?.beforeDisconnectCallback(param)
 	}

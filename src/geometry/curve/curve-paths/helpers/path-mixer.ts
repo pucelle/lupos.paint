@@ -3,7 +3,10 @@ import type {CubicBezierCurve} from '../../curves'
 
 
 /** Pairs corresponding cubic segments so each animation frame can interpolate their control points. */
-export function pairCurves(from: CurvePath, to: CurvePath) {
+export function pairCurves(
+	from: CurvePath,
+	to: CurvePath
+): {left: CubicBezierCurve[]; right: CubicBezierCurve[]} {
 	if (from.closed !== to.closed) {
 		throw new Error('Both paths must be open or both closed.')
 	}
@@ -33,7 +36,7 @@ export function pairCurves(from: CurvePath, to: CurvePath) {
  * Returns segment boundaries as fractions of the total length.
  * A stationary path uses equal intervals.
  */
-function boundaries(curves: CubicBezierCurve[]) {
+function boundaries(curves: CubicBezierCurve[]): number[] {
 	let lengths = [0]
 	let total = 0
 
@@ -53,7 +56,7 @@ function boundaries(curves: CubicBezierCurve[]) {
  * Returns whether all control points and endpoints coincide,
  * avoiding rounding errors from sampling.
  */
-function isStationary(curve: CubicBezierCurve) {
+function isStationary(curve: CubicBezierCurve): boolean {
 	let point = curve.startPoint
 	return point.equals(curve.endPoint)
 		&& point.equals(curve.controlPoint1)
@@ -62,7 +65,7 @@ function isStationary(curve: CubicBezierCurve) {
 
 
 /** Splits cubic curves at shared distance boundaries using each curve's local parameters. */
-function split(curves: CubicBezierCurve[], bounds: number[], cuts: number[]) {
+function split(curves: CubicBezierCurve[], bounds: number[], cuts: number[]): CubicBezierCurve[] {
 	let pieces: CubicBezierCurve[] = []
 	let index = 0
 	let start = 0

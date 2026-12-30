@@ -1,14 +1,15 @@
-import {Box, Matrix} from 'ff-kit'
-import {spacing} from '../../components/layouts/helpers/spacing'
+import {Box, Matrix, type SizeLike} from 'ff-kit'
+import {spacing} from '../../core/spacing'
 import type {LayoutSpacing, PaintElement} from '../../core'
 import type {PaintExportOptions} from '../export-options'
 import type {PaintViewport} from '../viewport'
 import {getPaintedBounds} from './bounding-box'
 
 
-/** Fit into a padded destination without distortion. Empty targets can occur while hidden. */
-export function fitContentBounds(source: Box, target: Readonly<Box>, padding?: LayoutSpacing) {
+/** Returns a matrix, which apply to source to make it fit target excludes padding. */
+export function fitContentBounds(source: Box, target: Readonly<Box>, padding?: LayoutSpacing): Matrix {
 	let edges = spacing(padding)
+
 	let inner = new Box(
 		target.x + edges.left,
 		target.y + edges.top,
@@ -22,8 +23,12 @@ export function fitContentBounds(source: Box, target: Readonly<Box>, padding?: L
 }
 
 
-/** Keep native coordinates for natural-size exports. Sized outputs use an origin of zero. */
-export function getExportBounds(root: PaintElement, viewport: PaintViewport, options: PaintExportOptions) {
+/** Get export box, and the view matrix to apply to current viewport to fit it. */
+export function getExportBounds(
+	root: PaintElement,
+	viewport: PaintViewport,
+	options: PaintExportOptions
+): {box: Box; view: Readonly<Matrix>} {
 	let view = options.useViewport ? viewport.transform : Matrix.i()
 	let source: Box
 
@@ -73,10 +78,11 @@ export function getExportBounds(root: PaintElement, viewport: PaintViewport, opt
 }
 
 
-/** Both SVG rasterization and native Canvas snapshots use the same output rounding. */
-export function bitmapSize(width: number, height: number, pixelRatio = 1) {
+/** Get export bitmap size with pixel ratio specified. */
+export function bitmapSize(width: number, height: number, pixelRatio = 1): SizeLike {
 	width = Math.ceil(width * pixelRatio)
 	height = Math.ceil(height * pixelRatio)
+
 	if (!Number.isFinite(width) || !Number.isFinite(height) || width <= 0 || height <= 0 || pixelRatio <= 0) {
 		throw new RangeError('Canvas export requires positive dimensions and pixel ratio.')
 	}

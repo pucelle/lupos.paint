@@ -34,7 +34,12 @@ export function calcPathArcParameter(
 
 
 /** Returns the start and end angles of a unit arc from the chord vector pointing from end to start. */
-export function unitArcAngles(dx: number, dy: number, largeArcFlag: number, clockwiseFlag: number) {
+export function unitArcAngles(
+	dx: number,
+	dy: number,
+	largeArcFlag: number,
+	clockwiseFlag: number
+): {startAngle: number; endAngle: number} {
 	let direction = clockwiseFlag ? -1 : 1
 	let halfChord = Math.sqrt(dx * dx + dy * dy) / 2
 

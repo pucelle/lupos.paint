@@ -9,7 +9,7 @@ import {updateText} from './text'
 
 
 /** One stable native root per paint element, including all layout components. */
-export function createElement(parent: SVGElement, node: PaintElement, simplified: boolean) {
+export function createElement(parent: SVGElement, node: PaintElement, simplified: boolean): SVGGElement {
 	let type = node.elementType
 	let flags = node.elementFlags
 

@@ -10,9 +10,9 @@ import type {PaintNode} from '../core/nodes/node'
 const RANGES = new WeakMap<PaintNode, PaintProjectionRange>()
 
 
-/** 
- * Expand independently updated ranges only at the owning group's mutation boundary.
- * By default dynamic nodes not exist in node tree, but attache at the range marker.
+/**
+ * Expands nested ranges before their markers into one shared array.
+ * Returns the original roots when no marker needs expansion.
  */
 export function physicalNodes(nodes: readonly PaintNode[]): readonly PaintNode[] {
 	let result: PaintNode[] | undefined
@@ -22,10 +22,7 @@ export function physicalNodes(nodes: readonly PaintNode[]): readonly PaintNode[]
 		let range = node.isComment() && RANGES.get(node)
 		if (range) {
 			result ??= nodes.slice(0, i)
-
-			for (let child of range.walkNodes()) {
-				result.push(child)
-			}
+			range.$appendPhysicalNodes(result)
 		}
 
 		result?.push(node)
@@ -37,6 +34,25 @@ export function physicalNodes(nodes: readonly PaintNode[]): readonly PaintNode[]
 
 /** Represents the ordered roots of a projected or dynamically rendered range. */
 export class PaintProjectionRange {
+
+	/**
+	 * Follows leading ranges until a node or an empty marker is reached.
+	 * @internal
+	 */
+	static $firstPhysicalNode(nodes: readonly PaintNode[]): PaintNode | null {
+		let node = nodes[0]
+		
+		while (node?.isComment()) {
+			let first = RANGES.get(node)?.nodes[0]
+			if (!first) {
+				break
+			}
+
+			node = first
+		}
+
+		return node ?? null
+	}
 
 	/** An unparented range contributes its members to a containing template's roots. */
 	private parent: PaintGroup | null
@@ -60,13 +76,27 @@ export class PaintProjectionRange {
 		}
 	}
 
+	/**
+	 * Appends this range's members to the enclosing template in source order.
+	 * @internal
+	 */
+	$appendPhysicalNodes(result: PaintNode[]) {
+		for (let node of this.nodes) {
+			if (node.isComment()) {
+				RANGES.get(node)?.$appendPhysicalNodes(result)
+			}
+
+			result.push(node)
+		}
+	}
+
 	/** The marker or container that owns this range in the scene. */
-	get anchor() {
+	get anchor(): PaintNode | null {
 		return this.before ?? this.parent
 	}
 
 	/** Component roots already have an authoritative list on the group. */
-	private get members() {
+	private get members(): readonly PaintNode[] {
 		return this.wholeGroup ? this.parent!.childNodes : physicalNodes(this.nodes)
 	}
 
@@ -75,7 +105,7 @@ export class PaintProjectionRange {
 	 * using live children for a whole group.
 	 * @internal
 	 */
-	$retainsSingle(node: PaintNode) {
+	$retainsSingle(node: PaintNode): boolean {
 		if (!this.parent && !this.before) {
 			return this.nodes.length === 1 && this.nodes[0] === node
 		}
@@ -89,17 +119,17 @@ export class PaintProjectionRange {
 	}
 
 	/** First member, excluding the insertion marker. */
-	get firstNode() {
-		return this.members[0] ?? null
+	get firstNode(): PaintNode | null {
+		return this.wholeGroup ? this.parent!.firstChild : PaintProjectionRange.$firstPhysicalNode(this.nodes)
 	}
 
-	/** Last member, excluding the insertion marker. */
-	get lastNode() {
-		return this.members.at(-1) ?? null
+	/** Nested ranges end with their marker, so the last root is already physical. */
+	get lastNode(): PaintNode | null {
+		return this.wholeGroup ? this.parent!.lastChild : this.nodes.at(-1) ?? null
 	}
 
 	/** Iterate current physical members in source order. */
-	walkNodes() {
+	walkNodes(): ArrayIterator<PaintNode> {
 		return this.members.values()
 	}
 

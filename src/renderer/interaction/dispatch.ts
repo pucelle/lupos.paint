@@ -4,14 +4,14 @@ import {isLeaving} from '../../transitions/removal'
 
 
 /** Eligibility of a single branch, including pending template removal. */
-export function acceptsInput(node: PaintElement, native = false) {
+export function acceptsInput(node: PaintElement, native = false): boolean {
 	return (native || node.worldVisible) && node.worldOpacity > 0 && !node.disabled
 		&& !!node.worldTransform.getDeterminant() && !isLeaving(node)
 }
 
 
 /** Validate a retained target even between presentations. */
-export function eligible(node: PaintElement, native = false) {
+export function eligible(node: PaintElement, native = false): boolean {
 	for (let item: PaintElement | null = node; item; item = item.parent) {
 		if (!acceptsInput(item, native)) {
 			return false
@@ -23,7 +23,7 @@ export function eligible(node: PaintElement, native = false) {
 
 
 /** Snapshot parents before a listener can change the tree. */
-export function ancestors(node: PaintElement | null) {
+export function ancestors(node: PaintElement | null): PaintElement[] {
 	let path: PaintElement[] = []
 	while (node) {
 		path.push(node)

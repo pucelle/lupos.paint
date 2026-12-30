@@ -49,7 +49,7 @@ export class CubicBezierCurve extends Curve {
 	}
 	
 	/** Check every distance minimum independently of the length sampling density. */
-	override closestPointTo(point: Point) {
+	override closestPointTo(point: Point): Readonly<Point> {
 		return closestBezierPoint(this, point, this.controlPoint1, this.controlPoint2)
 	}
 
@@ -147,7 +147,7 @@ export class CubicBezierCurve extends Curve {
 		return new CubicBezierCurve(startPoint, endPoint, controlPoint1, controlPoint2)
 	}
 
-	toCubicBezierCurves() {
+	toCubicBezierCurves(): this[] {
 		return [this]
 	}
 
@@ -171,7 +171,7 @@ export class CubicBezierCurve extends Curve {
 	}
 
 	/** Mix with another cubic bezier curve. */
-	mix(curve: CubicBezierCurve, rate: number) {
+	mix(curve: CubicBezierCurve, rate: number): CubicBezierCurve {
 		return new CubicBezierCurve(
 			this.startPoint.mix(curve.startPoint, rate),
 			this.endPoint.mix(curve.endPoint, rate),

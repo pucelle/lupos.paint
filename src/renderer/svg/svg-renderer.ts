@@ -43,7 +43,7 @@ export class SVGRenderer extends PaintViewRenderer<SVGSVGElement> {
 	}
 
 	/** Native picking requires a displayed SVG in the document. */
-	hitTest(point: Coord) {
+	hitTest(point: Coord): PaintElement | null {
 		let target = this.$targetAt(point)
 		return target === this.scene?.root ? null : target
 	}
@@ -63,7 +63,7 @@ export class SVGRenderer extends PaintViewRenderer<SVGSVGElement> {
 	}
 
 	/** @internal The browser already picked the topmost native element. */
-	override $resolveEventTarget(target: EventTarget | null) {
+	override $resolveEventTarget(target: EventTarget | null): PaintElement | null {
 		if (target === this.el || target === this.backgroundRect) {
 			return this.scene?.root ?? null
 		}
@@ -72,7 +72,7 @@ export class SVGRenderer extends PaintViewRenderer<SVGSVGElement> {
 	}
 
 	/** Find a native element currently retained by this view. */
-	getElement(node: PaintElement) {
+	getElement(node: PaintElement): SVGElement | null {
 		return this.tree.getElement(node)
 	}
 
@@ -137,7 +137,7 @@ export class SVGRenderer extends PaintViewRenderer<SVGSVGElement> {
 	}
 
 	/** Render a full-detail snapshot, including any graphics culled from the live view. */
-	async exportSVG(options: SVGExportOptions = {}) {
+	async exportSVG(options: SVGExportOptions = {}): Promise<SVGSVGElement> {
 		let root = await this.prepareExport(options)
 		let background = options.background === undefined ? this.background : options.background
 
@@ -145,7 +145,7 @@ export class SVGRenderer extends PaintViewRenderer<SVGSVGElement> {
 	}
 
 	/** Serialize in the host document's DOM environment. */
-	async exportString(options?: SVGExportOptions) {
+	async exportString(options?: SVGExportOptions): Promise<string> {
 		let svg = await this.exportSVG(options)
 		let Serializer = svg.ownerDocument.defaultView?.XMLSerializer ?? XMLSerializer
 
@@ -153,12 +153,12 @@ export class SVGRenderer extends PaintViewRenderer<SVGSVGElement> {
 	}
 
 	/** Produce a downloadable SVG file. */
-	async exportBlob(options?: SVGExportOptions) {
+	async exportBlob(options?: SVGExportOptions): Promise<Blob> {
 		return new Blob([await this.exportString(options)], {type: 'image/svg+xml'})
 	}
 
 	/** Rasterize a self-contained snapshot at the requested pixel density. */
-	async exportCanvas(options: SVGCanvasOptions = {}) {
+	async exportCanvas(options: SVGCanvasOptions = {}): Promise<HTMLCanvasElement> {
 		let svg = await this.exportSVG({...options, embedImages: true, embedFonts: true})
 		return rasterizeSVG(svg, options.pixelRatio ?? 1)
 	}

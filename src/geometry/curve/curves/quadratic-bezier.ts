@@ -17,7 +17,7 @@ export class QuadraticBezierCurve extends Curve {
 	}
 
 	/** Check every distance minimum independently of the length sampling density. */
-	override closestPointTo(point: Point) {
+	override closestPointTo(point: Point): Readonly<Point> {
 		return closestBezierPoint(this, point, this.controlPoint)
 	}
 
@@ -102,7 +102,7 @@ export class QuadraticBezierCurve extends Curve {
 		return new QuadraticBezierCurve(startPoint, endPoint, control) as this
 	}
 	
-	pointAt(t: number) {
+	pointAt(t: number): Point {
 
 		// P(t, ν) = ν^2P0 + 2νtP1 + t^2P2
 
@@ -124,7 +124,7 @@ export class QuadraticBezierCurve extends Curve {
 		return new QuadraticBezierCurve(startPoint, endPoint, controlPoint)
 	}
 
-	toCubicBezierCurves() {
+	toCubicBezierCurves(): CubicBezierCurve[] {
 
 		// Q(0.5) = q0/4 + q1/2 + q2/4
 		// C(0.5) = c0/8 + 3c1/8 + 3c2/8 + c3/8
@@ -157,7 +157,7 @@ export class QuadraticBezierCurve extends Curve {
 	}
 	
 	/** Mix with another quadratic bezier curve. */
-	mix(curve: QuadraticBezierCurve, rate: number) {
+	mix(curve: QuadraticBezierCurve, rate: number): QuadraticBezierCurve {
 		return new QuadraticBezierCurve(
 			this.startPoint.mix(curve.startPoint, rate),
 			this.endPoint.mix(curve.endPoint, rate),

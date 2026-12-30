@@ -83,7 +83,7 @@ export abstract class PaintNode implements UnObserved {
 	}
 
 	/** Align depths and compare the first distinct branches below their common ancestor. */
-	private static compareBranches(a: PaintNode, b: PaintNode) {
+	private static compareBranches(a: PaintNode, b: PaintNode): number {
 		let difference = TreeUtils.getDepth(a) - TreeUtils.getDepth(b)
 
 		for (let i = 0; i < difference; i++) {
@@ -181,7 +181,7 @@ export abstract class PaintNode implements UnObserved {
 	}
 
 	/** @internal Read-only position within this parent. Positions can overlap across parents. */
-	get $siblingOrder() {
+	get $siblingOrder(): number {
 		return this.siblingOrder
 	}
 
@@ -217,12 +217,12 @@ export abstract class PaintNode implements UnObserved {
 	}
 
 	/** Scene currently responsible for scheduling this node. */
-	get scene() {
+	get scene(): PaintScene | null {
 		return this.mount
 	}
 
 	/** Whether the node belongs to a live scene. */
-	get attached() {
+	get attached(): boolean {
 		return this.scene !== null
 	}
 
@@ -230,7 +230,7 @@ export abstract class PaintNode implements UnObserved {
 	 * Whether detach callbacks are running for this subtree.
 	 * @internal
 	 */
-	get $detaching() {
+	get $detaching(): boolean {
 		return this.detaching
 	}
 

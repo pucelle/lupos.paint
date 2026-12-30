@@ -37,7 +37,7 @@ export abstract class PointPath extends GeneratedPath {
 	}
 
 	/** Scan vertices without allocating segments or spreading large chains into function arguments. */
-	protected override measure() {
+	protected override measure(): Box | null {
 		if (!this.canMeasureSource) {
 			return super.measure()
 		}
@@ -60,12 +60,12 @@ export abstract class PointPath extends GeneratedPath {
 	}
 
 	/** A closed chain needs a third vertex to form a polygon. */
-	private get hasSegments() {
+	private get hasSegments(): boolean {
 		return this.vertices.length >= (this.closed ? 3 : 2)
 	}
 
 	/** The geometry layer handles explicit and implicit closing edges. */
-	protected override createSource() {
+	protected override createSource(): CurvePath {
 		if (!this.hasSegments) {
 			return new CurvePath()
 		}

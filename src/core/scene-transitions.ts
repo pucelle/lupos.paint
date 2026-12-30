@@ -38,7 +38,7 @@ export class PaintSceneTransitions {
 	}
 
 	/** Disabling transitions settles pending removals and restores authored values. */
-	get enabled() {
+	get enabled(): boolean {
 		return this.allowed
 	}
 
@@ -50,7 +50,7 @@ export class PaintSceneTransitions {
 	}
 
 	/** In manual mode only advance() changes the clock. */
-	get manual() {
+	get manual(): boolean {
 		return this.external
 	}
 
@@ -60,12 +60,12 @@ export class PaintSceneTransitions {
 	}
 
 	/** Whether any playback is preparing, delayed or animating. */
-	get running() {
+	get running(): boolean {
 		return this.active.size > 0
 	}
 
 	/** @internal Whether playback or the resulting physical removals are still outstanding. */
-	get $pending() {
+	get $pending(): boolean {
 		return this.running || this.removals > 0
 	}
 
@@ -86,7 +86,7 @@ export class PaintSceneTransitions {
 	}
 
 	/** @internal Prepare a snapshot so effects created in callbacks get their own pass. */
-	$prepare() {
+	$prepare(): boolean {
 		if (!this.preparations.size) {
 			return false
 		}

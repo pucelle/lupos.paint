@@ -110,6 +110,108 @@ describe('Paint host for shared templates', () => {
 		block.dispose()
 	})
 
+	test('expands nested markers before insertion and follows changes after insertion', () => {
+		let group = new PaintGroup()
+		let inner = new PaintForBlock(null)
+		let outer = new PaintForBlock(null)
+		let first = new Rect()
+		let last = new Rect()
+		let tail = new Rect()
+		let template = new PaintTemplateMaker(() => ({roots: [outer.marker, tail]})).make(null)
+
+		outer.range.replace([inner.marker])
+		expect(template.getFirstNode()).toBe(inner.marker)
+		expect(inner.range.firstNode).toBeNull()
+		inner.range.replace([first, last])
+		expect(template.getFirstNode()).toBe(first)
+		expect(outer.range.firstNode).toBe(first)
+		expect(outer.range.lastNode).toBe(inner.marker)
+		expect(first.parent).toBeNull()
+
+		template.insertNodesBefore(group, null)
+		expect(group.childNodes).toEqual([first, last, inner.marker, outer.marker, tail])
+		inner.range.remove()
+		expect(group.childNodes).toEqual([inner.marker, outer.marker, tail])
+		expect(outer.range.firstNode).toBe(inner.marker)
+		outer.range.remove()
+		expect(template.getFirstNode()).toBe(outer.marker)
+		expect(outer.range.lastNode).toBeNull()
+		expect(group.childNodes).toEqual([outer.marker, tail])
+	})
+
+	test('whole-group boundaries follow live children including empty markers', () => {
+		let group = new PaintGroup()
+		let slot = new PaintTemplateSlot(group)
+		let block = new PaintForBlock(null)
+		let rect = new Rect()
+
+		expect(slot.range.firstNode).toBeNull()
+		expect(slot.range.lastNode).toBeNull()
+		group.append(block.marker)
+		expect(slot.range.firstNode).toBe(block.marker)
+		block.range.replace([rect])
+		expect(slot.range.firstNode).toBe(rect)
+		expect(slot.range.lastNode).toBe(block.marker)
+		expect([...slot.range.walkNodes()]).toEqual([rect, block.marker])
+	})
+
+	test('moves and recycles only the roots owned by a marker', () => {
+		let origin = new PaintGroup()
+		let target = new PaintGroup()
+		let block = new PaintForBlock(null)
+		let first = new Rect()
+		let last = new Rect()
+		let other = new Rect()
+		let template = new PaintTemplateMaker(() => ({roots: [block.marker]})).make(null)
+
+		template.insertNodesBefore(origin, null)
+		block.range.replace([first, last])
+		origin.insertBefore(other, last)
+		template.moveNodesBefore(target, null)
+		expect(origin.childNodes).toEqual([other])
+		expect(target.childNodes).toEqual([first, last, block.marker])
+
+		block.range.replace([last])
+		template.recycleNodes()
+		expect(target.childNodes).toEqual([])
+		template.insertNodesBefore(origin, other)
+		expect(origin.childNodes).toEqual([last, block.marker, other])
+	})
+
+	test('moving an enclosing template preserves a pending removal in the original group', async () => {
+		let origin = new PaintGroup()
+		let target = new PaintGroup()
+		let block = new PaintForBlock(null)
+		let head = new Rect()
+		let leaving = new Rect()
+		let retained = new Rect()
+		let wait = Promise.withResolvers<void>()
+		let part = {
+			afterConnectCallback: vi.fn(),
+			beforeDisconnectCallback: () => wait.promise,
+			dispose: vi.fn(),
+		}
+		let row = new PaintTemplateMaker(() => ({
+			roots: [leaving],
+			parts: [part, PartPositionType.DirectChildNode],
+		})).make(null)
+		let template = new PaintTemplateMaker(() => ({roots: [head, block.marker]})).make(null)
+
+		block.range.replace([leaving, retained])
+		template.insertNodesBefore(origin, null)
+		row.afterConnectCallback(DIRECT_PART_CHANGE)
+		let pending = row.leave()
+		block.range.replace([retained])
+		template.moveNodesBefore(target, null)
+		expect(origin.childNodes).toEqual([leaving])
+		expect(target.childNodes).toEqual([head, retained, block.marker])
+
+		wait.resolve()
+		await pending
+		expect(origin.childNodes).toEqual([])
+		row.dispose()
+	})
+
 	test('retains Paint template identity and inputs', () => {
 		let rect = new Rect()
 		let owner = {}

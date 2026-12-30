@@ -56,7 +56,7 @@ export class SVGTree {
 	private blocked = new WeakSet<PaintGroup>()
 
 	/** Walk only native descendants of the managed drawing layer. */
-	resolve(target: EventTarget | null) {
+	resolve(target: EventTarget | null): PaintElement | null {
 		let el = target as Element | null
 
 		while (el && el !== this.host) {
@@ -138,7 +138,7 @@ export class SVGTree {
 	}
 
 	/** Query an existing native handle without creating one. */
-	getElement(node: PaintElement) {
+	getElement(node: PaintElement): SVGElement | null {
 		return this.elements.get(node)?.el ?? null
 	}
 

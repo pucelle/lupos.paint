@@ -23,7 +23,7 @@ export class CanvasSurfacePool {
 	}
 
 	/** Exact dimensions keep destination-in masks and pixel reads within the active area. */
-	acquire(area: Box) {
+	acquire(area: Box): CanvasSurface {
 		let {width, height} = area
 		let index = this.idle.findLastIndex(item => item.el.width === width && item.el.height === height)
 		let surface: CanvasSurface

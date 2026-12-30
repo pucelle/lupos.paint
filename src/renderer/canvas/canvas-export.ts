@@ -27,7 +27,7 @@ export function exportCanvas(
 	root: PaintElement,
 	viewport: PaintViewport,
 	options: CanvasExportOptions
-) {
+): HTMLCanvasElement {
 	let {box, view} = getExportBounds(root, viewport, options)
 	let ratio = options.pixelRatio ?? 1
 	let {width, height} = bitmapSize(box.width, box.height, ratio)

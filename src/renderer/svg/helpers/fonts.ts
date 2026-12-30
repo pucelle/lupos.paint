@@ -57,13 +57,13 @@ export async function embedFonts(svg: SVGSVGElement, defs: SVGDefsElement, fontC
 
 
 /** CSSOM may quote family names even when the original run did not. */
-function familyName(value: string) {
+function familyName(value: string): string {
 	return value.trim().replace(/^['"]|['"]$/g, '').toLowerCase()
 }
 
 
 /** Avoid downloading unrelated subsets of large multilingual font families. */
-function coversText(ranges: string, codes: Set<number>) {
+function coversText(ranges: string, codes: Set<number>): boolean {
 	if (!ranges) {
 		return true
 	}
@@ -125,7 +125,7 @@ function* fontRules(
 
 
 /** Resolve URLs relative to the defining stylesheet, preserving weight and style descriptors. */
-async function inlineSources(css: string, base: string, loaded: Map<string, Promise<string>>) {
+async function inlineSources(css: string, base: string, loaded: Map<string, Promise<string>>): Promise<string> {
 	let urls = [...css.matchAll(/url\(\s*(?:"([^"]*)"|'([^']*)'|([^)]*))\s*\)/gi)]
 	for (let match of urls) {
 		let source = match[1] ?? match[2] ?? match[3].trim()

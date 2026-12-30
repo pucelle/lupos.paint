@@ -76,12 +76,12 @@ export class SVGResources {
 	}
 
 	/** Resolve local solid colors or a definition previously synchronized by update. */
-	resolvePaint(source: PaintSource) {
+	resolvePaint(source: PaintSource): string {
 		return typeof source === 'string' ? source : this.reference(source) ?? 'none'
 	}
 
 	/** Return null when a clip or mask reference should be removed. */
-	reference(resource: PaintResource | null) {
+	reference(resource: PaintResource | null): string | null {
 		return resource ? `url(#${this.entries.get(resource)!.el.id})` : null
 	}
 
@@ -136,7 +136,7 @@ export class SVGResources {
 	}
 
 	/** Only paint resources with a native representation may enter defs. */
-	private create(resource: PaintResource) {
+	private create(resource: PaintResource): SVGElement {
 		if (resource.isLinearGradient()) {
 			return createSVG(this.defs, 'linearGradient')
 		}

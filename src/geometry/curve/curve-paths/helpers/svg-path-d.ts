@@ -1,6 +1,6 @@
 import type {CurvePathGroup} from '../curve-path-group'
 import {CubicBezierCurve, QuadraticBezierCurve} from '../../curves'
-import {MathUtils, NumberUtils} from 'ff-kit'
+import {type Coord, MathUtils, NumberUtils} from 'ff-kit'
 import {CurveData, CurveType} from '../../types'
 
 
@@ -112,7 +112,7 @@ function drawSegment(group: CurvePathGroup, kind: string, relative: boolean, val
 
 
 /** Returns the previous segment's last control point reflected across the shared endpoint. */
-function reflectControl(group: CurvePathGroup, kind: 'S' | 'T') {
+function reflectControl(group: CurvePathGroup, kind: 'S' | 'T'): Coord {
 	let previous = group.curvePaths.at(-1)?.curves.at(-1)
 	
 	let control = kind === 'S' && previous instanceof CubicBezierCurve ? previous.controlPoint2
@@ -169,7 +169,7 @@ export function makeSVGPathD(curveData: Readonly<CurveData[]>): string {
 
 
 /** Use the same coordinate precision for direct lines and retained paths. */
-export function svgPoint(x: number, y: number) {
+export function svgPoint(x: number, y: number): string {
 	return NumberUtils.toDecimal(x, 4) + ' ' + NumberUtils.toDecimal(y, 4)
 }
 

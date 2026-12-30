@@ -201,7 +201,7 @@ export class PaintOnBinding<T extends PaintElement = PaintElement> implements Pa
 	}
 
 	/** Consume once before user code can recursively fire the event. */
-	private forward(...args: unknown[]) {
+	private forward(...args: unknown[]): unknown {
 		if (!this.connected || this.consumed || !this.handler) {
 			return
 		}

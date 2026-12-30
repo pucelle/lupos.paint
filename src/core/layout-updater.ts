@@ -209,7 +209,7 @@ export class PaintLayoutUpdater {
 	}
 
 	/** Measured groups already have preorder. Extra allocation work can introduce other groups. */
-	private arrangementOrder(nodes: PaintElement[]) {
+	private arrangementOrder(nodes: PaintElement[]): PaintGroup[] {
 		if (this.arrangements.size > 1) {
 			let groups = nodes.filter((node): node is PaintGroup => node.isGroup())
 			if (groups.length === this.arrangements.size) {
@@ -221,7 +221,7 @@ export class PaintLayoutUpdater {
 	}
 
 	/** Changes to layout inputs require a fresh measurement pass. */
-	private layoutInterrupted() {
+	private layoutInterrupted(): boolean {
 		return this.pending || this.scene.disposed
 	}
 
@@ -317,7 +317,7 @@ export class PaintLayoutUpdater {
 
 
 /** A changed leaf usually immediately precedes its parent. Repair short inversions in one pass. */
-function measurementOrder(nodes: Set<PaintElement>) {
+function measurementOrder(nodes: Set<PaintElement>): PaintElement[] {
 	let batch = [...nodes]
 
 	for (let i = 1; i < batch.length; i++) {

@@ -18,7 +18,7 @@ export class LineCurve extends Curve {
 		return t
 	}
 
-	pointAt(t: number) {
+	pointAt(t: number): Point {
 		return this.startPoint.mix(this.endPoint, t)
 	}
 
@@ -108,7 +108,7 @@ export class LineCurve extends Curve {
 		return new LineCurve(startPoint, endPoint)
 	}
 
-	toCubicBezierCurves() {
+	toCubicBezierCurves(): CubicBezierCurve[] {
 
 		// Mix rate can also be 0 and 1, also make the line.
 		// Difference is that in this scene dCurveLength / dt changes too much.

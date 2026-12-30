@@ -1,4 +1,4 @@
-import {Point} from 'ff-kit'
+import {type Box, Point} from 'ff-kit'
 import {PaintElementType} from '../../core/paint-types'
 import {QuadraticBezierCurve, type CurvePath} from '../../geometry'
 import type {PaintSource} from '../shapes/shape'
@@ -54,7 +54,7 @@ export class QuadraticBezier extends Segment {
 	}
 
 	/** Use the curve's exact extrema without materializing an editable path. */
-	protected override measure() {
+	protected override measure(): Box | null {
 		if (this.constructor !== QuadraticBezier || !this.canMeasureSource) {
 			return super.measure()
 		}

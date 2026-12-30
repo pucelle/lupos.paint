@@ -1,4 +1,5 @@
 import {Matrix, Vector, Point, MathUtils, NumberUtils} from 'ff-kit'
+import type {CubicBezierCurve} from './cubic-bezier'
 import {Curve} from './curve'
 import {calcPathArcParameter} from './helpers/arc-parameter'
 import {EllipseCurve} from './ellipse'
@@ -149,7 +150,7 @@ export class ArcCurve extends Curve {
 		return this.getPoints(divisions)
 	}
 
-	private getArcCurvatureAdaptiveDivisions(maxPixelDiff: number, scaling: number) {
+	private getArcCurvatureAdaptiveDivisions(maxPixelDiff: number, scaling: number): number {
 		
 		// DivisionCount = TotalArcLength / Average((MaxPixelDiff * 8 / C)^0.5)
 		let totalArcLength = Math.abs(this.endAngle - this.startAngle) * this.radius
@@ -253,7 +254,7 @@ export class ArcCurve extends Curve {
 	}
 
 	/** Approximate the sweep with continuous cubic segments. */
-	toCubicBezierCurves() {
+	toCubicBezierCurves(): CubicBezierCurve[] {
 		return arcToCubics(this)
 	}
 

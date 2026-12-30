@@ -14,6 +14,17 @@ import {applyLuminance} from './resources/mask'
 type PaintContent = (surface: CanvasSurface, root: PaintElement, view: Matrix) => void
 
 
+/** Represents a native canvas path cached for a shape. */
+interface PathEntry {
+
+	/** The rendered geometry, or `null` for a primitive. */
+	geometry: ShapePath
+
+	/** The native path used for drawing. */
+	path: Path2D
+}
+
+
 /** Keep a single raster variant per resource and target. */
 interface RasterEntry {
 
@@ -32,7 +43,7 @@ interface RasterEntry {
 export class CanvasResources {
 
 	/** Geometry identity changes for scale-dependent outlines and revealed paths. */
-	private paths = new WeakMap<Shape, {geometry: ShapePath, path: Path2D}>()
+	private paths = new WeakMap<Shape, PathEntry>()
 
 	/** Consumer snapshots permit release after removal or replacement. */
 	private references = new ResourceReferences<PaintElement>({
@@ -91,7 +102,7 @@ export class CanvasResources {
 	}
 
 	/** Rebuild for changed geometry, including explicit in-place invalidation. */
-	pathEntry(shape: Shape, view: Matrix, transform?: Matrix) {
+	pathEntry(shape: Shape, view: Matrix, transform?: Matrix): PathEntry | null {
 		let entry = this.paths.get(shape)
 		
 		if (shape.isRect() || shape.isCircle() || shape.isEllipse() || canDrawLine(shape)) {
@@ -124,12 +135,16 @@ export class CanvasResources {
 	}
 
 	/** Clip paths also support the empty path. */
-	clip(resource: ClipPath) {
+	clip(resource: ClipPath): Path2D {
 		return this.clips.get(resource, clip => createCanvasPath(clip.path))
 	}
 
 	/** Gradients use local coordinates. Pattern resolution includes the device scale. */
-	paint(context: CanvasRenderingContext2D, source: PaintSource, transform: Matrix) {
+	paint(
+		context: CanvasRenderingContext2D,
+		source: PaintSource,
+		transform: Matrix
+	): string | CanvasGradient | CanvasPattern | null {
 		if (typeof source === 'string' || source === null) {
 			return source === 'none' ? null : source
 		}
@@ -142,7 +157,7 @@ export class CanvasResources {
 	}
 
 	/** Keep tile pixels separate from scratch surfaces until their resource changes. */
-	private pattern(context: CanvasRenderingContext2D, source: Pattern, scale: number) {
+	private pattern(context: CanvasRenderingContext2D, source: Pattern, scale: number): CanvasPattern | null {
 		if (source.width <= 0 || source.height <= 0) {
 			return null
 		}
@@ -167,12 +182,12 @@ export class CanvasResources {
 	}
 
 	/** A mask includes local placement, destination origin and the exact clipped extent. */
-	mask(context: CanvasRenderingContext2D, source: Mask, area: Box, transform: Matrix) {
+	mask(context: CanvasRenderingContext2D, source: Mask, area: Box, transform: Matrix): HTMLCanvasElement {
 		return this.raster(context, source, area, transform).surface.el
 	}
 
 	/** Commit the sampling key only after drawing succeeds, so interrupted work is retried. */
-	private raster(context: CanvasRenderingContext2D, source: Mask | Pattern, area: Box, view: Matrix) {
+	private raster(context: CanvasRenderingContext2D, source: Mask | Pattern, area: Box, view: Matrix): RasterEntry {
 		let entry = this.rasters.get(source, () => ({
 			surface: new CanvasSurface(context.canvas.ownerDocument.createElement('canvas')),
 		}))

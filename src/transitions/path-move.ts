@@ -24,7 +24,7 @@ export const pathMove = /*#__PURE__*/ Transition.define((_el: PaintElement, opti
 	
 	return {
 		...options,
-		perFrame(progress) {
+		perFrame(progress): {x: number; y: number; transform: Matrix | undefined} {
 			let u = NumberUtils.clamp(progress, 0, 1)
 			let point = path.spacedPointAt(u)
 			let transform = orient ? Matrix.i().rotateSelf(direction(path, u) - angle) : undefined
@@ -36,7 +36,7 @@ export const pathMove = /*#__PURE__*/ Transition.define((_el: PaintElement, opti
 
 
 /** Convert the arc-length fraction before querying the tangent. */
-function direction(path: CurvePath, u: number) {
+function direction(path: CurvePath, u: number): number {
 	let tangent = path.tangentAt(path.mapU2T(u))
 	return Math.atan2(tangent.y, tangent.x)
 }

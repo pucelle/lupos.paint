@@ -44,7 +44,7 @@ export class CanvasSurface {
 
 
 /** Cover fractional edges and a pixel of antialiasing on each side. */
-export function pixelBounds(box: Box) {
+export function pixelBounds(box: Box): Box {
 	let left = Math.floor(box.x) - 1
 	let top = Math.floor(box.y) - 1
 

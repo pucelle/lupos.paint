@@ -60,7 +60,7 @@ export class PaintSceneUpdater {
 	}
 
 	/** Whether this scene still has layout or presentation work. */
-	get pending() {
+	get pending(): boolean {
 		return this.scheduled
 	}
 
@@ -157,7 +157,7 @@ export class PaintSceneUpdater {
 	}
 
 	/** Resolve after the final pass, or reject if the frame cannot settle. */
-	untilRendered(): Promise<void> {
+	untilRendered() {
 		if (this.scene.disposed) {
 			return Promise.resolve()
 		}
@@ -244,7 +244,7 @@ export class PaintSceneUpdater {
 	}
 
 	/** A mask or pattern can itself depend on another content tree. */
-	private hasPendingResources() {
+	private hasPendingResources(): boolean {
 		for (let resource of this.dependencies) {
 			if (resource.pending) {
 				return true

@@ -38,7 +38,7 @@ export abstract class CenteredShape extends Shape<CurvePath> {
 	}
 
 	/** Build opposing endpoints along the rotated major axis. */
-	protected makeEllipse(rx: number, ry: number, angle: number) {
+	protected makeEllipse(rx: number, ry: number, angle: number): CurvePath {
 		let path = new CurvePath()
 		let dx = rx * Math.cos(angle)
 		let dy = rx * Math.sin(angle)
@@ -54,7 +54,7 @@ export abstract class CenteredShape extends Shape<CurvePath> {
 	}
 
 	/** Measure without constructing a path. */
-	protected centeredBox(x: number, y: number) {
+	protected centeredBox(x: number, y: number): Box {
 		return new Box(this.cx - x, this.cy - y, x * 2, y * 2)
 	}
 }
@@ -119,7 +119,7 @@ export class Ellipse extends CenteredShape {
 	}
 
 	/** Local extrema of the rotated ellipse. */
-	protected override measure() {
+	protected override measure(): Box | null {
 		if (this.rx <= 0 || this.ry <= 0) {
 			return null
 		}
@@ -131,7 +131,7 @@ export class Ellipse extends CenteredShape {
 	}
 
 	/** Generate the curve only when a renderer requests it. */
-	protected override createPath() {
+	protected override createPath(): CurvePath {
 		return this.makeEllipse(this.rx, this.ry, this.xAxisAngle)
 	}
 }

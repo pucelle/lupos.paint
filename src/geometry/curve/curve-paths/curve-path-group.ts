@@ -72,7 +72,7 @@ export class CurvePathGroup extends CurvePathBuilder {
 	}
 
 	/** Returns the active subpath. Throws if no subpath has started. */
-	private getEndCurvePath() {
+	private getEndCurvePath(): CurvePath {
 		if (this.curvePaths.length === 0) {
 			throw new Error(`Expected an active subpath.`)
 		}
@@ -156,7 +156,7 @@ export class CurvePathGroup extends CurvePathBuilder {
 	}
 
 	/** A native fallback must test the complete compound path. */
-	$supportsStrokeHit(style: StrokeHitOptions) {
+	$supportsStrokeHit(style: StrokeHitOptions): boolean {
 		return this.curvePaths.every(path => path.$supportsStrokeHit(style))
 	}
 

@@ -33,7 +33,7 @@ export class PaintTransitionState {
 	reveal = 1
 
 	/** Recompute only on writes. Removal also invalidates the previous contribution. */
-	update(key: object, frame: TransitionFrame | null) {
+	update(key: object, frame: TransitionFrame | null): PaintDirty {
 		if (frame) {
 			this.frames.set(key, frame)
 		}

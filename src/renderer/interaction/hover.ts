@@ -11,7 +11,7 @@ export function changeHover(
 	position: PaintEventPosition,
 	previous: PaintElement[],
 	next: PaintElement[]
-) {
+): PaintElement[] | undefined {
 	let from = previous[0] ?? null
 	let to = next[0] ?? null
 	let i = previous.length
@@ -55,7 +55,7 @@ export function changeHover(
 
 
 /** Down and up on different logical elements activate their nearest shared ancestor. */
-export function commonTarget(down: PaintElement[], up: PaintElement[]) {
+export function commonTarget(down: PaintElement[], up: PaintElement[]): PaintElement | undefined {
 	if (!down.length || !up.length) {
 		return undefined
 	}

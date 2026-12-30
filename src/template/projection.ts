@@ -65,7 +65,7 @@ export class PaintProjectionSource implements Part {
 	 * Called before the caller disconnects.
 	 * Disconnects resolved content and waits for any pending leaves.
 	 */
-	beforeDisconnectCallback(param: PartCallbackParameterMask | 0) {
+	beforeDisconnectCallback(param: PartCallbackParameterMask | 0): Promise<void> | void {
 		this.connected = false
 
 		if (this.resolvedParts) {
@@ -77,7 +77,7 @@ export class PaintProjectionSource implements Part {
 	 * Returns the part for a slot name.
 	 * An empty name selects the same default content across updates.
 	 */
-	private getPart(name: string) {
+	private getPart(name: string): PaintProjection | undefined {
 		if (this.pending) {
 			this.group(this.pending)
 		}
@@ -193,7 +193,7 @@ export class PaintProjectionSource implements Part {
 	}
 
 	/** An explicitly supplied empty template still suppresses its fallback. */
-	has(name: string) {
+	has(name: string): boolean {
 		return !!this.getPart(name)?.input
 	}
 
@@ -201,7 +201,7 @@ export class PaintProjectionSource implements Part {
 	 * Returns the cached roots for a slot name,
 	 * or `undefined` if the caller supplied no content for it.
 	 */
-	resolve(name = '') {
+	resolve(name = ''): PaintNode[] | undefined {
 		return this.$resolvePart(name)?.nodes
 	}
 
@@ -209,7 +209,7 @@ export class PaintProjectionSource implements Part {
 	 * Returns the caller-owned part for an outlet, preparing its roots on demand.
 	 * @internal
 	 */
-	$resolvePart(name: string) {
+	$resolvePart(name: string): PaintProjection | undefined {
 		let part = this.getPart(name)
 
 		if (part?.input) {
@@ -292,7 +292,7 @@ class PaintProjection extends ProjectionPart<PaintTemplateSlot | PaintProjection
 	}
 
 	/** Disconnects the content and waits for all pending child transitions. */
-	protected disconnect(param: PartCallbackParameterMask | 0) {
+	protected disconnect(param: PartCallbackParameterMask | 0): Promise<void> | void {
 		return this.slot.beforeDisconnectCallback(param)
 	}
 }

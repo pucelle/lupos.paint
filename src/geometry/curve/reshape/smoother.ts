@@ -38,7 +38,7 @@ export class CurvePathSmoother {
 	}
 
 	/** Do modulo on index, convert it to an index in range. */
-	private normalizeIndex(index: number) {
+	private normalizeIndex(index: number): number {
 		return NumberUtils.euclideanModulo(index, this.curvePath.curves.length)
 	}
 

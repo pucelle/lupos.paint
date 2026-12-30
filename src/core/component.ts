@@ -1,8 +1,9 @@
+import type {Box} from 'ff-kit'
 import {reportUpdateError} from './scene-updater'
-import {Connectable, Part, getComponentSlotParameter, PartCallbackParameterMask, runTracked, getIncrementalId, IN_DEV, Observed, promisify, untrack, Updatable, UpdateQueue, watchComponentUpdate} from 'lupos'
-import type {PaintProjection} from '../template/projection'
+import {Connectable, Disposable, Part, getComponentSlotParameter, PartCallbackParameterMask, runTracked, getIncrementalId, IN_DEV, Observed, promisify, untrack, Updatable, UpdateQueue, watchComponentUpdate} from 'lupos'
+import type {PaintProjectionSource} from '../template/projection'
 import {PaintRenderResult, PaintTemplateSlot} from '../template/template-slot'
-import {LayoutAxis, LayoutConstraints} from './layout-types'
+import {type IntrinsicSizes, LayoutAxis, LayoutConstraints} from './layout-types'
 import type {PaintElement} from './nodes/element'
 import {PaintGroup} from './nodes/group'
 import {PaintNodeType} from './nodes/node'
@@ -20,7 +21,7 @@ export interface PaintComponentEvents {
 	/** The most recent result has been applied to the child list. */
 	updated: () => void
 
-	/** Fired when disconnection begins, before the component disconnects its child parts. */
+	/** Fired after `connected` becomes `false`, before the child parts disconnect. */
 	'will-disconnect': () => void
 }
 
@@ -44,7 +45,7 @@ const enum ComponentStateMask {
 
 /** Reactive group whose render result is synchronized before the scene measures its elements. */
 export class PaintComponent<E = {}> extends PaintGroup<E & PaintComponentEvents>
-	implements Observed, Connectable, Updatable, Part
+	implements Observed, Connectable, Updatable, Part, Disposable
 {
 
 	/** Distinguish reactive components from plain groups. */
@@ -58,7 +59,7 @@ export class PaintComponent<E = {}> extends PaintGroup<E & PaintComponentEvents>
 	}
 
 	/** Reject delegation outside the direct child list, including cycles. */
-	private get sizingChild() {
+	private get sizingChild(): PaintElement | null {
 		let root = this.layoutRoot
 		if (root && root.parent !== this) {
 			throw new Error('A component layout root must be a direct child.')
@@ -73,18 +74,18 @@ export class PaintComponent<E = {}> extends PaintGroup<E & PaintComponentEvents>
 	}
 
 	/** Exclude overlays from the parent's preferred size. */
-	protected override measure() {
+	protected override measure(): Box | null {
 		let root = this.sizingChild
 		return root ? root.measuredBox?.clone() ?? null : super.measure()
 	}
 
 	/** Share the root's natural limits. */
-	protected override measureIntrinsic() {
+	protected override measureIntrinsic(): IntrinsicSizes {
 		return this.sizingChild?.intrinsicSizes ?? super.measureIntrinsic()
 	}
 
 	/** Ask the root to reflow before assigning positions. */
-	protected override measureConstrained(constraints: LayoutConstraints) {
+	protected override measureConstrained(constraints: LayoutConstraints): Box | null {
 		let root = this.sizingChild
 		return root ? root.measureFor(constraints)?.clone() ?? null : super.measureConstrained(constraints)
 	}
@@ -95,7 +96,7 @@ export class PaintComponent<E = {}> extends PaintGroup<E & PaintComponentEvents>
 	}
 
 	/** Keep overlays in local bounds while exposing the delegated footprint. */
-	override get layoutBox() {
+	override get layoutBox(): Readonly<Box> | null {
 		return this.sizingChild?.layoutBox ?? super.layoutBox
 	}
 
@@ -108,8 +109,8 @@ export class PaintComponent<E = {}> extends PaintGroup<E & PaintComponentEvents>
 	/** Lazily allocated for components to patch render result to child contents. */
 	protected $contentSlot: PaintTemplateSlot | null = null
 
-	/** @internal The slot projection contents, if have. */
-	$projection: PaintProjection | null = null
+	/** @internal The source of the content supplied to this component's outlets. */
+	$projection: PaintProjectionSource | null = null
 
 	/**
 	 * The flags for the next content slot connection, or `undefined` if none is pending.
@@ -129,12 +130,12 @@ export class PaintComponent<E = {}> extends PaintGroup<E & PaintComponentEvents>
 		return this.render !== PaintComponent.prototype.render
 	}
 
-	/** Whether had connected. */
+	/** Whether the component can receive updates. This property is untracked. */
 	get connected(): boolean {
 		return (this.$stateMask & ComponentStateMask.Connected) > 0
 	}
 
-	/** Whether is disconnecting. */
+	/** Whether a leave is pending for the current disconnection. This property is untracked. */
 	get disconnecting(): boolean {
 		return !!this.pendingDisconnect
 	}
@@ -189,18 +190,30 @@ export class PaintComponent<E = {}> extends PaintGroup<E & PaintComponentEvents>
 
 		let promise = this.$contentSlot?.beforeDisconnectCallback(getComponentSlotParameter(param, false))
 		if (promise) {
-			this.pendingDisconnect = promise
 
-			return promise.finally(() => {
-				if (this.pendingDisconnect === promise) {
+			// Capture the promise only on the asynchronous path.
+			let pending = promise
+			this.pendingDisconnect = pending
+
+			let finish = () => {
+				if (this.pendingDisconnect === pending) {
 					this.pendingDisconnect = undefined
 				}
-			})
+			}
+
+			pending.then(finish, finish)
+			return pending
 		}
 		else if (this.pendingDisconnect) {
 			this.pendingDisconnect = undefined
 		}
 	}
+
+	/**
+	 * Called when the owning template disposes its parts after disconnection.
+	 * The default implementation leaves the component available for reuse.
+	 */
+	dispose() {}
 
 	/**
 	 * Schedules at most one pending update for a connected component.
@@ -249,15 +262,19 @@ export class PaintComponent<E = {}> extends PaintGroup<E & PaintComponentEvents>
 		}
 
 		this.onUpdated()
+		if (!this.connected) {
+			return
+		}
+
 		this.fire('updated')
 
-		if ((this.$stateMask & ComponentStateMask.ReadyAlready) === 0) {
+		if ((this.$stateMask & ComponentStateMask.ReadyAlready) === 0 && this.connected) {
 			this.$stateMask |= ComponentStateMask.ReadyAlready
 			this.onReady()
 		}
 
 		// A retry can return the same nodes while the previous layout is still pending.
-		if (this.$stateMask & ComponentStateMask.UpdateFailed) {
+		if ((this.$stateMask & ComponentStateMask.UpdateFailed) && this.connected) {
 			this.$stateMask &= ~ComponentStateMask.UpdateFailed
 			this.invalidateLayout()
 		}
@@ -292,7 +309,7 @@ export class PaintComponent<E = {}> extends PaintGroup<E & PaintComponentEvents>
 	protected render(): PaintRenderResult | void {}
 
 	/** Create the content slot lazily so manually managed children remain untouched. */
-	protected initContentSlot() {
+	protected initContentSlot(): PaintTemplateSlot {
 		return new PaintTemplateSlot(this)
 	}
 
@@ -333,22 +350,22 @@ export class PaintComponent<E = {}> extends PaintGroup<E & PaintComponentEvents>
 	 * Returns a promise that resolves after this turn's update.
 	 * It stays pending if the component disconnects first.
 	 */
-	untilUpdated(): Promise<void> {
+	untilUpdated() {
 		return promisify(this.whenUpdated, this)
 	}
 
 	/** Wait for the next connection. */
-	untilConnected(): Promise<void> {
+	untilConnected() {
 		return promisify(this.whenConnected, this)
 	}
 
 	/** Wait for the next disconnection to begin. */
-	untilWillDisconnect(): Promise<void> {
+	untilWillDisconnect() {
 		return promisify(this.whenWillDisconnect, this)
 	}
 
 	/** Whether this component's template currently supplies any content. */
-	hasContentRendered() {
+	hasContentRendered(): boolean {
 		return this.$contentSlot?.hasContent() ?? false
 	}
 }

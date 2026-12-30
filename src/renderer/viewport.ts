@@ -1,12 +1,18 @@
-import {Box, BoxLike, Coord, Matrix, MatrixLike} from 'ff-kit'
+import {Box, BoxLike, Coord, Matrix, MatrixLike, type Point} from 'ff-kit'
 import {ViewDirty} from './view-dirty'
 
 
-/** Renderer-local coordinates and optional view-space limits for culling. */
+/** Represents the viewport area of the whole scene. */
 export class PaintViewport {
 
 	/** A snapshot prevents external matrix edits from bypassing invalidation. */
 	private matrix = Matrix.i()
+
+	/**
+	 * The inverse camera matrix.
+	 * It is `undefined` before the first lookup and `null` for a singular matrix.
+	 */
+	private inverse?: Matrix | null
 
 	/** Null keeps every graphic, including graphics outside the host. */
 	private limits: Box | null | undefined
@@ -32,12 +38,14 @@ export class PaintViewport {
 	}
 
 	/** @internal Fit during presentation without scheduling a second presentation. */
-	$setTransform(value: MatrixLike) {
+	$setTransform(value: MatrixLike): boolean {
 		if (this.matrix.equals(value)) {
 			return false
 		}
 
 		this.matrix = Matrix.fromMatrixLike(value)
+		this.inverse = undefined
+
 		return true
 	}
 
@@ -61,32 +69,50 @@ export class PaintViewport {
 		this.automatic = new Box(0, 0, width, height)
 	}
 
+	/** Map view vectors and boxes back into scene units when the camera is invertible. */
+	get viewToSceneTransform(): Matrix | null {
+		return this.getInverse()?.clone() ?? null
+	}
+
+	/**
+	 * Returns the cached inverse for internal use.
+	 * Public callers receive a copy they can modify.
+	 */
+	private getInverse(): Matrix | null {
+		if (this.inverse === undefined) {
+			this.inverse = this.matrix.tryInverse()
+		}
+
+		return this.inverse
+	}
+
 	/** Map a point to this target. */
-	sceneToView(point: Coord) {
+	sceneToView(point: Coord): Point {
 		return this.matrix.transformPoint(point)
 	}
 
 	/** A collapsed axis has no unique inverse. */
-	viewToScene(point: Coord) {
-		if (!this.matrix.getDeterminant()) {
+	viewToScene(point: Coord): Point {
+		let inverse = this.getInverse()
+		if (!inverse) {
 			throw new RangeError('Cannot invert a singular viewport transform.')
 		}
 
-		return this.matrix.inverse().transformPoint(point)
+		return inverse.transformPoint(point)
 	}
 
 	/** Conservative axis-aligned scene bounds, including rotated viewports. */
-	getVisibleBox(width: number, height: number) {
+	getVisibleBox(width: number, height: number): Box | null {
 		return this.toSceneBox(new Box(0, 0, width, height))
 	}
 
 	/** Disable culling when the host has no specified extent or the view collapses. */
-	get visibleBox() {
+	get visibleBox(): Box | null {
 		return this.bounds ? this.toSceneBox(this.bounds) : null
 	}
 
 	/** Map all four corners before taking the enclosing rectangle. */
-	private toSceneBox(box: Readonly<Box>) {
-		return this.matrix.getDeterminant() ? this.matrix.inverse().transformBox(box) : null
+	private toSceneBox(box: Readonly<Box>): Box | null {
+		return this.getInverse()?.transformBox(box) ?? null
 	}
 }

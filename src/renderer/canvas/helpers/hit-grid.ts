@@ -45,7 +45,7 @@ export class HitGrid {
 	 * Updates the grid for a range of children.
 	 * Returns `false` if the group exceeds the indexing limits.
 	 */
-	update(start: number, end: number) {
+	update(start: number, end: number): boolean {
 		for (let i = start; i < end; i++) {
 			let before = this.boxes[i]
 			let after = this.bounds.get(this.children[i])
@@ -69,7 +69,7 @@ export class HitGrid {
 	 * Updates a child's cells.
 	 * Returns `false` for invalid bounds, excessive overlap, or excessive coverage.
 	 */
-	private changeCells(index: number, box: Box, adding: boolean) {
+	private changeCells(index: number, box: Box, adding: boolean): boolean {
 		let left = cell(box.x)
 		let top = cell(box.y)
 		let right = cell(box.right)
@@ -106,7 +106,7 @@ export class HitGrid {
 	}
 
 	/** Inserts a child index in paint order, including when a child moves into an occupied cell. */
-	private insert(x: number, y: number, index: number) {
+	private insert(x: number, y: number, index: number): boolean {
 		let indices = this.cells.get(x, y)
 		if (!indices) {
 			this.cells.set(x, y, [index])
@@ -136,13 +136,13 @@ export class HitGrid {
 	}
 
 	/** Returns the candidate indices in the point's cell, or `undefined` if the cell is empty. */
-	at(point: Point) {
+	at(point: Point): number[] | undefined {
 		return this.cells.get(cell(point.x), cell(point.y))
 	}
 }
 
 
 /** Returns the cell index for a scene coordinate, rounding toward negative infinity. */
-function cell(value: number) {
+function cell(value: number): number {
 	return Math.floor(value / CELL_SIZE)
 }

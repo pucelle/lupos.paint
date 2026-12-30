@@ -1,5 +1,5 @@
 import {PaintElementFlags, PaintElementType} from '../core/paint-types'
-import {ObjectUtils} from 'ff-kit'
+import {type Box, ObjectUtils} from 'ff-kit'
 import {CurvePath, CurvePathGroup, PathReshapeOptions, reshapeCurvePath} from '../geometry'
 import {PaintSource, Shape, ShapePath} from './shapes/shape'
 
@@ -30,7 +30,7 @@ export class Path extends Shape {
 	}
 
 	/** Replace the source or call invalidateGeometry after editing it in place. */
-	get path() {
+	get path(): ShapePath {
 		this.trackGeometry()
 		return this.source
 	}
@@ -69,12 +69,12 @@ export class Path extends Shape {
 	}
 
 	/** The continuous path used for layout and positioning. */
-	get reshapedPath() {
+	get reshapedPath(): ShapePath {
 		return this.getPath()
 	}
 
 	/** Extract and smooth once for all views. */
-	protected override createPath() {
+	protected override createPath(): ShapePath {
 		let {partial, smooth} = this.options ?? {}
 		if (!partial && !smooth) {
 			return this.path
@@ -84,17 +84,17 @@ export class Path extends Shape {
 	}
 
 	/** Measure centerline geometry independently of the renderer's zoom. */
-	protected override measure() {
+	protected override measure(): Box | null {
 		return pathBounds(this.reshapedPath)
 	}
 
 	/** Default rendering at unit scale. Tapered outlines use the stroke paint as a fill. */
-	get renderPath() {
+	get renderPath(): ShapePath {
 		return this.getRenderPath(1)
 	}
 
 	/** Clip the original interval before smoothing. Keep measurement and authored options intact. */
-	private get renderCenterline() {
+	private get renderCenterline(): ShapePath {
 		let fraction = this.transitionReveal
 		if (fraction !== this.revealed) {
 			this.revealed = fraction
@@ -151,12 +151,12 @@ export class Path extends Shape {
 	}
 
 	/** Variable strokes already provide the final outline. */
-	override get paintedBox() {
+	override get paintedBox(): Readonly<Box> | null {
 		return this.getRenderBounds(1)
 	}
 
 	/** Use the actual sampled outline for a specific renderer. */
-	getRenderBounds(viewScaling: number) {
+	getRenderBounds(viewScaling: number): Readonly<Box> | null {
 		if (this.options?.gradientStroking) {
 			return pathBounds(this.getRenderPath(viewScaling))
 		}
@@ -189,6 +189,6 @@ function mapPaths(source: ShapePath, apply: (path: CurvePath) => CurvePath | Cur
 
 
 /** A path's cached bounds belong to the path and must stay unmodified. */
-function pathBounds(path: ShapePath) {
+function pathBounds(path: ShapePath): Box | null {
 	return path instanceof CurvePath ? path.getBox()?.clone() ?? null : path?.getBoundingBox() ?? null
 }

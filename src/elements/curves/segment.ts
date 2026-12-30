@@ -86,7 +86,7 @@ export abstract class Segment extends GeneratedPath {
 	}
 
 	/** All segments start at the first endpoint. */
-	protected override createSource() {
+	protected override createSource(): CurvePath {
 		let path = new CurvePath()
 		path.moveTo(this.x1, this.y1)
 		this.drawTo(path)

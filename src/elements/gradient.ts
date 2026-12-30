@@ -34,7 +34,7 @@ export abstract class Gradient extends PaintResource {
 	}
 
 	/** Replace the list to update every live consumer. */
-	get colorStops() {
+	get colorStops(): readonly GradientStop[] {
 		return this.stops
 	}
 

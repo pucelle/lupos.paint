@@ -126,7 +126,7 @@ export class GradientWidthStroker {
 	}
 
 	/** Cut to several parts when setting dash array. */
-	private cutToDashParts() {
+	private cutToDashParts(): DashPart[] {
 		let totalLength = this.curvePath.getLength()
 		let currentLength = 0
 		let parts: DashPart[] = []
@@ -214,7 +214,10 @@ export class GradientWidthStroker {
 	}
 
 	/** Sampling curve path for points, and make left and right stroke curve points. */
-	private doCurvePathSampling(path: CurvePath, pathStartLength: number) {
+	private doCurvePathSampling(
+		path: CurvePath,
+		pathStartLength: number
+	): {leftList: Point[][]; rightList: Point[][]} {
 		let currentLength = 0
 
 		// Assume a vector going down, `left` is where the vector pointed after anti-clockwise rotation 90°.

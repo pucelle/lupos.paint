@@ -44,6 +44,6 @@ const GRAPHEMES = new Intl.Segmenter(undefined, {granularity: 'grapheme'})
 
 
 /** Split text into visible characters for wrapping, spacing and truncation. */
-export function graphemes(text: string) {
+export function graphemes(text: string): string[] {
 	return Array.from(GRAPHEMES.segment(text), part => part.segment)
 }

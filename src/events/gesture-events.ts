@@ -93,7 +93,7 @@ function releaseGroup(emitter: EventFirer<any>, group: GestureEvents.Group) {
 
 
 /** Returns whether the element has a listener for any gesture in the group. */
-export function listensToGroup(emitter: EventFirer<any>, group: GestureEvents.Group) {
+export function listensToGroup(emitter: EventFirer<any>, group: GestureEvents.Group): boolean {
 	for (let name of GestureEvents.GROUPS[group]) {
 		if (emitter.hasListenerType(name)) {
 			return true
@@ -116,7 +116,7 @@ const NO_CHANNELS: readonly Channel[] = []
 
 
 /** @internal Configured receivers for the same logical element. */
-export function channelsOf(element: PaintElement) {
+export function channelsOf(element: PaintElement): Set<Channel> | readonly Channel[] {
 	return CHANNELS.get(element) ?? NO_CHANNELS
 }
 

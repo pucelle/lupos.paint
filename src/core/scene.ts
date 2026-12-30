@@ -48,7 +48,7 @@ export class PaintScene {
 	}
 
 	/** Whether the scene has released its tree and renderers. */
-	get disposed() {
+	get disposed(): boolean {
 		return this.closed
 	}
 
@@ -175,6 +175,7 @@ export class PaintScene {
 
 	/**
 	 * Connects a manually inserted component until it leaves this scene.
+	 * Normally used to connect root component.
 	 * Templates manage their own components.
 	 */
 	connectComponent(component: PaintComponent) {

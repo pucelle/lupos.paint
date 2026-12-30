@@ -23,12 +23,12 @@ export abstract class ContentResource extends PaintResource {
 	}
 
 	/** Wait for layout in the isolated scene before sampling this resource. */
-	override get pending() {
+	override get pending(): boolean {
 		return this.tree?.$updater.pending ?? false
 	}
 
 	/** @internal Keep content out of the normal drawing tree. */
-	override $canMount(parent: PaintGroup) {
+	override $canMount(parent: PaintGroup): boolean {
 		return this.tree?.root === parent
 	}
 

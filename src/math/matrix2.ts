@@ -9,7 +9,7 @@ import {Coord, MathUtils, Point, Vector} from 'ff-kit'
 export class Matrix2 {
 
 	/** 2x2 identity matrix. */
-	static I() {
+	static I(): Matrix2 {
 		return new Matrix2()
 	}
 
@@ -19,7 +19,7 @@ export class Matrix2 {
 	}
 
 	/** Create 2x2 matrix from 2 Coord. */
-	static fromCoords(c1: Coord, c2: Coord) {
+	static fromCoords(c1: Coord, c2: Coord): Matrix2 {
 		return new Matrix2(
 			c1.x, c2.x,
 			c1.y, c2.y,

@@ -26,7 +26,7 @@ export abstract class TextBlock extends PaintGraphic implements TextLayoutOption
 	private advances: IntrinsicSizes | null = null
 
 	/** Parent widths wrap text and parent heights limit complete lines. */
-	override get layoutAxes() {
+	override get layoutAxes(): LayoutAxis {
 		return LayoutAxis.Both
 	}
 
@@ -249,7 +249,7 @@ export abstract class TextBlock extends PaintGraphic implements TextLayoutOption
 	}
 
 	/** Whether the current constraints hid content. */
-	get truncated() {
+	get truncated(): boolean {
 		return this.displayed?.truncated ?? false
 	}
 
@@ -273,13 +273,13 @@ export abstract class TextBlock extends PaintGraphic implements TextLayoutOption
 	}
 
 	/** Natural dimensions for the parent's measurement pass. */
-	protected override measure() {
+	protected override measure(): Box {
 		this.natural ??= new TextMeasurement(this, this.content)
 		return this.boxOf(this.natural)
 	}
 
 	/** Ignore wrapping and truncation, retaining hard breaks and per-run fonts. */
-	protected override measureIntrinsic() {
+	protected override measureIntrinsic(): IntrinsicSizes {
 		if (!this.advances) {
 			let full = this.width === Infinity && this.natural && !this.natural.truncated
 				? this.natural
@@ -299,7 +299,7 @@ export abstract class TextBlock extends PaintGraphic implements TextLayoutOption
 	}
 
 	/** Wrap short text only when necessary and honor an exact allocation. */
-	protected override measureConstrained(limits: LayoutConstraints) {
+	protected override measureConstrained(limits: LayoutConstraints): Box {
 		let box = this.boxOf(this.reflow(limits))
 		box.width = limits.constrainWidth(box.width)
 		box.height = limits.constrainHeight(box.height)
@@ -307,7 +307,7 @@ export abstract class TextBlock extends PaintGraphic implements TextLayoutOption
 	}
 
 	/** Share a measurement between a parent query and the ensuing presentation. */
-	private reflow(limits: LayoutConstraints) {
+	private reflow(limits: LayoutConstraints): TextMeasurement {
 		this.natural ??= new TextMeasurement(this, this.content)
 		let width = limits.constrainWidth(this.natural.blockWidth)
 		let height = Math.min(this.height, limits.maxHeight)
@@ -331,7 +331,7 @@ export abstract class TextBlock extends PaintGraphic implements TextLayoutOption
 	}
 
 	/** Round once at the edge of the text block, preserving fractional advances. */
-	private boxOf(layout: TextMeasurement) {
+	private boxOf(layout: TextMeasurement): Box {
 		let width = layout.blockWidth
 		let height = layout.height
 		return new Box(0, 0, this.rounded ? Math.ceil(width) : width, this.rounded ? Math.ceil(height) : height)
@@ -355,7 +355,7 @@ export class Text extends TextBlock {
 	}
 
 	/** Authored text, independent of wrapping and ellipsis. */
-	get text() {
+	get text(): string {
 		return this.value
 	}
 
@@ -367,7 +367,7 @@ export class Text extends TextBlock {
 	}
 
 	/** A single run uses all the block defaults. */
-	protected override get content() {
+	protected override get content(): {text: string}[] {
 		return [{text: this.value}]
 	}
 }

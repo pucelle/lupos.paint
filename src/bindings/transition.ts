@@ -15,7 +15,7 @@ export class PaintTransitionBinding<E extends PaintElement = PaintElement> exten
 	}
 
 	/** Skips the provider and disconnect promise when the scene disables playback. */
-	protected override play(phase: 'enter' | 'leave') {
+	protected override play(phase: 'enter' | 'leave'): Promise<boolean> | undefined {
 		if (this.transition.el.scene?.transitions.enabled) {
 			return super.play(phase)
 		}

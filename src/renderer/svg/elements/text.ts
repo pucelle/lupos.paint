@@ -44,7 +44,7 @@ export function updateText(el: SVGElement, block: TextBlock) {
 
 
 /** Keep background rectangles aligned with the measured advances after wrapping. */
-function updateBackgrounds(group: Element, block: TextBlock): void {
+function updateBackgrounds(group: Element, block: TextBlock) {
 	let index = 0
 	for (let line of block.lines) {
 		for (let run of line.runs) {

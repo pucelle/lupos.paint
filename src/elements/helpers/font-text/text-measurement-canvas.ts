@@ -27,6 +27,6 @@ export const measureText: TextMeasurer = (text, font) => {
 
 
 /** Use exactly the same font shorthand for measurement and painting. */
-export function canvasFont({fontStyle, fontWeight, fontSize, fontFamily}: TextFont) {
+export function canvasFont({fontStyle, fontWeight, fontSize, fontFamily}: TextFont): string {
 	return `${fontStyle} ${fontWeight} ${fontSize}px ${fontFamily}`
 }

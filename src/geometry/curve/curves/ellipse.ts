@@ -1,4 +1,5 @@
 import {Matrix, MathUtils, Point, Vector} from 'ff-kit'
+import type {CubicBezierCurve} from './cubic-bezier'
 import {Curve} from './curve'
 import {calcPathEllipseParameter} from './helpers/ellipse-parameter'
 import {arcExtremeTs, arcToCubics, closestCircularPoint, subarcFlag, transformEllipseAxes} from './helpers/arc-geometry'
@@ -108,7 +109,7 @@ export class EllipseCurve extends Curve {
 		return new EllipseCurve(start, end, this.radius, this.xAxisAngle, large, this.clockwiseFlag) as this
 	}
 
-	pointAt(t: number) {
+	pointAt(t: number): Point {
 
 		// θ = startAngle * (1 - t) + endAngle * (t)
 		// P(t) = Center + (rx * cosθ, ry * isinθ) * (cosψ, isinψ)
@@ -135,7 +136,7 @@ export class EllipseCurve extends Curve {
 	}
 	
 	/** Approximate the sweep with continuous cubic segments. */
-	toCubicBezierCurves() {
+	toCubicBezierCurves(): CubicBezierCurve[] {
 		return arcToCubics(this)
 	}
 

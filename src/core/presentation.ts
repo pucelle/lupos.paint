@@ -39,7 +39,7 @@ export class PaintPresentation {
 	}
 
 	/** The current renderer's flags or outstanding changes outside a draw. */
-	get current() {
+	get current(): PaintChanges {
 		if (this.presenting) {
 			return this.presenting
 		}
@@ -58,7 +58,7 @@ export class PaintPresentation {
 	}
 
 	/** World propagation only depends on new inputs, even during a renderer retry. */
-	flagsFor(node: PaintElement) {
+	flagsFor(node: PaintElement): PaintDirty {
 		return this.pending.dirty.get(node) ?? PaintDirty.None
 	}
 
@@ -84,7 +84,7 @@ export class PaintPresentation {
 	}
 
 	/** First draws and viewport-only requests also need a final presentation. */
-	get hasDeferredChanges() {
+	get hasDeferredChanges(): boolean {
 		return this.deferred.size > 0 || this.replay.size > 0
 	}
 
@@ -220,7 +220,7 @@ export class PaintPresentation {
 	}
 
 	/** A removed and reattached instance must wait for its new first draw. */
-	private isAttached(renderer: PaintRenderer) {
+	private isAttached(renderer: PaintRenderer): boolean {
 		return this.scene.renderers.includes(renderer) && !this.replay.has(renderer)
 	}
 
@@ -246,7 +246,7 @@ class PaintChanges {
 	readonly removed = new Set<PaintElement>()
 
 	/** Skip renderers with no pending work. */
-	get empty() {
+	get empty(): boolean {
 		return !this.dirty.size && !this.removed.size
 	}
 

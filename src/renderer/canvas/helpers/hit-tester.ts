@@ -99,7 +99,7 @@ export class CanvasHitTester {
 	 * Tests children in reverse paint order
 	 * using the same shape checks for block and grid candidates.
 	 */
-	private hitChildren(group: PaintGroup, point: Point, simplified: boolean) {
+	private hitChildren(group: PaintGroup, point: Point, simplified: boolean): PaintElement | null {
 		let children = group.children
 		let blocks = this.bounds.getBlocks(group)
 		let state = blocks && this.grids.get(blocks)
@@ -154,7 +154,7 @@ export class CanvasHitTester {
 	}
 
 	/** Resolve detailed text and image placements in local coordinates. */
-	private inside(node: PaintElement, point: Point, simplified: boolean) {
+	private inside(node: PaintElement, point: Point, simplified: boolean): boolean | undefined {
 		let mode = node.hitTestMode
 		if (mode === 'none') {
 			return false
@@ -187,7 +187,7 @@ export class CanvasHitTester {
 	}
 
 	/** Use native winding for fills and tapered outlines, local geometry for regular strokes. */
-	private shape(shape: Shape, point: Point) {
+	private shape(shape: Shape, point: Point): boolean {
 		let mode = shape.hitTestMode
 		let stroke = mode === 'stroke'
 			|| mode === 'auto' && shape.stroke && shape.stroke !== 'none' && shape.strokeOpacity > 0
@@ -287,7 +287,7 @@ function primitiveFill(shape: Shape, point: Point): boolean | undefined {
  * Returns whether the point lies inside the oval,
  * or `undefined` near the edge where Canvas must resolve the hit.
  */
-function insideOval(distanceSquared: number, radiusSquared: number) {
+function insideOval(distanceSquared: number, radiusSquared: number): boolean | undefined {
 	if (Math.abs(distanceSquared - radiusSquared) <= radiusSquared * 0.002) {
 		return undefined
 	}

@@ -3,13 +3,13 @@ import type {PaintElement, PaintGraphic} from '../../core'
 
 
 /** Largest singular value of the linear transform, including rotation, reflection and shear. */
-export function getRenderScale({a, b, c, d}: MatrixLike) {
+export function getRenderScale({a, b, c, d}: MatrixLike): number {
 	return (Math.hypot(a + d, b - c) + Math.hypot(a - d, b + c)) / 2 || 1
 }
 
 
 /** Include strokes and conservative join extents when culling or computing redraw bounds. */
-export function getGraphicBounds(node: PaintGraphic, view?: Readonly<MatrixLike>) {
+export function getGraphicBounds(node: PaintGraphic, view?: Readonly<MatrixLike>): Box | null {
 	if (node.isPath() && node.reshape?.gradientStroking) {
 		let transform = view ? node.worldTransform.preMultiply(view) : node.worldTransform
 		let box = node.getRenderBounds(getRenderScale(transform))
@@ -34,7 +34,7 @@ export function getGraphicBounds(node: PaintGraphic, view?: Readonly<MatrixLike>
 
 
 /** Accumulate the drawn extent of live leaves without allocating a flattened render tree. */
-export function getPaintedBounds(root: PaintElement, view?: Readonly<MatrixLike>) {
+export function getPaintedBounds(root: PaintElement, view?: Readonly<MatrixLike>): Box | null {
 	let bounds: Box | null = null
 
 	visitGraphics(root, graphic => {

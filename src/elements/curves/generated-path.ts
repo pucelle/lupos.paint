@@ -22,7 +22,7 @@ export abstract class GeneratedPath extends Path {
 	}
 
 	/** A materialized path may have been edited in place. Reshaping can also change its bounds. */
-	protected get canMeasureSource() {
+	protected get canMeasureSource(): boolean {
 		let options = this.reshape
 		return !this.generated && !options?.partial && !options?.smooth
 	}

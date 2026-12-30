@@ -38,7 +38,7 @@ export async function exportSVG(
 	root: PaintElement,
 	viewport: PaintViewport,
 	options: SVGExportOptions
-) {
+): Promise<SVGSVGElement> {
 	let svg = createSVG(host, 'svg')
 	let defs = createSVG(svg, 'defs')
 	let layer = createSVG(svg, 'g')
@@ -77,7 +77,12 @@ export async function exportSVG(
 
 
 /** Reproduce ancestor placement and effects without visiting unrelated sibling branches. */
-function wrapAncestors(root: PaintElement, layer: SVGGElement, resources: SVGResources, view: Readonly<Matrix>) {
+function wrapAncestors(
+	root: PaintElement,
+	layer: SVGGElement,
+	resources: SVGResources,
+	view: Readonly<Matrix>
+): SVGGElement {
 	let parents: PaintElement[] = []
 
 	for (let parent = root.parent; parent; parent = parent.parent) {
@@ -115,7 +120,7 @@ async function embedImages(svg: SVGSVGElement) {
 
 
 /** Decode at the final bitmap size to preserve sharp glyphs and geometry at high DPI. */
-export async function rasterizeSVG(svg: SVGSVGElement, pixelRatio: number) {
+export async function rasterizeSVG(svg: SVGSVGElement, pixelRatio: number): Promise<HTMLCanvasElement> {
 	let doc = svg.ownerDocument
 	let canvas = doc.createElement('canvas')
 	let {width, height} = bitmapSize(

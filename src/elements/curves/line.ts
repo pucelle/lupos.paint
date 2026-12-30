@@ -22,7 +22,7 @@ export class Line extends Segment {
 	}
 
 	/** An unshaped line reaches both coordinate extrema at its endpoints. */
-	protected override measure() {
+	protected override measure(): Box | null {
 		if (this.constructor !== Line || !this.canMeasureSource) {
 			return super.measure()
 		}

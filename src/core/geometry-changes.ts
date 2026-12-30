@@ -33,7 +33,7 @@ export class PaintGeometryChanges {
 	private lastKeys: ChangedKeys | '' = ''
 
 	/** Format the diagnostic only when the pass limit is reached. */
-	get lastChange() {
+	get lastChange(): string {
 		if (!this.lastType) {
 			return ''
 		}
@@ -159,7 +159,7 @@ function changedKeys(element: PaintElement, changes: PendingChange): ChangedKeys
 
 
 /** A speculative value may have returned to its original geometry. */
-function changed(element: PaintElement, key: NotificationKey, previous: unknown) {
+function changed(element: PaintElement, key: NotificationKey, previous: unknown): boolean {
 
 	// Reading `worldTransform` directly avoids a dynamic lookup on the most frequent path.
 	let value = key === NotificationKey.WorldTransform

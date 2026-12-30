@@ -23,7 +23,7 @@ const ELEMENT_INDICES = new WeakMap<PaintElement, number>()
 
 
 /** Validate the cached position against the live element list after moves and template edits. */
-export function childBlockIndex(children: readonly PaintElement[], child: PaintElement) {
+export function childBlockIndex(children: readonly PaintElement[], child: PaintElement): number {
 	let index = ELEMENT_INDICES.get(child)
 	if (index === undefined || children[index] !== child) {
 		index = ListUtils.binaryFindLowerInsertIndex(children, child, PaintNode.compareTreeOrder)
@@ -66,7 +66,7 @@ export class ChildBlocks<T> {
 		child: PaintElement,
 		hint = 0,
 		companion?: ChildBlocks<U>
-	) {
+	): number {
 		if (this.rebuild && (!companion || companion.rebuild)) {
 			return hint
 		}
@@ -140,7 +140,7 @@ export class ChildBlocks<T> {
 
 
 /** Combines the block bounds without mutating any cached box. */
-export function unionBlocks(blocks: readonly (Box | null | undefined)[], box: Box | null = null) {
+export function unionBlocks(blocks: readonly (Box | null | undefined)[], box: Box | null = null): Box | null {
 	for (let i = 0; i < blocks.length; i++) {
 		let extent = blocks[i]
 		if (extent) {

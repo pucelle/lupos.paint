@@ -62,7 +62,7 @@ export abstract class PaintResource {
 	readonly content: PaintGroup | null = null
 
 	/** Renderer caches can compare this revision to their last successful build. */
-	get version() {
+	get version(): number {
 		return this.revision
 	}
 

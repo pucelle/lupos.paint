@@ -1,7 +1,10 @@
 import {Box} from 'ff-kit'
 
 
-/** Carry forward the nearest visibility boundary between incremental view changes. */
+/** 
+ * Determines whether elements are inside the visible viewport
+ * and optimizes visibility checks when the camera moves.
+ */
 export class ViewportCuller {
 
 	/** Last view in scene coordinates. */
@@ -11,7 +14,7 @@ export class ViewportCuller {
 	private safeDistance = Infinity
 
 	/** Return true when existing graphics must be tested again, including offscreen ones. */
-	update(view: Box | null) {
+	update(view: Box | null): boolean {
 		let previous = this.view
 		this.view = view?.clone() ?? null
 		
@@ -40,7 +43,7 @@ export class ViewportCuller {
 	}
 
 	/** Record a conservative margin for both retained and rejected bounds. */
-	includes(box: Readonly<Box> | null) {
+	includes(box: Readonly<Box> | null): boolean {
 		if (!this.view || !box) {
 			return true
 		}

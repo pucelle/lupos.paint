@@ -41,11 +41,6 @@ export interface PaintElement<E = {}> extends PaintNode {
 /** An element participates in measurement, placement and scene presentation. */
 export abstract class PaintElement<E = {}> extends EventFirer<PaintElementEvents<E>> {
 
-	/** Built-in representation used for exact renderer dispatch. */
-	get elementType(): PaintElementType {
-		return PaintElementType.None
-	}
-
 	/** Store renderer constants once per prototype and inherit parent categories. */
 	protected static defineElementType(type: PaintElementType, flag = PaintElementFlags.None) {
 		Object.defineProperty(this.prototype, 'elementType', {value: type})
@@ -54,6 +49,11 @@ export abstract class PaintElement<E = {}> extends EventFirer<PaintElementEvents
 			let value = this.prototype.elementFlags | flag
 			Object.defineProperty(this.prototype, 'elementFlags', {value})
 		}
+	}
+
+	/** Built-in representation used for exact renderer dispatch. */
+	get elementType(): PaintElementType {
+		return PaintElementType.None
 	}
 
 	/** Whether this is a Shape instance or a subclass. */
@@ -116,12 +116,12 @@ export abstract class PaintElement<E = {}> extends EventFirer<PaintElementEvents
 	}
 
 	/** @internal Local opacity for renderers that inherit their parent's opacity. */
-	get $effectiveOpacity() {
+	get $effectiveOpacity(): number {
 		return this.alpha * (this.transitionState?.opacity ?? 1)
 	}
 
 	/** Currently visible path fraction. */
-	protected get transitionReveal() {
+	protected get transitionReveal(): number {
 		return this.transitionState?.reveal ?? 1
 	}
 
@@ -270,7 +270,7 @@ export abstract class PaintElement<E = {}> extends EventFirer<PaintElementEvents
 	/** Select the hit geometry without changing the drawing. */
 	private _hitTestMode: PaintHitTestMode = 'auto'
 
-	get hitTestMode() {
+	get hitTestMode(): PaintHitTestMode {
 		return this._hitTestMode
 	}
 
@@ -296,7 +296,7 @@ export abstract class PaintElement<E = {}> extends EventFirer<PaintElementEvents
 	}
 
 	/** A change to opacity affects painting only. */
-	get opacity() {
+	get opacity(): number {
 		trackGetOne(this, NotificationKey.Opacity)
 		return this.alpha
 	}
@@ -313,7 +313,7 @@ export abstract class PaintElement<E = {}> extends EventFirer<PaintElementEvents
 	private queuedInputs = PaintDirty.None
 
 	/** @internal Whether placement can reuse the measured extent and authored transform. */
-	get $matchesMeasurement() {
+	get $matchesMeasurement(): boolean {
 		let measured = this.measured
 
 		return (measured === this.bounds || !!measured && !!this.bounds && measured.equals(this.bounds))
@@ -445,7 +445,7 @@ export abstract class PaintElement<E = {}> extends EventFirer<PaintElementEvents
 	 * Returns `false` if a queued ancestor still has no cached measurements.
 	 * @internal
 	 */
-	$invalidateMeasurement(alreadyQueued = false, placed = false) {
+	$invalidateMeasurement(alreadyQueued = false, placed = false): boolean {
 		if (alreadyQueued && this.measured === undefined && !this.intrinsic && !this.query) {
 			return false
 		}
@@ -613,7 +613,7 @@ export abstract class PaintElement<E = {}> extends EventFirer<PaintElementEvents
 	}
 
 	/** @internal Only spatial effects can change an ancestor's target bounds. */
-	get $hasMotion() {
+	get $hasMotion(): boolean {
 		let state = this.transitionState
 		return !!(state?.transform || state?.x || state?.y)
 	}
@@ -628,7 +628,7 @@ export abstract class PaintElement<E = {}> extends EventFirer<PaintElementEvents
 	}
 
 	/** @internal Translate in parent space so local scaling cannot scale the layout offset. */
-	$placedTransform(target = false) {
+	$placedTransform(target = false): Matrix {
 		let shift = this._layout?.shift
 		let state = target ? undefined : this.transitionState
 		let matrix = state?.transform ? this.localTransform.multiply(state.transform) : this.localTransform
@@ -714,13 +714,13 @@ export abstract class PaintElement<E = {}> extends EventFirer<PaintElementEvents
 	}
 
 	/** Effective visibility after applying all ancestors. */
-	get worldVisible() {
+	get worldVisible(): boolean {
 		trackGetOne(this, NotificationKey.WorldVisible)
 		return this.shown
 	}
 
 	/** Opacity multiplied through the parent chain. */
-	get worldOpacity() {
+	get worldOpacity(): number {
 		trackGetOne(this, NotificationKey.WorldOpacity)
 		return this.combinedAlpha
 	}

@@ -125,7 +125,7 @@ export class PaintInteraction {
 	}
 
 	/** Only live targets on the originating scene may keep a contact. */
-	private valid(node: PaintElement) {
+	private valid(node: PaintElement): boolean {
 		return node.scene === this.view.scene && eligible(node)
 	}
 
@@ -296,7 +296,12 @@ export class PaintInteraction {
 	}
 
 	/** Compare logical targets even if a native descendant changed. */
-	private hover(id: number | string, input: MouseEvent, position: PaintEventPosition, target: PaintElement | null) {
+	private hover(
+		id: number | string,
+		input: MouseEvent,
+		position: PaintEventPosition,
+		target: PaintElement | null
+	): PaintElement[] | undefined {
 		let previous = this.samples.get(id)?.path ?? []
 		let path = ancestors(target)
 		if (target) {
@@ -332,7 +337,7 @@ export class PaintInteraction {
 	}
 
 	/** Current logical receiver, independent of other views. */
-	getCapture(id: number) {
+	getCapture(id: number): PaintElement | null {
 		return this.captures.get(id) ?? null
 	}
 

@@ -23,7 +23,7 @@ export function cutRichText(html: string, baseSize: number): TextRun[] {
 	return runs
 
 	/** The cleaner emits only paired elements and void breaks. */
-	function onTag(name: string, attributes: string, closing: boolean): void {
+	function onTag(name: string, attributes: string, closing: boolean) {
 		if (closing) {
 			style = stack.pop()!
 			return
@@ -49,7 +49,7 @@ export function cutRichText(html: string, baseSize: number): TextRun[] {
 	}
 
 	/** Keep adjacent equal spans together so they wrap as a single word. */
-	function append(text: string): void {
+	function append(text: string) {
 		if (previous && (previous === style || ObjectUtils.deepEqual(previous, style))) {
 			runs[runs.length - 1].text += text
 		}
@@ -95,7 +95,7 @@ function inheritStyle(parent: InlineStyle, name: string, attributes: string, bas
 }
 
 /** Map the editor's CSS subset onto measured font and paint properties. */
-function applyStyles(style: InlineStyle, css: Record<string, string>, baseSize: number): void {
+function applyStyles(style: InlineStyle, css: Record<string, string>, baseSize: number) {
 	if (css.color) {
 		style.color = css.color
 	}

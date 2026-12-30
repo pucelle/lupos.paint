@@ -27,7 +27,7 @@ export class Rect extends Shape<CurvePath> {
 	}
 
 	/** Intrinsic width. */
-	get width() {
+	get width(): number {
 		this.trackGeometry()
 		return this.rectWidth
 	}
@@ -40,7 +40,7 @@ export class Rect extends Shape<CurvePath> {
 	}
 
 	/** Intrinsic height. */
-	get height() {
+	get height(): number {
 		this.trackGeometry()
 		return this.rectHeight
 	}
@@ -53,24 +53,24 @@ export class Rect extends Shape<CurvePath> {
 	}
 
 	/** Both dimensions accept exact allocations without modifying authored geometry. */
-	override get layoutAxes() {
+	override get layoutAxes(): LayoutAxis {
 		return LayoutAxis.Both
 	}
 
 	/** Width used by the path and native renderers. */
-	get actualWidth() {
+	get actualWidth(): number {
 		trackGetOne(this, NotificationKey.LocalBox)
 		return this.allocatedWidth ?? (this.attached ? this.rectWidth : this.width)
 	}
 
 	/** Height used by the path and native renderers. */
-	get actualHeight() {
+	get actualHeight(): number {
 		trackGetOne(this, NotificationKey.LocalBox)
 		return this.allocatedHeight ?? (this.attached ? this.rectHeight : this.height)
 	}
 
 	/** Speculative measurement must leave the displayed path intact. */
-	protected override measureConstrained(limits: LayoutConstraints) {
+	protected override measureConstrained(limits: LayoutConstraints): Box {
 		return new Box(0, 0, limits.constrainWidth(this.width), limits.constrainHeight(this.height))
 	}
 
@@ -123,7 +123,7 @@ export class Rect extends Shape<CurvePath> {
 	}
 
 	/** Share radius normalization between the curve and native drawing backends. */
-	get cornerRadii() {
+	get cornerRadii(): {rx: number; ry: number} {
 		this.trackGeometry()
 		
 		let rx = NumberUtils.clamp(this.rx || this.ry, 0, this.actualWidth / 2)
@@ -133,7 +133,7 @@ export class Rect extends Shape<CurvePath> {
 	}
 
 	/** Round corners using at most half of either edge. */
-	protected override createPath() {
+	protected override createPath(): CurvePath {
 		let path = new CurvePath()
 		let {actualWidth: width, actualHeight: height} = this
 		let {rx, ry} = this.cornerRadii
@@ -161,7 +161,7 @@ export class Rect extends Shape<CurvePath> {
 	}
 
 	/** Natural bounds in local coordinates. */
-	protected override measure() {
+	protected override measure(): Box {
 		return new Box(0, 0, this.width, this.height)
 	}
 }

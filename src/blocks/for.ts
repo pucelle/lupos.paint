@@ -72,7 +72,7 @@ export class PaintForBlock<T> implements Part, Updatable {
 	 * Called before disconnection.
 	 * Stops tracking the loop and disconnects its rows as direct children.
 	 */
-	beforeDisconnectCallback(param: PartCallbackParameterMask | 0) {
+	beforeDisconnectCallback(param: PartCallbackParameterMask | 0): Promise<void> | void {
 		if (this.connected) {
 			this.connected = false
 			untrack(this)
@@ -145,7 +145,12 @@ export class PaintForBlock<T> implements Part, Updatable {
 	}
 
 	/** Only structural changes need an occurrence map and an edit record. */
-	private matchRows(edits: EditRecord[], keys: unknown[], created: PaintTemplateSlot[], removed: number[]) {
+	private matchRows(
+		edits: EditRecord[],
+		keys: unknown[],
+		created: PaintTemplateSlot[],
+		removed: number[]
+	): PaintTemplateSlot[] {
 		let rows: PaintTemplateSlot[] = []
 
 		for (let edit of edits) {

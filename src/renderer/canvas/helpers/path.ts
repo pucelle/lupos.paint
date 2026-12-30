@@ -3,7 +3,7 @@ import type {Circle, Ellipse, Line, Rect, ShapePath} from '../../../elements'
 
 
 /** Common primitives bypass curve allocation and serialization altogether. */
-export function primitivePath(shape: Rect | Circle | Ellipse | Line) {
+export function primitivePath(shape: Rect | Circle | Ellipse | Line): Path2D | null {
 	let path = new Path2D()
 	if (shape.isRect()) {
 		if (shape.actualWidth <= 0 || shape.actualHeight <= 0) {
@@ -47,7 +47,7 @@ export function primitivePath(shape: Rect | Circle | Ellipse | Line) {
 
 
 /** Map the geometry library's cached absolute commands to a native path without SVG parsing. */
-export function createCanvasPath(geometry: ShapePath) {
+export function createCanvasPath(geometry: ShapePath): Path2D {
 	let path = new Path2D()
 	if (!geometry) {
 		return path

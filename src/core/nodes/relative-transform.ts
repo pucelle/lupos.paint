@@ -11,7 +11,12 @@ const inverses = new WeakMap<Readonly<Matrix>, Matrix | null>()
 /** Return an independent matrix or transform the supplied local bounds directly. */
 export function relativeTransform(element: PaintElement, other: PaintElement, target?: boolean): Matrix | null
 export function relativeTransform(element: PaintElement, other: PaintElement, target: boolean, box: Readonly<Box>): Box | null
-export function relativeTransform(element: PaintElement, other: PaintElement, target = false, box?: Readonly<Box>) {
+export function relativeTransform(
+	element: PaintElement,
+	other: PaintElement,
+	target = false,
+	box?: Readonly<Box>
+): Box | Matrix | null {
 	if (other === element) {
 		return box ? box.clone() : Matrix.i()
 	}
@@ -69,13 +74,13 @@ export function relativeTransform(element: PaintElement, other: PaintElement, ta
 
 
 /** An identity linear part allows subtraction in scene coordinates. */
-export function isTranslation(matrix: Readonly<Matrix>) {
+export function isTranslation(matrix: Readonly<Matrix>): boolean {
 	return matrix.a === 1 && matrix.d === 1 && matrix.b === 0 && matrix.c === 0
 }
 
 
 /** Compose placement up to, but excluding, the detached root. */
-function detachedTransform(root: PaintElement, target: boolean) {
+function detachedTransform(root: PaintElement, target: boolean): {root: PaintElement; matrix: Matrix} {
 	let matrix = Matrix.i()
 
 	for (let parent = root.parent; parent; parent = root.parent) {

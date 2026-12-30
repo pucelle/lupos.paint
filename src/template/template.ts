@@ -2,7 +2,7 @@ import {deferRemoval} from '../transitions/removal'
 import {PartCallbackParameterMask, Template} from 'lupos'
 import type {PaintGroup} from '../core/nodes/group'
 import type {PaintNode} from '../core/nodes/node'
-import {physicalNodes} from './projection-range'
+import {PaintProjectionRange, physicalNodes} from './projection-range'
 import type {PaintTemplateMaker, PaintTemplateInitResult, PaintTemplatePart} from './template-maker'
 
 
@@ -21,7 +21,7 @@ export class PaintTemplate extends Template<PaintTemplateMaker> {
 	}
 
 	/** Clean up newly created parts on first-update failure. */
-	initialize(values: readonly unknown[]) {
+	initialize(values: readonly unknown[]): this {
 		try {
 			this.update(values)
 		}
@@ -43,17 +43,17 @@ export class PaintTemplate extends Template<PaintTemplateMaker> {
 	}
 
 	/** First physical node, including the current contents of a marker. */
-	getFirstNode() {
+	getFirstNode(): PaintNode | null {
 		let first = this.instance.roots[0]
 		if (first && !first.isComment()) {
 			return first
 		}
 
-		return this.getNodes()[0] ?? null
+		return PaintProjectionRange.$firstPhysicalNode(this.instance.roots)
 	}
 
 	/** The logical roots, including markers whose contents can change independently. */
-	get fixedRoots() {
+	get fixedRoots(): readonly PaintNode[] {
 		return this.instance.roots
 	}
 
@@ -65,7 +65,7 @@ export class PaintTemplate extends Template<PaintTemplateMaker> {
 	}
 
 	/** Expands markers when placing or removing the template. */
-	private getNodes() {
+	private getNodes(): readonly PaintNode[] {
 		return physicalNodes(this.instance.roots)
 	}
 
@@ -92,7 +92,7 @@ export class PaintTemplate extends Template<PaintTemplateMaker> {
 	}
 
 	/** Keeps the roots attached during a leave while the owner reconciles the range. */
-	override leave() {
+	override leave(): Promise<void> | void {
 		let pending = super.leave()
 		if (pending) {
 			deferRemoval(this.getNodes(), pending)

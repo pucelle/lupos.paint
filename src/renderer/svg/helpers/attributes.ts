@@ -2,7 +2,10 @@ import type {Matrix} from 'ff-kit'
 
 
 /** Use the target document so detached SVGs and iframes work without a global DOM. */
-export function createSVG<K extends keyof SVGElementTagNameMap>(parent: Element, name: K) {
+export function createSVG<K extends keyof SVGElementTagNameMap>(
+	parent: Element,
+	name: K
+): SVGElementTagNameMap[K] {
 	return parent.ownerDocument.createElementNS('http://www.w3.org/2000/svg', name)
 }
 

@@ -38,6 +38,11 @@ export enum LayoutAxis {
 /** Independent size limits for one measurement. Equal limits request an exact dimension. */
 export class LayoutConstraints implements IntrinsicSizes {
 
+	/** Null leaves the corresponding axis unconstrained. */
+	static exact(width: number | null, height: number | null): LayoutConstraints {
+		return new LayoutConstraints(width ?? 0, width ?? Infinity, height ?? 0, height ?? Infinity)
+	}
+
 	/** Smallest allowed width. */
 	readonly minWidth: number
 
@@ -57,33 +62,28 @@ export class LayoutConstraints implements IntrinsicSizes {
 		this.maxHeight = Math.max(this.minHeight, maxHeight)
 	}
 
-	/** Null leaves the corresponding axis unconstrained. */
-	static exact(width: number | null, height: number | null) {
-		return new LayoutConstraints(width ?? 0, width ?? Infinity, height ?? 0, height ?? Infinity)
-	}
-
 	/** Whether width is known before measuring content. */
-	get hasDefiniteWidth() {
+	get hasDefiniteWidth(): boolean {
 		return this.minWidth === this.maxWidth
 	}
 
 	/** Whether height is known before measuring content. */
-	get hasDefiniteHeight() {
+	get hasDefiniteHeight(): boolean {
 		return this.minHeight === this.maxHeight
 	}
 
 	/** Resolve the horizontal limits. */
-	constrainWidth(width: number) {
+	constrainWidth(width: number): number {
 		return NumberUtils.clamp(width, this.minWidth, this.maxWidth)
 	}
 
 	/** Resolve the vertical limits. */
-	constrainHeight(height: number) {
+	constrainHeight(height: number): number {
 		return NumberUtils.clamp(height, this.minHeight, this.maxHeight)
 	}
 
 	/** Compare actual limits independently of object identity. */
-	equals(other: IntrinsicSizes) {
+	equals(other: IntrinsicSizes): boolean {
 		return this.minWidth === other.minWidth && this.maxWidth === other.maxWidth
 			&& this.minHeight === other.minHeight && this.maxHeight === other.maxHeight
 	}

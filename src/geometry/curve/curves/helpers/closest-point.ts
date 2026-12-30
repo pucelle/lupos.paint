@@ -3,7 +3,7 @@ import type {Curve} from '../curve'
 
 
 /** Compare candidates without allocating a displacement vector or computing a square root. */
-export function distanceSquared(a: Readonly<Point>, b: Readonly<Point>) {
+export function distanceSquared(a: Readonly<Point>, b: Readonly<Point>): number {
 	let dx = a.x - b.x
 	let dy = a.y - b.y
 	return dx * dx + dy * dy
@@ -16,7 +16,12 @@ export function distanceSquared(a: Readonly<Point>, b: Readonly<Point>) {
  * Drop the common positive derivative factor. Keep the coefficients in Bernstein form
  * so sign changes bound the number of roots even for loops and nearly straight paths.
  */
-export function closestBezierPoint(curve: Curve, point: Point, first: Readonly<Point>, second?: Readonly<Point>) {
+export function closestBezierPoint(
+	curve: Curve,
+	point: Point,
+	first: Readonly<Point>,
+	second?: Readonly<Point>
+): Readonly<Point> {
 	let start = curve.startPoint
 	let end = curve.endPoint
 	if (start.x === point.x && start.y === point.y) {
@@ -52,7 +57,7 @@ export function closestBezierPoint(curve: Curve, point: Point, first: Readonly<P
 
 
 /** Dot a query-relative control point with a control polygon edge. */
-function dot(control: Readonly<Point>, point: Point, from: Readonly<Point>, to: Readonly<Point>) {
+function dot(control: Readonly<Point>, point: Point, from: Readonly<Point>, to: Readonly<Point>): number {
 	return (control.x - point.x) * (to.x - from.x) + (control.y - point.y) * (to.y - from.y)
 }
 
@@ -115,7 +120,7 @@ function search(
 
 
 /** Safeguarded Newton iteration on the isolated root in local parameter space. */
-function refine(values: number[]) {
+function refine(values: number[]): number {
 	let degree = values.length - 1
 	let low = 0
 	let high = 1

@@ -76,7 +76,7 @@ export class StrokeTester {
 	}
 
 	/** Delegate sampled curves and ambiguous zero-length dash caps to the renderer. */
-	supports(style: StrokeHitOptions) {
+	supports(style: StrokeHitOptions): boolean {
 		let pattern = style.strokeDashArray
 		if (!pattern?.length) {
 			return this.analytic
@@ -92,7 +92,7 @@ export class StrokeTester {
 	}
 
 	/** Test the painted centerline with the requested cap and join geometry. */
-	contains(point: Point, width: number, style?: StrokeHitOptions) {
+	contains(point: Point, width: number, style?: StrokeHitOptions): boolean {
 		let radius = width / 2
 		let cap: StrokeHitOptions['strokeLineCap'] = style ? style.strokeLineCap ?? 'butt' : 'round'
 		let join: StrokeHitOptions['strokeLineJoin'] = style ? style.strokeLineJoin ?? 'miter' : 'round'
@@ -127,7 +127,7 @@ export class StrokeTester {
 		cap: StrokeHitOptions['strokeLineCap'],
 		join: StrokeHitOptions['strokeLineJoin'],
 		limit: number
-	) {
+	): boolean {
 		let curves = this.curves
 		let closed = this.path.closed
 		if (!curves.length) {
@@ -179,7 +179,7 @@ export class StrokeTester {
 	}
 
 	/** Rebuild when a pattern or offset changes, including in-place array edits. */
-	private getRuns(pattern: readonly number[], offset: number) {
+	private getRuns(pattern: readonly number[], offset: number): CurvePath[] {
 		let cache = this.dashes
 		if (!cache || cache.offset !== offset || cache.pattern.length !== pattern.length
 			|| pattern.some((value, i) => value !== cache!.pattern[i])) {
@@ -197,7 +197,7 @@ export class StrokeTester {
 
 
 /** Split at dash boundaries only. Internal vertices retain their joins. */
-function splitDashes(path: CurvePath, pattern: number[], offset: number) {
+function splitDashes(path: CurvePath, pattern: number[], offset: number): CurvePath[] {
 	let runs: CurvePath[] = []
 	let length = path.getLength()
 	let position = 0
@@ -230,7 +230,7 @@ function splitDashes(path: CurvePath, pattern: number[], offset: number) {
 
 
 /** A repeated Bezier control point can make the endpoint derivative vanish. */
-function direction(curve: Curve, end: 0 | 1) {
+function direction(curve: Curve, end: 0 | 1): Vector {
 	let tangent = curve.tangentAt(end)
 	if (!tangent.x && !tangent.y) {
 		let start = curve.startPoint
@@ -250,7 +250,7 @@ function direction(curve: Curve, end: 0 | 1) {
 
 
 /** Test the outward half-plane beyond the endpoint's normal. */
-function pastEnd(curve: Curve, end: 0 | 1, point: Point) {
+function pastEnd(curve: Curve, end: 0 | 1, point: Point): boolean {
 	let vertex = end ? curve.endPoint : curve.startPoint
 	let tangent = direction(curve, end)
 	let projection = (point.x - vertex.x) * tangent.x + (point.y - vertex.y) * tangent.y
@@ -259,7 +259,7 @@ function pastEnd(curve: Curve, end: 0 | 1, point: Point) {
 
 
 /** A square cap extends one radius past its endpoint along the tangent. */
-function squareCap(curve: Curve, end: 0 | 1, point: Point, radius: number) {
+function squareCap(curve: Curve, end: 0 | 1, point: Point, radius: number): boolean {
 	let vertex = end ? curve.endPoint : curve.startPoint
 	let x = point.x - vertex.x
 	let y = point.y - vertex.y
@@ -281,7 +281,7 @@ function inJoin(
 	radius: number,
 	join: StrokeHitOptions['strokeLineJoin'],
 	limit: number
-) {
+): boolean {
 	let x = point.x - after.startPoint.x
 	let y = point.y - after.startPoint.y
 	let a = direction(before, 1)

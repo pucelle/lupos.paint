@@ -13,7 +13,7 @@ const MIN_BULK_FRACTION = 1 / 64
 
 
 /** Skip edit record allocation for ordinary property updates. */
-export function sameItems(previous: readonly unknown[], next: readonly unknown[]) {
+export function sameItems(previous: readonly unknown[], next: readonly unknown[]): boolean {
 	return previous === next || previous.length === next.length && next.every((node, i) => node === previous[i])
 }
 
@@ -57,7 +57,7 @@ export function reorderRows(
 	nodes: PaintNode[],
 	before: PaintNode,
 	edits: readonly EditRecord[]
-) {
+): boolean {
 	if (edits.length !== previous.length || edits.length !== nodes.length) {
 		return false
 	}

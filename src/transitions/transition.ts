@@ -51,7 +51,7 @@ export class Transition<E extends PaintElement = PaintElement> {
 	/** Capture options at the call site and resolve geometry at playback time. */
 	static define<T extends PaintElement, O extends PerFrameTransitionOptions = PerFrameTransitionOptions>(
 		getter: TransitionPropertiesGetter<T, O, TransitionProperties>
-	) {
+	): (options?: O) => TransitionResult<T, O> {
 		return SharedResult.define(getter)
 	}
 
@@ -73,22 +73,22 @@ export class Transition<E extends PaintElement = PaintElement> {
 	}
 
 	/** Includes delay and layout preparation. */
-	get running() {
+	get running(): boolean {
 		return !!this.run
 	}
 
 	/** Animate towards the current authored appearance. */
-	enter(result: TransitionInput<E>) {
+	enter(result: TransitionInput<E>): Promise<boolean> {
 		return this.play('enter', result)
 	}
 
 	/** Animate out without removing the target. */
-	leave(result: TransitionInput<E>) {
+	leave(result: TransitionInput<E>): Promise<boolean> {
 		return this.play('leave', result)
 	}
 
 	/** Replace a phase without exposing the unanimated element between frames. */
-	private play(phase: Run['phase'], result: TransitionInput<E>) {
+	private play(phase: Run['phase'], result: TransitionInput<E>): Promise<boolean> {
 		let clock = this.el.scene?.transitions
 		if (!clock?.enabled || this.el.$detaching || this.el.scene?.disposed) {
 			this.cancel()
@@ -337,7 +337,7 @@ export class Transition<E extends PaintElement = PaintElement> {
 	}
 
 	/** Resolve false on interruption. */
-	untilEnd() {
+	untilEnd(): Promise<boolean> {
 		return this.run?.completion.promise ?? Promise.resolve(true)
 	}
 }

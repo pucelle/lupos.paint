@@ -27,7 +27,11 @@ export function arcExtremeTs(curve: ArcCurve | EllipseCurve, angle: number, peri
 
 
 /** Project onto a circular sweep, preserving exact endpoint objects for stroke caps. */
-export function closestCircularPoint(curve: ArcCurve | EllipseCurve, point: Point, rotation = 0) {
+export function closestCircularPoint(
+	curve: ArcCurve | EllipseCurve,
+	point: Point,
+	rotation = 0
+): Readonly<Point> {
 	let {startAngle, endAngle, center} = curve
 	let angle = Math.atan2(point.y - center.y, point.x - center.x) - rotation
 	let min = Math.min(startAngle, endAngle)
@@ -73,7 +77,12 @@ export function arcToCubics(curve: ArcCurve | EllipseCurve): CubicBezierCurve[] 
 }
 
 /** Recover orthogonal axes after transforming an ellipse, including shear. */
-export function transformEllipseAxes(matrix: Matrix, rx: number, ry: number, rotation: number) {
+export function transformEllipseAxes(
+	matrix: Matrix,
+	rx: number,
+	ry: number,
+	rotation: number
+): {radius: Vector; angle: number} {
 	let basis = Matrix.i().scaleSelf(rx, ry).rotateSelf(rotation).preMultiplySelf(matrix)
 	let {a, b, c, d} = basis
 

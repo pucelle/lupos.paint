@@ -1,6 +1,6 @@
 import {trackGetOne, runUntracked} from 'lupos'
 import {PaintElementFlags, PaintElementType} from '../../core/paint-types'
-import {ObjectUtils} from 'ff-kit'
+import {type Box, ObjectUtils} from 'ff-kit'
 import {PaintDirty, PaintGraphic} from '../../core'
 import type {CurvePath, CurvePathGroup} from '../../geometry'
 import type {LinearGradient} from '../linear-gradient'
@@ -36,7 +36,7 @@ export abstract class Shape<P extends ShapePath = ShapePath> extends PaintGraphi
 	}
 
 	/** Interior paint. */
-	get fill() {
+	get fill(): PaintSource {
 		return this.interior
 	}
 
@@ -49,7 +49,7 @@ export abstract class Shape<P extends ShapePath = ShapePath> extends PaintGraphi
 	}
 
 	/** Stroke paint. */
-	get stroke() {
+	get stroke(): PaintSource {
 		return this.outline
 	}
 
@@ -176,7 +176,7 @@ export abstract class Shape<P extends ShapePath = ShapePath> extends PaintGraphi
 	/** Snapshot the pattern so changes cannot bypass invalidation. */
 	private dashes: readonly number[] = []
 
-	get strokeDashArray() {
+	get strokeDashArray(): readonly number[] {
 		return this.dashes
 	}
 
@@ -243,7 +243,7 @@ export abstract class Shape<P extends ShapePath = ShapePath> extends PaintGraphi
 	protected abstract createPath(): P
 
 	/** Basic centered stroke extent, independent of layout. */
-	override get paintedBox() {
+	override get paintedBox(): Readonly<Box> | null {
 		let box = this.localBox
 		
 		return box && this.stroke !== null

@@ -36,7 +36,7 @@ class PlacedBounds {
 	}
 
 	/** Cached boxes are already in parent space and must remain immutable. */
-	private extend(box: Box | null, source: Readonly<Box>, child: PaintElement | undefined, target: boolean) {
+	private extend(box: Box | null, source: Readonly<Box>, child: PaintElement | undefined, target: boolean): Box {
 		if (child) {
 			return (box ?? Box.empty()).unionTransformedBoxSelf(source, child.$boundsTransform(target))
 		}
@@ -252,7 +252,7 @@ export class PaintGroup<E = {}> extends PaintElement<E> {
 	}
 
 	/** @internal Sparse sibling keys allow binary lookup without caching array indices. */
-	$childIndex(child: PaintNode) {
+	$childIndex(child: PaintNode): number {
 		let last = this.nodes.length - 1
 		
 		if (this.nodes[0] === child) {
@@ -266,7 +266,7 @@ export class PaintGroup<E = {}> extends PaintElement<E> {
 	}
 
 	/** Moving across markers alone leaves the visual order unchanged. */
-	private crossesElement(from: number, to: number) {
+	private crossesElement(from: number, to: number): boolean {
 		if (Math.abs(from - to) > this.markerCount) {
 			return true
 		}
@@ -383,7 +383,7 @@ export class PaintGroup<E = {}> extends PaintElement<E> {
 	}
 
 	/** Group and custom layout extents include authored translations by default. */
-	protected get measuresTranslations() {
+	protected get measuresTranslations(): boolean {
 		return true
 	}
 
@@ -429,7 +429,7 @@ export class PaintGroup<E = {}> extends PaintElement<E> {
 	private targetBounds: Box | null = null
 
 	/** @internal Read the last settled child union outside dependency tracking. */
-	override get $targetLocalBox() {
+	override get $targetLocalBox(): Box | null {
 		return this.targetBounds
 	}
 
@@ -525,13 +525,13 @@ export class PaintGroup<E = {}> extends PaintElement<E> {
 
 
 /** Even identity transforms must normalize negative dimensions. */
-function canShareBounds(child: PaintElement, box: Readonly<Box>) {
+function canShareBounds(child: PaintElement, box: Readonly<Box>): boolean {
 	return box.width >= 0 && box.height >= 0 && child.$authoredTransform.isI()
 }
 
 
 /** Inspect only the dirty placement block. A single offset requires both unions to be checked. */
-function matchesMeasurement(children: readonly PaintElement[], start: number, end: number) {
+function matchesMeasurement(children: readonly PaintElement[], start: number, end: number): boolean {
 	for (let i = start; i < end; i++) {
 		if (!children[i].$matchesMeasurement) {
 			return false
@@ -545,7 +545,12 @@ function matchesMeasurement(children: readonly PaintElement[], start: number, en
  * Returns the current and settled bounds of a range.
  * Only the current bounds include temporary transforms.
  */
-function placeRange(children: readonly PaintElement[], start: number, end: number, bounds: PlacedBounds) {
+function placeRange(
+	children: readonly PaintElement[],
+	start: number,
+	end: number,
+	bounds: PlacedBounds
+): PlacedBounds {
 	for (let i = start; i < end; i++) {
 		let child = children[i]
 		bounds.add(child.$localBox, child.$targetLocalBox, child)
@@ -555,7 +560,7 @@ function placeRange(children: readonly PaintElement[], start: number, end: numbe
 
 
 /** Returns the natural bounds of a range before placement, allocation, and transitions. */
-function measureRange(children: readonly PaintElement[], start: number, end: number) {
+function measureRange(children: readonly PaintElement[], start: number, end: number): Box | null {
 	let box: Box | null = null
 
 	for (let i = start; i < end; i++) {

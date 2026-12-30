@@ -68,7 +68,7 @@ export class Image extends PaintGraphic<ImageEvents> {
 	}
 
 	/** Replace the source, retaining explicit dimensions during decoding. */
-	get src() {
+	get src(): string {
 		return this.url
 	}
 
@@ -138,27 +138,27 @@ export class Image extends PaintGraphic<ImageEvents> {
 	}
 
 	/** Data shared by the current drawing targets. */
-	get source() {
+	get source(): HTMLImageElement | null {
 		return this.decoded
 	}
 
 	/** True only after the current source has decoded. */
-	get loaded() {
+	get loaded(): boolean {
 		return this.decoded !== null
 	}
 
 	/** Decode failure, if any. */
-	get error() {
+	get error(): unknown {
 		return this.failure
 	}
 
 	/** Width before fitting. */
-	get naturalWidth() {
+	get naturalWidth(): number {
 		return this.decoded?.naturalWidth ?? 0
 	}
 
 	/** Height before fitting. */
-	get naturalHeight() {
+	get naturalHeight(): number {
 		return this.decoded?.naturalHeight ?? 0
 	}
 
@@ -238,17 +238,17 @@ export class Image extends PaintGraphic<ImageEvents> {
 	}
 
 	/** Both dimensions may be assigned independently of the decoded image. */
-	override get layoutAxes() {
+	override get layoutAxes(): LayoutAxis {
 		return LayoutAxis.Both
 	}
 
 	/** Images can shrink below their preferred dimensions. */
-	protected override measureIntrinsic() {
+	protected override measureIntrinsic(): {minWidth: number; minHeight: number; maxWidth: number; maxHeight: number} {
 		return {...super.measureIntrinsic(), minWidth: 0, minHeight: 0}
 	}
 
 	/** A single definite axis may determine the other automatic dimension. */
-	protected override measureConstrained(limits: LayoutConstraints) {
+	protected override measureConstrained(limits: LayoutConstraints): Box {
 		let natural = this.measuredBox!
 		let width = limits.constrainWidth(natural.width)
 		let height = limits.constrainHeight(natural.height)
@@ -268,7 +268,7 @@ export class Image extends PaintGraphic<ImageEvents> {
 	}
 
 	/** Preserve the natural aspect ratio when only one dimension is supplied. */
-	protected override measure() {
+	protected override measure(): Box {
 		let ratio = this.naturalWidth / this.naturalHeight
 		let width = this.width ?? (this.height !== null && ratio ? this.height * ratio : this.naturalWidth)
 		let height = this.height ?? (this.width !== null && ratio ? this.width / ratio : this.naturalHeight)
@@ -276,7 +276,7 @@ export class Image extends PaintGraphic<ImageEvents> {
 	}
 
 	/** Source crop and destination coordinates for the renderer's drawImage operation. */
-	get placement() {
+	get placement(): {source: Box; destination: Box} | null {
 		let box = this.localBox
 		if (!box || !this.loaded || !box.width || !box.height || !this.naturalWidth || !this.naturalHeight) {
 			return null
@@ -301,6 +301,6 @@ export class Image extends PaintGraphic<ImageEvents> {
 
 
 /** Center an image or crop rectangle within its available area. */
-function centered(width: number, height: number, outerWidth: number, outerHeight: number) {
+function centered(width: number, height: number, outerWidth: number, outerHeight: number): Box {
 	return new Box((outerWidth - width) / 2, (outerHeight - height) / 2, width, height)
 }

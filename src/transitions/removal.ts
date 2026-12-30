@@ -14,7 +14,7 @@ const LEAVING = new WeakMap<PaintNode, Promise<void>>()
 
 
 /** Whether an effect is still running on the element, excluding retained leave frames. */
-export function hasRunningTransition(element: PaintElement) {
+export function hasRunningTransition(element: PaintElement): boolean {
 	let transitions = TRANSITIONS.get(element)
 	if (transitions) {
 		for (let transition of transitions) {
@@ -40,13 +40,13 @@ export function cancelTransitions(element: PaintElement) {
 
 
 /** Exclude leaving siblings from subsequent reconciliation while they still occupy their layout positions. */
-export function isLeaving(node: PaintNode) {
+export function isLeaving(node: PaintNode): boolean {
 	return LEAVING.has(node)
 }
 
 
 /** Invalidates a pending removal when the node is reinserted or detached. */
-export function forgetPaintRemoval(node: PaintNode) {
+export function forgetPaintRemoval(node: PaintNode): boolean {
 	return LEAVING.delete(node)
 }
 
