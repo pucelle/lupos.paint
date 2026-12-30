@@ -39,10 +39,51 @@ class Bar extends PaintComponent {
 
 
 describe('PaintComponent compiled by luc', () => {
+	test.each(['hook', 'event'])('stops the first update when the %s removes its host', async source => {
+		let calls: string[] = []
+		let interrupt = true
+
+		/** Records the update stages that run before and after reconnection. */
+		class View extends PaintComponent {
+			protected override onUpdated() {
+				calls.push('hook')
+				if (interrupt && source === 'hook') {
+					this.remove()
+				}
+			}
+
+			protected override onReady() {
+				calls.push('ready')
+			}
+		}
+
+		let scene = new PaintScene()
+		let view = new View()
+		view.on('updated', () => {
+			calls.push('event')
+			if (interrupt && source === 'event') {
+				view.remove()
+			}
+		})
+
+		scene.mount(view)
+		await scene.untilRendered()
+		expect(calls).toEqual(source === 'hook' ? ['hook'] : ['hook', 'event'])
+
+		calls.length = 0
+		interrupt = false
+		scene.mount(view)
+		await scene.untilRendered()
+		expect(calls).toEqual(['hook', 'event', 'ready'])
+		scene.dispose()
+	})
+
 	test('reset feedback counts at completion without registering one callback per component', async () => {
 		let scene = new PaintScene()
 		let bars = Array.from({length: 100}, () => new Bar())
-		scene.root.append(...bars)
+		for (let bar of bars) {
+			scene.mount(bar)
+		}
 		await scene.untilRendered()
 
 		let complete = vi.spyOn(UpdateQueue, 'whenComplete')
@@ -400,6 +441,9 @@ describe('PaintComponent compiled by luc', () => {
 		let child = host.child
 		scene.mount(host)
 		await scene.untilRendered()
+		expect(child.connected).toBe(false)
+		scene.connectComponent(child)
+		await scene.untilRendered()
 		expect(child.localBox?.width).toBe(11)
 		expect(child.updated).toHaveBeenCalledTimes(1)
 
@@ -441,6 +485,13 @@ describe('PaintComponent compiled by luc', () => {
 		scene.mount(b)
 		a.appendChild(child)
 		await scene.untilRendered()
+		expect(child.attached).toBe(true)
+		expect(child.connected).toBe(false)
+		expect(lifecycle).toEqual([])
+
+		scene.connectComponent(child)
+		scene.connectComponent(child)
+		await scene.untilRendered()
 
 		b.appendChild(child)
 		await scene.untilRendered()
@@ -459,11 +510,32 @@ describe('PaintComponent compiled by luc', () => {
 		expect(notify).not.toHaveBeenCalled()
 
 		scene.mount(b)
+		expect(child.connected).toBe(false)
+		scene.connectComponent(child)
 		await scene.untilRendered()
 		expect(child.localBox?.width).toBe(30)
 		expect(lifecycle).toEqual(['created', 'connected', 'disconnect', 'connected'])
 		scene.dispose()
 		expect(disconnected).toHaveBeenCalledTimes(2)
+	})
+
+	test('returns the slot leave and ignores its completion after a reconnect', async () => {
+		let scene = new PaintScene()
+		let child = new Bar()
+		scene.mount(child)
+		await scene.untilRendered()
+		let leave = Promise.withResolvers<void>()
+		vi.spyOn(child.slot, 'beforeDisconnectCallback').mockReturnValueOnce(leave.promise)
+		let pending = child.beforeDisconnectCallback(0)
+		expect(pending).toBe(leave.promise)
+		expect(child.disconnecting).toBe(true)
+
+		child.afterConnectCallback(0)
+		leave.resolve()
+		await pending
+		expect(child.connected).toBe(true)
+		expect(child.disconnecting).toBe(false)
+		scene.dispose()
 	})
 
 	test('disconnect listeners may release their own node without a second removal', async () => {
@@ -519,6 +591,8 @@ describe('PaintComponent compiled by luc', () => {
 		let renderer = new MemoryRenderer()
 		let scene = new PaintScene(renderer)
 		let list = new List()
+		scene.mount(a)
+		scene.mount(b)
 		scene.mount(list)
 		await scene.untilRendered()
 		list.mode = 1
@@ -546,6 +620,11 @@ describe('PaintComponent compiled by luc', () => {
 		let right = new PaintGroup()
 		left.appendChild(a)
 		right.appendChild(b)
+
+		scene.mount(left)
+		scene.mount(right)
+		scene.connectComponent(a)
+		scene.connectComponent(b)
 
 		/** Swap the pending components by moving their ancestors. */
 		class List extends PaintComponent {

@@ -5,27 +5,27 @@ import {PaintComment, PaintGroup, PaintNode, PaintScene, Rect} from '../../out/i
 import {childBlockIndex, ChildBlocks, unionBlocks} from '../../out/core/nodes/child-blocks.js'
 
 
-test('only the affected range and its ancestors are rebuilt across multiple levels', () => {
+test('wide lists refresh a partial final block once and reuse the other bounds', () => {
 	let count = 262145
 	let blocks = new ChildBlocks<Box | null>(count)
 	let measure = vi.fn((start: number, end: number) => new Box(start, 0, end - start, 1))
-	let merge = vi.fn(unionBlocks)
-	let box = unionBlocks(blocks.update(measure, merge))
-	expect(box?.right).toBe(count)
-	expect(blocks.values).toHaveLength(8193)
-	let first = blocks.values[0]
+	let ranges = blocks.update(measure)
+	expect(ranges).toHaveLength(8193)
+	expect(unionBlocks(ranges)?.right).toBe(count)
+	let first = ranges[0]
+
+	blocks.invalidate(8192)
+	blocks.invalidate(8192)
+	let clear = vi.fn(() => null)
+	let updated = blocks.update(clear)
+	expect(clear.mock.calls).toEqual([[count - 1, count]])
+	expect(updated).toBe(ranges)
+	expect(updated[0]).toBe(first)
+	expect(unionBlocks(updated)?.right).toBe(count - 1)
+
 	measure.mockClear()
-	merge.mockClear()
-	blocks.invalidate(8192)
-	blocks.invalidate(8192)
-	let top = blocks.update(() => null, merge)
-	expect(unionBlocks(top)?.right).toBe(count - 1)
-	expect(top).toHaveLength(9)
-	expect(merge).toHaveBeenCalledTimes(2)
-	expect(blocks.values[0]).toBe(first)
-	blocks.update(measure, merge)
+	blocks.update(measure)
 	expect(measure).not.toHaveBeenCalled()
-	expect(merge).toHaveBeenCalledTimes(2)
 })
 
 
@@ -35,38 +35,38 @@ test('scattered writes preserve clean blocks while dense writes rebuild in order
 	group.append(...nodes)
 	let blocks = new ChildBlocks<Box | null>(nodes.length)
 	let measure = vi.fn((start: number, end: number) => new Box(start, 0, end - start, 1))
-	blocks.update(measure, unionBlocks)
+	blocks.update(measure)
 	measure.mockClear()
 
 	for (let i = 0; i < 224; i += 32) {
 		blocks.invalidateChild(nodes, nodes[i])
 	}
-	blocks.update(measure, unionBlocks)
+	blocks.update(measure)
 	expect(measure).toHaveBeenCalledTimes(7)
 	measure.mockClear()
 
 	for (let i = 0; i < 224; i++) {
 		blocks.invalidateChild(nodes, nodes[i])
 	}
-	blocks.update(measure, unionBlocks)
+	blocks.update(measure)
 	expect(measure.mock.calls.map(args => args[0])).toEqual([0, 32, 64, 96, 128, 160, 192, 224])
 	measure.mockClear()
 	expect(blocks.getCached(32)?.x).toBe(32)
 	blocks.invalidateRange(64, 63)
 	expect(blocks.getCached(32)).toBeUndefined()
-	blocks.update(measure, unionBlocks)
+	blocks.update(measure)
 	expect(measure.mock.calls).toEqual([[32, 64], [64, 96]])
 	blocks.invalidateRange(0, 255)
 	expect(blocks.getCached(32)).toBeUndefined()
 })
 
 
-test('reuse a leaf hint across ranges and validate it after a move or resize', () => {
+test('reuse a block hint across ranges and validate it after a move or resize', () => {
 	let group = new PaintGroup()
 	let nodes = Array.from({length: 257}, () => new Rect())
 	group.append(...nodes)
 	let blocks = new ChildBlocks<number>(nodes.length)
-	blocks.update(start => start, () => 0)
+	blocks.update(start => start)
 	let hint = blocks.invalidateChild(group.children, nodes[255])
 	expect(hint).toBe(7)
 	expect(blocks.invalidateChild(group.children, nodes[240], hint)).toBe(7)
@@ -90,7 +90,7 @@ test('wide groups match direct unions through sparse edits, dense changes and re
 	right.append(...Array.from({length: 260}, () => new Rect(1, 1)))
 	scene.root.append(left, right)
 
-	/** Use fresh child corners independently of the block hierarchy. */
+	/** Checks the cached bounds against a direct union of the child boxes. */
 	async function verify() {
 		await scene.untilRendered()
 		for (let group of [left, right]) {

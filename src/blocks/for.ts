@@ -1,5 +1,4 @@
 import {reportUpdateError} from '../core/scene-updater'
-import {pendingRemoval} from '../transitions/removal'
 import {DIRECT_PART_CHANGE, EditRecord, ForBlock, ForBlockKey, ForBlockRenderFn, getIncrementalId, IN_DEV, Part, PartCallbackParameterMask, PartPositionType, untrack, Updatable, UpdateQueue} from 'lupos'
 import {PaintComment} from '../core/nodes/comment'
 import {PaintProjectionRange} from '../template/projection-range'
@@ -46,13 +45,6 @@ export class PaintForBlock<T> implements Part, Updatable {
 		this.loop.updateData(data)
 	}
 
-	/** Accept older compiled paint loops. */
-	setData(data: Iterable<T>, render: ForBlockRenderFn<T, PaintRenderResult>, key?: ForBlockKey<T>) {
-		this.updateRenderFn(render)
-		this.updateKey(key)
-		this.updateData(data)
-	}
-
 	/** Called after connection. Restores the loop's retained rows. */
 	afterConnectCallback(param: PartCallbackParameterMask | 0) {
 		if (this.connected) {
@@ -62,7 +54,16 @@ export class PaintForBlock<T> implements Part, Updatable {
 		this.connected = true
 		this.willUpdate()
 
-		for (let row of this.rows) {
+		this.connectRows(this.rows, param)
+	}
+
+	/** Stops connecting rows if a child disconnects the enclosing loop. */
+	private connectRows(rows: PaintTemplateSlot[], param: PartCallbackParameterMask | 0) {
+		for (let row of rows) {
+			if (!this.connected) {
+				break
+			}
+
 			row.afterConnectCallback(param)
 		}
 	}
@@ -122,28 +123,18 @@ export class PaintForBlock<T> implements Part, Updatable {
 		// Finish updating all rows before starting any leaves in case a row update throws.
 		this.updateRows(rows, results)
 
-		for (let index of removed) {
-			this.rows[index].leave()
-		}
-
-		// Mark leaving roots before replacing the range
-		// so they stay attached during their transitions.
-		this.range.$replaceRows(rows, edits)
-
-		if (this.connected) {
-			for (let row of created) {
-				row.afterConnectCallback(DIRECT_PART_CHANGE)
-			}
-		}
-
-		// The removed indices refer to keys from the previous update.
+		// Start leaves before range reconciliation so the departing roots stay attached.
 		for (let index of removed) {
 			let row = this.rows[index]
-			this.loop.releaseRow(index, row, pendingRemoval(row.range.walkNodes()), disposeRow)
+			this.loop.releaseRow(index, row, row.leave(), disposeRow)
 		}
 
-		this.loop.commit(keys)
+		this.range.$replaceRows(rows, edits)
+
+		// A connection callback can immediately disconnect the entire new list.
 		this.rows = rows
+		this.loop.commit(keys)
+		this.connectRows(created, DIRECT_PART_CHANGE)
 	}
 
 	/** Updates row content, which can replace the root nodes even when the key stays the same. */
@@ -187,7 +178,7 @@ export class PaintForBlock<T> implements Part, Updatable {
 }
 
 
-/** Disposes a row after all its roots finish leaving. */
+/** Disposes a row after its child parts disconnect. */
 function disposeRow(row: PaintTemplateSlot) {
 	row.dispose()
 }

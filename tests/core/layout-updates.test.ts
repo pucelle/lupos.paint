@@ -240,6 +240,58 @@ test('dense translations queue their parent once and reopen after a synchronous 
 
 
 describe('Incremental layout', () => {
+	for (let Type of [PaintGroup, Row, Stack]) {
+		test(Type.name + ' refreshes all ancestor measurements after a synchronous read', async () => {
+			let scene = new PaintScene()
+			let outer = new PaintGroup()
+			let group = new Type()
+			let rect = new Rect(10, 5)
+			group.append(rect)
+			outer.append(group)
+			scene.mount(outer)
+			await scene.untilRendered()
+
+			rect.width = 20
+			expect(scene.root.measuredBox?.width).toBe(20)
+			rect.width = 30
+			expect(scene.root.measuredBox?.width).toBe(30)
+
+			rect.width = 40
+			expect(scene.root.measureFor({})?.width).toBe(40)
+			rect.width = 50
+			expect(scene.root.measureFor({})?.width).toBe(50)
+
+			expect(scene.root.intrinsicSizes.maxWidth).toBe(50)
+			rect.width = 60
+			expect(scene.root.intrinsicSizes.maxWidth).toBe(60)
+			await scene.untilRendered()
+			expect(scene.root.localBox?.width).toBe(60)
+			scene.dispose()
+		})
+
+		test(Type.name + ' invalidates the parent block once for sibling changes', async () => {
+			let scene = new PaintScene()
+			let group = new Type()
+			let first = new Rect(10, 5)
+			let second = new Rect(2, 5)
+			group.append(first, second)
+			scene.root.append(group, ...Array.from({length: 255}, () => new Rect(1, 1)))
+			await scene.untilRendered()
+
+			let invalidate = vi.spyOn(scene.root, '$invalidateChildBlock')
+			first.width = 30
+			second.width = 4
+			expect(invalidate).toHaveBeenCalledTimes(1)
+			await scene.untilRendered()
+
+			let width = Type === Row ? 34 : 30
+			expect(scene.root.measuredBox?.width).toBe(width)
+			expect(scene.root.localBox?.width).toBe(width)
+			expect(scene.root.targetLocalBox?.width).toBe(width)
+			scene.dispose()
+		})
+	}
+
 	test('only parents using authored translations remeasure their footprint', async () => {
 		for (let Type of [PaintGroup, Contain, Row, Stack]) {
 			let scene = new PaintScene()

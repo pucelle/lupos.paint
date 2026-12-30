@@ -1,3 +1,4 @@
+import {NumberUtils} from 'ff-kit'
 import type {PerFrameTransitionOptions} from 'lupos'
 import type {PaintElement} from '../core/nodes/element'
 import {Transition} from './transition'
@@ -14,6 +15,6 @@ export const fade = /*#__PURE__*/ Transition.define((_el: PaintElement, options:
 	let from = options.from ?? 0
 	return {
 		...options,
-		perFrame: progress => ({opacity: Math.max(0, Math.min(1, from + (1 - from) * progress))}),
+		perFrame: progress => ({opacity: NumberUtils.clamp(from + (1 - from) * progress, 0, 1)}),
 	}
 })

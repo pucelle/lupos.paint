@@ -117,6 +117,7 @@ describe('Layout contracts', () => {
 		card.body.append(text)
 		row.append(card)
 		scene.mount(row)
+		scene.connectComponent(card)
 		await scene.untilRendered()
 		expect(text.lines.map(line => line.text)).toEqual(['abc', 'def'])
 		expect(card.layoutBox?.width).toBe(15)

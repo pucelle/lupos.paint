@@ -38,6 +38,14 @@ export abstract class ContentResource extends PaintResource {
 		this.tree.$updater.onSchedule = () => this.invalidate()
 		this.tree.$updater.onFailure = error => this.fail(error)
 		this.tree.mount(this.content)
+
+		// Sources can directly created without attaching to scene.
+		// So here it ensure resource components get connected.
+		for (let child of this.content.children) {
+			if (child.isComponent() && this.tree && child.scene === this.tree) {
+				this.tree.connectComponent(child)
+			}
+		}
 	}
 
 	/** Disconnect the subtree while preserving the authored children. */

@@ -108,6 +108,7 @@ export async function createWorkload(count, renderer = null, depth = 0, variant 
 		else {
 			parent.append(link.start, link.end, link)
 		}
+		scene.connectComponent(link)
 	}
 
 	await scene.untilRendered()

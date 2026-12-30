@@ -353,13 +353,8 @@ export class PaintGroup<E = {}> extends PaintElement<E> {
 		}
 
 		let next = [...children]
-		if (new Set(next).size !== next.length) {
+		if (next.length > 1 && new Set(next).size !== next.length) {
 			throw new Error('A child can only occur once in a render result.')
-		}
-
-		if (!this.nodes.length) {
-			this.$insertNodes(next, null)
-			return
 		}
 
 		// Validate all children before a removal can trigger a detach callback.

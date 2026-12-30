@@ -28,6 +28,107 @@ const TIMING = {duration: 100, easing: 'linear'} as const
 
 
 describe('Scene transitions', () => {
+	test('keeps a new run started by an end listener out of the current finish pass', async () => {
+		let scene = manualScene()
+		let rect = new Rect(10, 10)
+		scene.mount(rect)
+		let first = new Transition(rect)
+		let next = new Transition(rect)
+		rect.once('transition-enter-ended', () => next.leave(fade(TIMING)))
+		let entering = first.enter(fade(TIMING))
+		await scene.untilRendered()
+		let waits = [scene.transitions.untilEnd(), scene.transitions.untilEnd()]
+		await scene.untilRendered()
+		scene.transitions.finish()
+		await scene.untilRendered()
+		expect(await entering).toBe(true)
+		expect(next.running).toBe(true)
+
+		await advance(scene, 50)
+		expect(rect.worldOpacity).toBeCloseTo(0.5)
+		scene.transitions.finish()
+		await Promise.all(waits)
+		expect(scene.transitions.running).toBe(false)
+		expect(rect.worldOpacity).toBe(1)
+		scene.dispose()
+	})
+
+	test('finishes a delayed effect once its asynchronous properties arrive', async () => {
+		let scene = manualScene()
+		let rect = new Rect(10, 10)
+		scene.mount(rect)
+		let ready = Promise.withResolvers<void>()
+		let frames: number[] = []
+		let delayed = Transition.define(async () => {
+			await ready.promise
+			return {delay: 500, perFrame(value: number) { frames.push(value) }}
+		})
+		let entering = new Transition(rect).enter(delayed())
+		await scene.untilRendered()
+		scene.transitions.finish()
+		expect(scene.transitions.running).toBe(true)
+		expect(frames).toEqual([])
+		ready.resolve()
+		await scene.transitions.untilEnd()
+		expect(await entering).toBe(true)
+		expect(frames).toEqual([0, 1])
+		expect(scene.transitions.running).toBe(false)
+		scene.dispose()
+	})
+
+	test('all waiters include the last physical removal even when playback is idle', async () => {
+		let scene = manualScene()
+		let first = Promise.withResolvers<void>()
+		let last = Promise.withResolvers<void>()
+		scene.transitions.$waitForRemoval(first.promise)
+		scene.transitions.$waitForRemoval(last.promise)
+		let settled = vi.fn()
+		let waits = [scene.transitions.untilEnd().then(settled), scene.transitions.untilEnd().then(settled)]
+		await scene.untilRendered()
+		first.resolve()
+		await scene.untilRendered()
+		expect(scene.transitions.running).toBe(false)
+		expect(scene.transitions.$pending).toBe(true)
+		expect(settled).not.toHaveBeenCalled()
+		last.resolve()
+		await Promise.all(waits)
+		expect(settled).toHaveBeenCalledTimes(2)
+		expect(scene.transitions.$pending).toBe(false)
+		scene.dispose()
+	})
+
+	test('reports a failed removal to the scene and releases outstanding waits', async () => {
+		let scene = manualScene()
+		let error = new Error('Removal failed')
+		let removal = Promise.withResolvers<void>()
+		scene.transitions.$waitForRemoval(removal.promise)
+		let first = expect(scene.transitions.untilEnd()).rejects.toBe(error)
+		let second = expect(scene.transitions.untilEnd()).rejects.toBe(error)
+		await scene.untilRendered()
+		removal.reject(error)
+		await Promise.all([first, second, expect(scene.untilRendered()).rejects.toBe(error)])
+		await scene.transitions.untilEnd()
+		expect(scene.transitions.$pending).toBe(false)
+		scene.dispose()
+	})
+
+	test('disposing a scene releases waits during asynchronous preparation', async () => {
+		let scene = manualScene()
+		let rect = new Rect(10, 10)
+		scene.mount(rect)
+		let ready = Promise.withResolvers<null>()
+		let delayed = Transition.define(() => ready.promise)
+		let pending = new Transition(rect).enter(delayed())
+		await scene.untilRendered()
+		let waits = [scene.transitions.untilEnd(), scene.transitions.untilEnd()]
+		await scene.untilRendered()
+		scene.dispose()
+		await Promise.all(waits)
+		expect(await pending).toBe(false)
+		expect(scene.transitions.$pending).toBe(false)
+		ready.resolve(null)
+	})
+
 	test('shares the first frame, delay and dirty updates across renderers without remeasuring', async () => {
 		let scene = manualScene()
 		let rect = new Rect(40, 20)
@@ -604,6 +705,45 @@ describe('Transition interruption and disposal', () => {
 		scene.dispose()
 		expect(retained).not.toHaveBeenCalled()
 		expect(active).not.toHaveBeenCalled()
+	})
+
+	test('a new phase started during cleanup survives the interrupted phase', async () => {
+		let scene = manualScene()
+		let rect = new Rect(10, 10)
+		scene.mount(rect)
+		let controller = new Transition(rect)
+		let cleanup = vi.fn(() => controller.leave(fade(TIMING)))
+		let entering = controller.enter(frameRange({...TIMING, cleanup, perFrame() {}}))
+		await scene.untilRendered()
+		scene.transitions.cancel()
+		expect(await entering).toBe(false)
+		await scene.untilRendered()
+		await advance(scene, 50)
+		expect(rect.worldOpacity).toBeCloseTo(0.5)
+		rect.remove()
+		expect(controller.running).toBe(false)
+		expect(cleanup).toHaveBeenCalledOnce()
+		scene.dispose()
+	})
+
+	test('releasing a retained frame unregisters the controller before a later detach', async () => {
+		let scene = manualScene()
+		let rect = new Rect(10, 10)
+		scene.mount(rect)
+		let controller = new Transition(rect, true)
+		let cancelled = vi.spyOn(controller, 'cancel')
+		let leaving = controller.leave(fade(TIMING))
+		await scene.untilRendered()
+		await advance(scene, 100)
+		expect(await leaving).toBe(true)
+		expect(rect.worldOpacity).toBe(0)
+
+		controller.cancel()
+		await scene.untilRendered()
+		expect(rect.worldOpacity).toBe(1)
+		rect.remove()
+		expect(cancelled).toHaveBeenCalledOnce()
+		scene.dispose()
 	})
 
 	test('restoring a cached branch cancels leave when its provider returns no enter effect', async () => {

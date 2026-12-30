@@ -1,6 +1,7 @@
 import {PerFrameTransition, PerFrameTransitionOptions, TransitionResult as SharedResult, TransitionPropertiesGetter} from 'lupos'
 import type {PaintElement} from '../core/nodes/element'
 import type {PaintSceneTransitions} from '../core/scene-transitions'
+import {TRANSITIONS} from './removal'
 import type {TransitionFrame} from './transition-state'
 
 
@@ -89,7 +90,7 @@ export class Transition<E extends PaintElement = PaintElement> {
 	/** Replace a phase without exposing the unanimated element between frames. */
 	private play(phase: Run['phase'], result: TransitionInput<E>) {
 		let clock = this.el.scene?.transitions
-		if (!clock?.enabled || this.el.$disconnecting || this.el.scene?.disposed) {
+		if (!clock?.enabled || this.el.$detaching || this.el.scene?.disposed) {
 			this.cancel()
 			return Promise.resolve(false)
 		}
@@ -99,6 +100,9 @@ export class Transition<E extends PaintElement = PaintElement> {
 
 		if (this.run) {
 			this.stop(this.run, false, true)
+		}
+		else {
+			TRANSITIONS.add(this.el, this)
 		}
 
 		let completion = Promise.withResolvers<boolean>()
@@ -273,7 +277,7 @@ export class Transition<E extends PaintElement = PaintElement> {
 			}
 		}
 		else if (!reversing) {
-			this.clear(this.effects)
+			this.release()
 		}
 
 		if (finished) {
@@ -281,9 +285,19 @@ export class Transition<E extends PaintElement = PaintElement> {
 		}
 	}
 
-	/** Release temporary contributions, including a retained terminal leave. */
+	/** Releases the controller on cancellation or when the last frame is no longer needed. */
+	private release() {
+		TRANSITIONS.delete(this.el, this)
+
+		// Cleanup can start another phase. Give it a fresh list before invoking callbacks.
+		let effects = this.effects
+		this.effects = []
+		this.clear(effects)
+	}
+
+	/** Clears the contributions of a completed or superseded phase. */
 	private clear(effects: Effect[]) {
-		for (let effect of effects.splice(0)) {
+		for (let effect of effects) {
 			effect.timer.cancel()
 			this.el.$setTransitionFrame(effect, null)
 			this.cleanup(effect)
@@ -317,8 +331,8 @@ export class Transition<E extends PaintElement = PaintElement> {
 		if (this.run) {
 			this.stop(this.run, false)
 		}
-		else {
-			this.clear(this.effects)
+		else if (this.effects.length) {
+			this.release()
 		}
 	}
 

@@ -9,6 +9,31 @@ import {
 
 
 describe('Curve elements', () => {
+	test('only complete, unmodified built-in lines can render directly from endpoints', () => {
+		class CustomLine extends Line {}
+
+		let line = new Line(0, 0, 10, 10)
+		let key = {}
+		expect(Line.canDrawEndpoints(line)).toBe(true)
+		expect(Line.canDrawEndpoints(new CustomLine())).toBe(false)
+		expect(Line.canDrawEndpoints(new CubicBezier())).toBe(false)
+
+		line.$setTransitionFrame(key, {reveal: 0.5})
+		expect(Line.canDrawEndpoints(line)).toBe(false)
+		line.$setTransitionFrame(key, null)
+		expect(Line.canDrawEndpoints(line)).toBe(true)
+
+		line.reshape = {partial: [0, 0.5]}
+		expect(Line.canDrawEndpoints(line)).toBe(false)
+		line.reshape = null
+		expect(Line.canDrawEndpoints(line)).toBe(true)
+
+		line.path.lineTo(100, 100)
+		expect(Line.canDrawEndpoints(line)).toBe(false)
+		line.x1 = 4
+		expect(Line.canDrawEndpoints(line)).toBe(true)
+	})
+
 	test('Bézier measurements reuse exact extrema until a path is materialized or shaped', () => {
 		for (let segment of [
 			new QuadraticBezier(5, 2, -7, 9, 3, -15),

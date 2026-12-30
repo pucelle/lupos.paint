@@ -1,7 +1,7 @@
 import type {PaintElement} from '../../core'
 import {PaintEventPosition, PaintInteractEvents, PaintMouseEvent, PaintPointerEvent} from '../../events'
 import type {PaintViewRenderer} from '../view-renderer'
-import {ancestors, dispatch} from './dispatch'
+import {dispatch} from './dispatch'
 
 
 /** Compare logical paths, including reparenting and transitions between native text spans. */
@@ -19,6 +19,11 @@ export function changeHover(
 	while (i && j && previous[i - 1] === next[j - 1]) {
 		i--
 		j--
+	}
+
+	// Reuse an unchanged path only. Boundary listeners can move the target to a different parent.
+	if (!i && !j) {
+		return next
 	}
 
 	/** Translate one boundary without forwarding the native event a second time. */
@@ -45,11 +50,21 @@ export function changeHover(
 	while (j) {
 		emit('enter', next[--j], from)
 	}
+	return undefined
 }
 
 
 /** Down and up on different logical elements activate their nearest shared ancestor. */
-export function commonTarget(path: PaintElement[], end: PaintElement) {
-	let up = ancestors(end)
-	return path.find(node => up.includes(node))
+export function commonTarget(down: PaintElement[], up: PaintElement[]) {
+	if (!down.length || !up.length) {
+		return undefined
+	}
+	
+	if (down[0] === up[0]) {
+		return up[0]
+	}
+
+	// After reparenting, the two paths may also share nodes outside their common suffix.
+	let released = new Set(up)
+	return down.find(node => released.has(node))
 }

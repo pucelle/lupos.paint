@@ -1,14 +1,14 @@
 import './setup'
 import {describe, expect, test, vi} from 'vitest'
-import {PaintComment, PaintComponent, PaintContent, PaintGroup, PaintScene, PaintTemplateMaker, PaintTemplateResult, PaintTemplateSlot, Rect, Row, Text, paint} from 'lupos.paint'
+import {PaintComment, PaintComponent, PaintRenderResult, PaintGroup, PaintScene, PaintTemplateMaker, PaintCompiledTemplateResult, PaintTemplateSlot, Rect, Row, Text, paint} from 'lupos.paint'
 
 
 /** Independent dynamic ranges with a fixed first and last child. */
 class Ranges extends PaintComponent {
 
 	/** Variable-length intermediate and trailing fragments. */
-	left: PaintContent = null
-	right: PaintContent = null
+	left: PaintRenderResult = null
+	right: PaintRenderResult = null
 
 	protected override render() {
 		return paint`
@@ -45,6 +45,26 @@ class Fragments extends PaintComponent {
 
 
 describe('Paint content ranges', () => {
+	test('keeps retained content inactive until the slot reconnects', () => {
+		let slot = new PaintTemplateSlot()
+		expect(slot.connected).toBe(false)
+		slot.afterConnectCallback(0)
+		expect(slot.connected).toBe(true)
+		slot.update('A')
+		slot.beforeDisconnectCallback(0)
+		expect(slot.connected).toBe(false)
+		expect(slot.hasContent()).toBe(true)
+	})
+
+	test('distinguishes empty lists from scalar content', () => {
+		let slot = new PaintTemplateSlot()
+		expect(slot.hasContent()).toBe(false)
+		slot.update(0)
+		expect(slot.hasContent()).toBe(true)
+		slot.update([])
+		expect(slot.hasContent()).toBe(false)
+	})
+
 	test('adjacent slots preserve raw identity, layout gaps and the other slot when cleared', async () => {
 		let scene = new PaintScene()
 		let view = new Ranges()
@@ -116,12 +136,12 @@ describe('Paint content ranges', () => {
 		let dispose = vi.fn()
 		let maker = new PaintTemplateMaker(() => ({roots: [new Text(), new Rect()], parts: [{dispose}, null]}))
 		let context = {}
-		slot.update(new PaintTemplateResult(maker, [], context))
+		slot.update(new PaintCompiledTemplateResult(maker, [], context))
 		let first = group.firstChild
-		slot.update(new PaintTemplateResult(maker, [], context))
+		slot.update(new PaintCompiledTemplateResult(maker, [], context))
 		expect(group.firstChild).toBe(first)
 		expect(dispose).not.toHaveBeenCalled()
-		slot.update(new PaintTemplateResult(maker, [], {}))
+		slot.update(new PaintCompiledTemplateResult(maker, [], {}))
 		expect(group.firstChild).not.toBe(first)
 		expect(dispose).toHaveBeenCalledTimes(1)
 		slot.clear()
@@ -142,7 +162,7 @@ describe('Paint content ranges', () => {
 		slot.update([first, last])
 		expect(slot.range.firstNode).toBe(first)
 		expect(slot.range.lastNode).toBe(last)
-		slot.range.moveBefore(target, null)
+		slot.range.moveTo(target)
 		expect(origin.childNodes).toEqual([anchor])
 		expect(target.children).toEqual([sibling, first, last])
 		slot.update([last])

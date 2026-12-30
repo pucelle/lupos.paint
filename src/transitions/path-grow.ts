@@ -1,3 +1,4 @@
+import {NumberUtils} from 'ff-kit'
 import type {PerFrameTransitionOptions} from 'lupos'
 import type {Path} from '../elements/path'
 import {Transition} from './transition'
@@ -7,6 +8,6 @@ import {Transition} from './transition'
 export const pathGrow = /*#__PURE__*/ Transition.define((_el: Path, options: PerFrameTransitionOptions) => {
 	return {
 		...options,
-		perFrame: progress => ({reveal: Math.max(0, Math.min(1, progress))}),
+		perFrame: progress => ({reveal: NumberUtils.clamp(progress, 0, 1)}),
 	}
 })

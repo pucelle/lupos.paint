@@ -2,7 +2,7 @@ import type {EventFirer} from 'lupos'
 import {GestureEvents} from 'ff-kit'
 import type {PaintElement} from '../../core'
 import {PaintTouchEvent} from '../../events'
-import {Channel, channelsOf, CLEANUP, releaseEmpty} from '../../events/gesture-events'
+import {Channel, channelsOf, CLEANUP, listensToGroup, releaseChannel} from '../../events/gesture-events'
 
 
 /** Default listeners and listeners with custom thresholds share the same input route. */
@@ -33,7 +33,7 @@ export class GestureInput {
 		for (let node of path) {
 			this.receive(node, node, input)
 			
-			for (let channel of channelsOf(node) ?? []) {
+			for (let channel of channelsOf(node)) {
 				this.receive(node, channel, input)
 			}
 
@@ -54,10 +54,8 @@ export class GestureInput {
 				return
 			}
 
-			let emitter: EventFirer<any> = receiver
-
 			for (let group of GROUPS) {
-				if (!GestureEvents.GROUPS[group].some(name => emitter.hasListenerType(name))) {
+				if (!listensToGroup(receiver, group)) {
 					continue
 				}
 
@@ -100,11 +98,6 @@ export class GestureInput {
 
 	/** Register a cleanup hook on the receiver for immediate removal during a gesture. */
 	private create(node: PaintElement, receiver: Receiver) {
-		let hooks = CLEANUP.get(receiver)
-		if (!hooks) {
-			CLEANUP.set(receiver, hooks = new Set())
-		}
-
 		let session: Session = {
 			node,
 			contacts: new Map(),
@@ -121,14 +114,14 @@ export class GestureInput {
 					recognizer.reset()
 				}
 				session.groups.clear()
-				hooks.delete(session.clear)
+				CLEANUP.delete(receiver, session.clear)
 				if (this.sessions.get(receiver) === session) {
 					this.sessions.delete(receiver)
 				}
 			},
 		}
 
-		hooks.add(session.clear)
+		CLEANUP.add(receiver, session.clear)
 		this.sessions.set(receiver, session)
 
 		return session
@@ -155,16 +148,24 @@ export class GestureInput {
 			stops.set(name, node)
 		}
 
-		if (receiver instanceof Channel) {
-			releaseEmpty(node, receiver)
+		if (receiver instanceof Channel && !receiver.hasListeners()) {
+			releaseChannel(node, receiver)
 		}
 	}
 
 	/** Cancel contacts which can no longer receive native input. */
 	refresh() {
 		for (let session of this.sessions.values()) {
-			if (!this.valid(session.node) || [...session.contacts.values()].some(node => !this.valid(node))) {
+			if (!this.valid(session.node)) {
 				session.clear()
+				continue
+			}
+
+			for (let node of session.contacts.values()) {
+				if (!this.valid(node)) {
+					session.clear()
+					break
+				}
 			}
 		}
 	}

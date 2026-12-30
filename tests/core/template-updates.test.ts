@@ -1,6 +1,6 @@
 import './setup'
 import {describe, expect, test, vi} from 'vitest'
-import {Column, PaintComponent, PaintGroup, PaintScene, PaintTemplate, PaintTemplateMaker, PaintTemplateResult, Rect, Row, Text, paint} from 'lupos.paint'
+import {Column, PaintComponent, PaintGroup, PaintScene, PaintTemplateMaker, Rect, Row, Text, paint} from 'lupos.paint'
 
 
 /** Snapshotting inputs and raw arrays may change without changing identity. */
@@ -178,7 +178,7 @@ describe('Template update ownership', () => {
 		let a = new Rect()
 		let b = new Text()
 		let maker = new PaintTemplateMaker(() => ({roots: [a, b]}))
-		let template = new PaintTemplate(new PaintTemplateResult(maker, [], null))
+		let template = maker.make(null).initialize([])
 		template.insertNodesBefore(first, null)
 		await scene.untilRendered()
 
@@ -192,7 +192,7 @@ describe('Template update ownership', () => {
 		template.recycleNodes()
 		expect(second.children).toEqual([before])
 		expect(detach).toHaveBeenCalledOnce()
-		template.moveBefore(first, null)
+		template.moveNodesBefore(first, null)
 		await scene.untilRendered()
 		expect(first.children).toEqual([a, b])
 		scene.dispose()

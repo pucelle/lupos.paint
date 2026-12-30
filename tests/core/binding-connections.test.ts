@@ -1,7 +1,7 @@
 import './setup'
 import {expect, test, vi} from 'vitest'
-import {PartCallbackParameterMask, PartPositionType} from 'lupos'
-import {draggable, LinearGradient, PaintComponent, PaintGroup, PaintPartDelegator, PaintRefBinding, PaintTemplateMaker, PaintTemplateSlot, PaintScene, Pattern, Rect, paint} from 'lupos.paint'
+import {PartCallbackParameterMask, PartPositionType, UpdateQueue} from 'lupos'
+import {draggable, LinearGradient, PaintComponent, PaintForBlock, PaintGroup, PaintProjectionSource, PaintPartDelegator, PaintRefBinding, PaintTemplateMaker, PaintCompiledTemplateResult, PaintTemplateSlot, PaintScene, Pattern, Rect, paint} from 'lupos.paint'
 
 
 /** Creates a part that records connection order and the position flags used during removal. */
@@ -14,22 +14,61 @@ function makePart() {
 }
 
 
+test('recycling waits for the existing leave before removing roots and disposing parts', async () => {
+	let parent = new PaintGroup()
+	let root = new Rect()
+	let leave = Promise.withResolvers<void>()
+	let part = makePart()
+	part.beforeDisconnectCallback.mockReturnValueOnce(leave.promise)
+	let template = new PaintTemplateMaker(() => ({
+		roots: [root],
+		parts: [part, PartPositionType.DirectChildNode],
+	})).make(null)
+
+	template.insertNodesBefore(parent, null)
+	template.afterConnectCallback(0)
+	let pending = template.recycleNodes()
+	template.dispose()
+	expect(root.parent).toBe(parent)
+	expect(part.beforeDisconnectCallback).toHaveBeenCalledOnce()
+	expect(part.dispose).not.toHaveBeenCalled()
+
+	leave.resolve()
+	await pending
+	expect(root.parent).toBeNull()
+	expect(part.dispose).toHaveBeenCalledOnce()
+})
+
+
+test('recycling detached content removes its roots and forwards a rejected leave', async () => {
+	let parent = new PaintGroup()
+	let root = new Rect()
+	let part = makePart()
+	part.beforeDisconnectCallback.mockRejectedValueOnce(new Error('leave failed'))
+	let template = new PaintTemplateMaker(() => ({
+		roots: [root],
+		parts: [part, PartPositionType.DirectChildNode],
+	})).make(null)
+
+	template.insertNodesBefore(parent, null)
+	template.afterConnectCallback(0)
+	await expect(template.recycleNodes()).rejects.toThrow('leave failed')
+	expect(root.parent).toBeNull()
+	template.dispose()
+})
+
+
 test('a component serves as its own part and can mount manually after template disposal', () => {
-	class Child extends PaintComponent {
-
-		/** Application cleanup is independent of template ownership. */
-		dispose = vi.fn()
-	}
-
 	let scene = new PaintScene()
-	let child = new Child()
+	let child = new PaintComponent()
+	let dispose = vi.spyOn(child, 'dispose')
 	let connected = vi.spyOn(child, 'onConnected')
 	let template = new PaintTemplateMaker(() => ({
 		roots: [child],
 		parts: [child, PartPositionType.DirectChildNode],
 	})).make(null)
 
-	scene.mount(child)
+	scene.root.appendChild(child)
 	expect(connected).not.toHaveBeenCalled()
 	expect(child.attached).toBe(true)
 	expect(child.connected).toBe(false)
@@ -42,9 +81,251 @@ test('a component serves as its own part and can mount manually after template d
 	expect(child.attached).toBe(true)
 	child.remove()
 	template.dispose()
-	expect(child.dispose).not.toHaveBeenCalled()
+	expect(dispose).toHaveBeenCalledOnce()
 	scene.mount(child)
 	expect(connected).toHaveBeenCalledTimes(2)
+	scene.dispose()
+})
+
+
+test('template disposal calls a component override after the remaining parts disconnect', async () => {
+	class Child extends PaintComponent {
+
+		/** Records when the template releases this component. */
+		override dispose = vi.fn()
+	}
+
+	let child = new Child()
+	let part = makePart()
+	let wait = Promise.withResolvers<void>()
+	part.beforeDisconnectCallback.mockReturnValueOnce(wait.promise)
+	let template = new PaintTemplateMaker(() => ({
+		roots: [child],
+		parts: [child, PartPositionType.DirectChildNode, part, PartPositionType.Normal],
+	})).make(null)
+
+	template.afterConnectCallback(0)
+	let pending = template.leave()
+	template.dispose()
+	expect(child.connected).toBe(false)
+	expect(child.dispose).not.toHaveBeenCalled()
+
+	wait.resolve()
+	await pending
+	expect(child.dispose).toHaveBeenCalledOnce()
+	expect(part.dispose).toHaveBeenCalledOnce()
+})
+
+
+/** Creates a template whose lifetime is determined entirely by its child part. */
+function makeRootlessResult(part: ReturnType<typeof makePart>) {
+	let maker = new PaintTemplateMaker(() => ({
+		roots: [],
+		parts: [part, PartPositionType.DirectChildNode],
+	}))
+
+	return new PaintCompiledTemplateResult(maker, [], null)
+}
+
+
+test('stops connecting named projections when the first disconnects the source', () => {
+	let source = new PaintProjectionSource(new PaintGroup())
+	let first = makePart()
+	let second = makePart()
+	first.afterConnectCallback.mockImplementationOnce(() => source.beforeDisconnectCallback(0))
+	source.update([
+		['header', makeRootlessResult(first)],
+		['body', makeRootlessResult(second)],
+	])
+
+	source.afterConnectCallback(0)
+	expect(first.beforeDisconnectCallback).toHaveBeenCalledOnce()
+	expect(second.afterConnectCallback).not.toHaveBeenCalled()
+
+	source.afterConnectCallback(0)
+	expect(second.afterConnectCallback).toHaveBeenCalledOnce()
+	source.beforeDisconnectCallback(0)
+	source.dispose()
+})
+
+
+test('defers an awaited result when retained content interrupts reconnection', async () => {
+	let slot = new PaintTemplateSlot()
+	let first = makePart()
+	let second = makePart()
+	let wait = Promise.withResolvers<PaintCompiledTemplateResult>()
+	first.afterConnectCallback.mockImplementationOnce(() => slot.beforeDisconnectCallback(0))
+	slot.update(makeRootlessResult(first))
+	slot.updateAwait(wait.promise)
+	slot.afterConnectCallback(0)
+	wait.resolve(makeRootlessResult(second))
+	await wait.promise
+	await UpdateQueue.untilComplete()
+	expect(first.dispose).not.toHaveBeenCalled()
+	expect(second.afterConnectCallback).not.toHaveBeenCalled()
+
+	slot.afterConnectCallback(0)
+	await UpdateQueue.untilComplete()
+	expect(first.dispose).toHaveBeenCalledOnce()
+	expect(second.afterConnectCallback).toHaveBeenCalledOnce()
+	slot.dispose()
+})
+
+
+test('clearing an external template disconnects it without disposing its parts', () => {
+	let slot = new PaintTemplateSlot()
+	let part = makePart()
+	let template = makeRootlessResult(part).maker.make(null)
+	slot.afterConnectCallback(0)
+	slot.updateExternalTemplate(template, [])
+	slot.clear()
+	expect(slot.hasContent()).toBe(false)
+	expect(slot.connected).toBe(true)
+	expect(part.beforeDisconnectCallback).toHaveBeenCalledOnce()
+	expect(part.dispose).not.toHaveBeenCalled()
+	template.dispose()
+})
+
+
+test('retained entries update their inputs without receiving another connection', () => {
+	let slot = new PaintTemplateSlot()
+	let result = makeRootlessResult(makePart())
+	let template = result.maker.make(null)
+	vi.spyOn(result.maker, 'make').mockReturnValueOnce(template)
+	let connect = vi.spyOn(template, 'afterConnectCallback')
+	let update = vi.spyOn(template, 'update')
+	let items = [result, new Rect()]
+
+	slot.afterConnectCallback(0)
+	slot.update(items)
+	slot.update(items)
+	expect(update).toHaveBeenCalledTimes(2)
+	expect(connect).toHaveBeenCalledOnce()
+
+	slot.beforeDisconnectCallback(0)
+	slot.afterConnectCallback(0)
+	expect(connect).toHaveBeenCalledTimes(2)
+	slot.dispose()
+})
+
+
+test('a template without roots waits for its parts when replaced', async () => {
+	let slot = new PaintTemplateSlot()
+	let part = makePart()
+	let wait = Promise.withResolvers<void>()
+	part.beforeDisconnectCallback.mockReturnValueOnce(wait.promise)
+
+	slot.update(makeRootlessResult(part))
+	slot.afterConnectCallback(0)
+	slot.update(new Rect())
+	expect(part.beforeDisconnectCallback).toHaveBeenCalledOnce()
+	expect(part.dispose).not.toHaveBeenCalled()
+
+	wait.resolve()
+	await new Promise(resolve => setTimeout(resolve, 0))
+	expect(part.dispose).toHaveBeenCalledOnce()
+	slot.dispose()
+})
+
+
+test.each(['created', 'retained'])('stops connecting %s rows when the first disconnects the loop', mode => {
+	let loop = new PaintForBlock<PaintCompiledTemplateResult>(null)
+	let first = makePart()
+	let second = makePart()
+	loop.updateRenderFn(item => item)
+	loop.updateData([makeRootlessResult(first), makeRootlessResult(second)])
+
+	if (mode === 'retained') {
+		loop.afterConnectCallback(0)
+		loop.update()
+		loop.beforeDisconnectCallback(0)
+		first.beforeDisconnectCallback.mockClear()
+		second.afterConnectCallback.mockClear()
+	}
+
+	first.afterConnectCallback.mockImplementationOnce(() => loop.beforeDisconnectCallback(0))
+	loop.afterConnectCallback(0)
+	loop.update()
+	expect(first.beforeDisconnectCallback).toHaveBeenCalledOnce()
+	expect(second.afterConnectCallback).not.toHaveBeenCalled()
+
+	loop.afterConnectCallback(0)
+	loop.update()
+	expect(second.afterConnectCallback).toHaveBeenCalledOnce()
+	loop.beforeDisconnectCallback(0)
+	loop.dispose()
+})
+
+
+test('a loop can reclaim a rootless row while any child is still disconnecting', async () => {
+	let loop = new PaintForBlock<number>(null)
+	let first = Promise.withResolvers<void>()
+	let last = Promise.withResolvers<void>()
+	let parts = [makePart(), makePart()]
+	parts[0].beforeDisconnectCallback.mockReturnValueOnce(first.promise)
+	parts[1].beforeDisconnectCallback.mockReturnValueOnce(last.promise)
+	let results = parts.map(makeRootlessResult)
+
+	loop.updateRenderFn(() => results)
+	loop.afterConnectCallback(0)
+	loop.updateData([1])
+	loop.update()
+	loop.updateData([])
+	loop.update()
+	first.resolve()
+	await new Promise(resolve => setTimeout(resolve, 0))
+	expect(parts[0].dispose).not.toHaveBeenCalled()
+
+	loop.updateData([1])
+	loop.update()
+	last.resolve()
+	await new Promise(resolve => setTimeout(resolve, 0))
+	for (let part of parts) {
+		expect(part.afterConnectCallback).toHaveBeenCalledTimes(2)
+		expect(part.dispose).not.toHaveBeenCalled()
+	}
+
+	loop.updateData([])
+	loop.update()
+	loop.dispose()
+	for (let part of parts) {
+		expect(part.dispose).toHaveBeenCalledOnce()
+	}
+})
+
+
+test('a restored template ignores its earlier leave when it leaves again', async () => {
+	let scene = new PaintScene()
+	let slot = new PaintTemplateSlot(scene.root)
+	let part = makePart()
+	let first = Promise.withResolvers<void>()
+	let second = Promise.withResolvers<void>()
+	part.beforeDisconnectCallback
+		.mockReturnValueOnce(first.promise)
+		.mockReturnValueOnce(second.promise)
+	let maker = new PaintTemplateMaker(() => ({
+		roots: [new Rect()],
+		parts: [part, PartPositionType.DirectChildNode],
+	}))
+	let result = new PaintCompiledTemplateResult(maker, [], null)
+
+	slot.update(result)
+	slot.afterConnectCallback(0)
+	let root = scene.root.firstChild
+	slot.clear()
+	slot.update(result)
+	expect(scene.root.firstChild).toBe(root)
+	slot.clear()
+
+	first.resolve()
+	await new Promise(resolve => setTimeout(resolve, 0))
+	expect(part.dispose).not.toHaveBeenCalled()
+	expect(root!.attached).toBe(true)
+
+	second.resolve()
+	await scene.transitions.untilEnd()
+	expect(part.dispose).toHaveBeenCalledOnce()
+	expect(root!.attached).toBe(false)
 	scene.dispose()
 })
 
@@ -500,20 +781,30 @@ test('a child removing itself during connection leaves the next sibling connecte
 	group.append(child, sibling)
 
 	scene.mount(group)
+	scene.connectComponent(child)
+	expect(child.attached).toBe(false)
 	expect(sibling.scene).toBe(scene)
 	expect(connected).not.toHaveBeenCalled()
 	scene.dispose()
 })
 
 
-test('removing a parent during connection stops the remaining child callbacks', () => {
+test('removing a parent during attachment stops the remaining child callbacks', () => {
 	let scene = new PaintScene()
 	let group = new PaintGroup()
-	let child = new PaintComponent()
 	let sibling = new Rect()
 	let attach = vi.spyOn(sibling, '$attach')
-	child.onConnected = () => group.remove()
-	group.append(child, sibling)
+
+	/** Removes the group before the next sibling attaches. */
+	class Child extends Rect {
+
+		protected override onAttach() {
+			super.onAttach()
+			group.remove()
+		}
+	}
+
+	group.append(new Child(), sibling)
 
 	scene.mount(group)
 	expect(attach).not.toHaveBeenCalled()

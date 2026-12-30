@@ -1,8 +1,9 @@
 import type {MatrixLike} from 'ff-kit'
 import {PaintDirty} from '../../../core'
 import type {Shape} from '../../../elements'
-import {getShapeRenderPath, isTapered} from '../../helpers/shape'
-import {setAttribute} from '../helpers/attributes'
+import {svgPoint} from '../../../geometry/curve/curve-paths/helpers/svg-path-d'
+import {canDrawLine, getShapeRenderPath, isTapered} from '../../helpers/shape'
+import {setAttribute, type SVGGeometryAttributes} from '../helpers/attributes'
 import type {SVGResources} from '../svg-resources'
 
 
@@ -12,14 +13,15 @@ export function updateShape(
 	shape: Shape,
 	flags: PaintDirty,
 	resources: SVGResources,
-	view: MatrixLike
+	view: MatrixLike,
+	cache?: SVGGeometryAttributes
 ) {
 	let tapered = isTapered(shape)
 	if (flags & (PaintDirty.Geometry | PaintDirty.RenderGeometry) || tapered && flags & (PaintDirty.Transform | PaintDirty.Style)) {
 		if (shape.isRect()) {
 			let {rx, ry} = shape.cornerRadii
-			setAttribute(el, 'width', Math.max(0, shape.width))
-			setAttribute(el, 'height', Math.max(0, shape.height))
+			setAttribute(el, 'width', Math.max(0, shape.actualWidth))
+			setAttribute(el, 'height', Math.max(0, shape.actualHeight))
 			setAttribute(el, 'rx', rx || null)
 			setAttribute(el, 'ry', ry || null)
 		}
@@ -28,14 +30,25 @@ export function updateShape(
 			setAttribute(el, 'cy', shape.cy)
 			setAttribute(el, 'r', Math.max(0, shape.r))
 		}
+		else if (canDrawLine(shape)) {
+			let d = 'M' + svgPoint(shape.x1, shape.y1) + 'L' + svgPoint(shape.x2, shape.y2)
+			setAttribute(el, 'd', d, cache?.d !== undefined && cache.d !== d)
+			
+			if (cache) {
+				cache.d = d
+			}
+		}
 		else {
+			if (cache) {
+				cache.d = undefined
+			}
+			
 			let path = getShapeRenderPath(shape, view)
 			setAttribute(el, 'd', path?.toSVGPathD() ?? '')
 		}
 	}
 
-	// Reshaping can switch the roles of fill and stroke without a style mutation.
-	if (flags & PaintDirty.Style || shape.isPath() && flags & PaintDirty.Geometry) {
+	if (flags & PaintDirty.Style) {
 		updatePaint(el, shape, resources, tapered)
 	}
 }

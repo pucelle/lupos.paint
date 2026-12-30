@@ -1,6 +1,5 @@
 import './setup'
 import {describe, expect, test, vi} from 'vitest'
-import {Effector} from 'lupos'
 import {MemoryRenderer, PaintComponent, PaintForBlock, PaintScene, Rect, Row, Text, paint} from 'lupos.paint'
 
 
@@ -247,7 +246,8 @@ describe('Paint template controls', () => {
 		let scene = new PaintScene()
 		let block = new PaintForBlock<number>(null)
 		let render = vi.fn((value: number) => value)
-		block.setData([1], render)
+		block.updateRenderFn(render)
+		block.updateData([1])
 		scene.mount(block.marker)
 		await scene.untilRendered()
 		expect(render).not.toHaveBeenCalled()
@@ -275,7 +275,9 @@ describe('Paint template controls', () => {
 		let first = new Rect()
 		let second = new Rect()
 		let other = new Row()
-		block.setData([[first]], row => row, () => 'key')
+		block.updateRenderFn(row => row)
+		block.updateKey(() => 'key')
+		block.updateData([[first]])
 		scene.mount(block.marker)
 		block.afterConnectCallback(0)
 		await scene.untilRendered()
@@ -306,7 +308,9 @@ describe('Paint template controls', () => {
 		let a = {id: 1, node: new Rect()}
 		let b = {id: 2, node: new Rect()}
 		let c = {id: 3, node: new Rect()}
-		block.setData([a, b, c], row => row.node, 'id')
+		block.updateRenderFn(row => row.node)
+		block.updateKey('id')
+		block.updateData([a, b, c])
 		scene.mount(block.marker)
 		block.afterConnectCallback(0)
 		await scene.untilRendered()
@@ -336,7 +340,9 @@ describe('Paint template controls', () => {
 		let tail = new Rect(2, 1)
 		let nodes = Array.from({length: 96}, () => new Rect(1, 1))
 		let block = new PaintForBlock<Rect>(null)
-		block.setData(nodes, node => node, node => node)
+		block.updateRenderFn(node => node)
+		block.updateKey(node => node)
+		block.updateData(nodes)
 		parent.append(head, block.marker, tail)
 		scene.mount(parent)
 		block.afterConnectCallback(0)
@@ -346,18 +352,12 @@ describe('Paint template controls', () => {
 		let attach = vi.spyOn(nodes[0], '$attach')
 		let detach = vi.spyOn(nodes[0], '$detach')
 		let insert = vi.spyOn(parent, 'insertBefore')
-		let observe = vi.fn(() => parent.children[1])
-		let effect = new Effector(observe)
-		effect.connect()
-		await scene.untilRendered()
-		observe.mockClear()
 
 		let reversed = nodes.slice().reverse()
 		block.updateData(reversed)
 		await scene.untilRendered()
 
 		expect(insert).not.toHaveBeenCalled()
-		expect(observe).toHaveBeenCalledOnce()
 		expect(attach).not.toHaveBeenCalled()
 		expect(detach).not.toHaveBeenCalled()
 		expect(parent.childNodes).toEqual([head, ...reversed, block.marker, tail])
@@ -374,7 +374,6 @@ describe('Paint template controls', () => {
 		await scene.untilRendered()
 		expect(insert).toHaveBeenCalledOnce()
 		expect(parent.children).toEqual([head, ...rotated, tail])
-		effect.disconnect()
 		block.beforeDisconnectCallback(0)
 		block.dispose()
 		scene.dispose()

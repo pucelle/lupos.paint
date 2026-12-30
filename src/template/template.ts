@@ -1,11 +1,9 @@
-import {disposeAfterRemoval, isLeaving} from './removal'
-import {Template} from 'lupos'
-import type {PaintElement} from '../core/nodes/element'
+import {deferRemoval} from '../transitions/removal'
+import {PartCallbackParameterMask, Template} from 'lupos'
 import type {PaintGroup} from '../core/nodes/group'
 import type {PaintNode} from '../core/nodes/node'
-import {physicalNodes} from './slot-range'
-import type {PaintTemplateMaker, PaintTemplateInitResult} from './template-maker'
-import {isPaintCompiledTemplateResult, PaintCompiledTemplateResult} from './template-result-compiled'
+import {physicalNodes} from './projection-range'
+import type {PaintTemplateMaker, PaintTemplateInitResult, PaintTemplatePart} from './template-maker'
 
 
 /** Retain generated nodes and bindings across renders of one template site. */
@@ -17,23 +15,9 @@ export class PaintTemplate extends Template<PaintTemplateMaker> {
 	/** Per-use closures over actual scene nodes. */
 	private instance: PaintTemplateInitResult
 
-	constructor(instance: PaintTemplateInitResult, maker: PaintTemplateMaker, context: unknown)
-	constructor(result: PaintCompiledTemplateResult, element?: PaintElement)
-	constructor(
-		input: PaintTemplateInitResult | PaintCompiledTemplateResult,
-		target?: PaintTemplateMaker | PaintElement,
-		context?: unknown
-	) {
-		let result = isPaintCompiledTemplateResult(input) ? input : null
-		super(result ? result.maker : target as PaintTemplateMaker, result ? result.context : context)
-
-		if (result) {
-			this.instance = result.maker.init(result.context, target as PaintElement | undefined)
-			this.initialize(result.values)
-		}
-		else {
-			this.instance = input as PaintTemplateInitResult
-		}
+	constructor(instance: PaintTemplateInitResult, maker: PaintTemplateMaker, context: unknown) {
+		super(maker, context, instance.parts)
+		this.instance = instance
 	}
 
 	/** Clean up newly created parts on first-update failure. */
@@ -49,8 +33,7 @@ export class PaintTemplate extends Template<PaintTemplateMaker> {
 	}
 
 	/** Keep the last successful inputs for generated equality checks. */
-	update(input: readonly unknown[] | PaintCompiledTemplateResult) {
-		let values = isPaintCompiledTemplateResult(input) ? input.values : input
+	update(values: readonly unknown[]) {
 		let previous = this.previous
 
 		// A failed setter may have already changed earlier fields. Replay all inputs on retry.
@@ -61,47 +44,29 @@ export class PaintTemplate extends Template<PaintTemplateMaker> {
 
 	/** First physical node, including the current contents of a marker. */
 	getFirstNode() {
+		let first = this.instance.roots[0]
+		if (first && !first.isComment()) {
+			return first
+		}
+
 		return this.getNodes()[0] ?? null
 	}
 
-	/** An outer slot may still be committing a physical edit. */
-	hasConnectedRoot() {
-		return this.getNodes().some(node => node.connected)
+	/** The logical roots, including markers whose contents can change independently. */
+	get fixedRoots() {
+		return this.instance.roots
 	}
 
-	/** Only an interrupted exit can reuse an uncached instance. */
-	hasLeavingRoot() {
-		return this.getNodes().some(isLeaving)
-	}
-
-	/** A static root list never requires sibling reconciliation for property updates. */
-	get fixedRoots(): readonly PaintNode[] | null {
-		let roots = this.instance.roots
-		return roots.every(root => 'nodeType' in root) ? roots : null
-	}
-
-	/** Collect roots, including the current members of dynamic root ranges. */
+	/** Appends the logical roots to a containing fragment. */
 	collect(nodes: PaintNode[]) {
 		for (let root of this.instance.roots) {
-			if ('nodeType' in root) {
-				nodes.push(root)
-			}
-			else {
-				root.collect(nodes)
-			}
+			nodes.push(root)
 		}
 	}
 
-	/** Expand dynamic ranges at the moment of placement or removal. */
+	/** Expands markers when placing or removing the template. */
 	private getNodes() {
-		let roots = this.fixedRoots
-		if (roots) {
-			return physicalNodes(roots)
-		}
-
-		let nodes: PaintNode[] = []
-		this.collect(nodes)
-		return physicalNodes(nodes)
+		return physicalNodes(this.instance.roots)
 	}
 
 	/** Insert a new or recycled instance as one group of siblings. */
@@ -109,8 +74,13 @@ export class PaintTemplate extends Template<PaintTemplateMaker> {
 		parent.$insertNodes(this.getNodes(), before)
 	}
 
-	/** Detach the owned roots while retaining the instance for another insertion. */
-	recycleNodes() {
+	/** Disconnects the parts and removes the roots together, waiting for any leave. */
+	recycleNodes(): Promise<void> | void {
+		let pending = this.leave()
+		if (pending) {
+			return pending
+		}
+
 		for (let node of this.getNodes()) {
 			node.remove()
 		}
@@ -121,20 +91,41 @@ export class PaintTemplate extends Template<PaintTemplateMaker> {
 		this.insertNodesBefore(parent, before)
 	}
 
-	/** Preserve earlier imperative callers. */
-	moveBefore(parent: PaintGroup, before: PaintNode | null) {
-		this.moveNodesBefore(parent, before)
+	/** Keeps the roots attached during a leave while the owner reconciles the range. */
+	override leave() {
+		let pending = super.leave()
+		if (pending) {
+			deferRemoval(this.getNodes(), pending)
+		}
+
+		return pending
 	}
 
-	/** Release only bindings belonging to this template. */
+	/** Disposes the template’s parts once disconnection finishes. */
 	dispose() {
-		let parts = this.instance.parts
-		if (parts?.length) {
-			disposeAfterRemoval(this.getNodes(), () => {
-				for (let part of parts) {
-					part.dispose()
-				}
-			})
+		if (!this.parts?.length) {
+			return
+		}
+
+		let pending = this.pendingDisconnect
+			?? this.beforeDisconnectCallback(PartCallbackParameterMask.MoveImmediately)
+
+		if (pending) {
+			let finish = () => this.disposeParts()
+			pending.then(finish, finish)
+		}
+		else {
+			this.disposeParts()
+		}
+	}
+
+	/** Disposes each part in template order. */
+	private disposeParts() {
+		let parts = this.parts!
+
+		for (let i = 0; i < parts.length; i += 2) {
+			let part = parts[i] as PaintTemplatePart[0]
+			part.dispose()
 		}
 	}
 }

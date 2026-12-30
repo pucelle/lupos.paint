@@ -1,6 +1,6 @@
 import type {PaintElement} from '../../core'
 import type {PaintElementEvent} from '../../events'
-import {isLeaving} from '../../template/removal'
+import {isLeaving} from '../../transitions/removal'
 
 
 /** Eligibility of a single branch, including pending template removal. */
@@ -36,7 +36,13 @@ export function ancestors(node: PaintElement | null) {
 
 /** Only native input bubbles. EventFirer still owns registration, scope and once. */
 export function dispatch(event: PaintElementEvent, path = ancestors(event.target)) {
+	let activation: PaintElement | undefined
+
 	for (let node of path) {
+		if (event.type === 'click' && !activation && node.$activate) {
+			activation = node
+		}
+		
 		event.$setCurrentTarget(node)
 
 		let receiver: PaintElement<any> = node
@@ -45,5 +51,9 @@ export function dispatch(event: PaintElementEvent, path = ancestors(event.target
 		if (!event.bubbles || event.propagationStopped) {
 			break
 		}
+	}
+
+	if (!event.defaultPrevented) {
+		activation?.$activate?.(event)
 	}
 }

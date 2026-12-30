@@ -1,7 +1,7 @@
 import './setup'
 import {describe, expect, test, vi} from 'vitest'
-import {type Binding, type Disposable, type Part, PartPositionType, UpdateQueue, SlotContentType} from 'lupos'
-import {PaintComponent, PaintGroup, PaintProjection, PaintScene, PaintTemplateMaker, PaintTemplateResult, PaintTemplateSlot, Rect, Row, Text, paint} from 'lupos.paint'
+import {type Binding, type Disposable, type Part, PartPositionType, UpdateQueue, SlotContentType, getIncrementalId} from 'lupos'
+import {PaintComponent, PaintGroup, PaintProjectionSource, PaintScene, PaintTemplateMaker, PaintCompiledTemplateResult, PaintTemplateSlot, Rect, Row, Text, paint} from 'lupos.paint'
 
 
 /** A distinct fallback for each physical outlet. */
@@ -199,7 +199,7 @@ describe('Specialized content', () => {
 describe('Named projection and custom bindings', () => {
 	test('retains default content across named updates and defers unused names', () => {
 		let panel = new Panel()
-		let source = new PaintProjection(panel)
+		let source = new PaintProjectionSource(panel)
 		let make = (value: number) => paint`<Rect .width=${value} />`
 		let unused = make(5)
 		let init = vi.spyOn(unused.maker, 'make')
@@ -235,48 +235,83 @@ describe('Named projection and custom bindings', () => {
 		expect(panel.$projection).toBeNull()
 	})
 
-	test('connects named children in receiver order and ignores a stale outlet during transfer', () => {
-		let source = new PaintProjection(new Panel())
-		let first = new PaintTemplateSlot()
-		let second = new PaintTemplateSlot()
-		let log: string[] = []
-
-		/**
-		 * Creates a component that records connection order
-		 * independently of the caller's declaration order.
-		 */
-		function make(name: string) {
-			let part = {
-				afterConnectCallback() {
-					log.push('connect ' + name)
-				},
-				beforeDisconnectCallback() {
-					log.push('release ' + name)
-				},
-				dispose() {},
-			}
-
-			let maker = new PaintTemplateMaker(() => ({
-				roots: [new Rect()],
-				parts: [part, PartPositionType.DirectChildNode],
-			}))
-			return new PaintTemplateResult(maker, [], null)
+	/** Creates content that records when its parts connect and disconnect. */
+	function makeLoggedContent(log: string[], name: string) {
+		let part = {
+			afterConnectCallback() {
+				log.push('connect ' + name)
+			},
+			beforeDisconnectCallback() {
+				log.push('release ' + name)
+			},
+			dispose() {},
 		}
 
-		source.update([['title', make('title')], ['', make('body')]])
-		source.resolve()
-		source.place('', first)
-		source.resolve('title')
-		source.place('title', second)
+		let maker = new PaintTemplateMaker(() => ({
+			roots: [new Rect()],
+			parts: [part, PartPositionType.DirectChildNode],
+		}))
+		return new PaintCompiledTemplateResult(maker, [], null)
+	}
+
+	test('connects named children in receiver order and ignores a stale outlet during transfer', () => {
+		let panel = new Panel()
+		let source = new PaintProjectionSource(panel)
+		let body = new PaintTemplateSlot()
+		let title = new PaintTemplateSlot()
+		let replacement = new PaintTemplateSlot()
+		let log: string[] = []
+
+		source.update([
+			['title', makeLoggedContent(log, 'title')],
+			['', makeLoggedContent(log, 'body')],
+		])
+		body.project(panel, null)
+		title.project(panel, null, 'title')
+		body.afterConnectCallback(0)
+		title.afterConnectCallback(0)
 		expect(log).toEqual([])
 
 		source.afterConnectCallback(0)
-		source.place('', new PaintTemplateSlot())
-		source.release('', first, 0)
+		replacement.project(panel, null)
+		replacement.afterConnectCallback(0)
+		body.beforeDisconnectCallback(0)
+		expect(replacement.range.firstNode).toBe(body.range.firstNode)
 		expect(log).toEqual(['connect body', 'connect title'])
 
 		source.beforeDisconnectCallback(0)
 		expect(log.slice(2)).toEqual(['release body', 'release title'])
+
+		source.afterConnectCallback(0)
+		expect(log.slice(4)).toEqual(['connect body', 'connect title'])
+		replacement.beforeDisconnectCallback(0)
+		title.beforeDisconnectCallback(0)
+		source.beforeDisconnectCallback(0)
+		expect(log.slice(6)).toEqual(['release body', 'release title'])
+
+		body.dispose()
+		title.dispose()
+		replacement.dispose()
+		source.dispose()
+	})
+
+	test('releases the current projection when a connected outlet switches to fallback', () => {
+		let panel = new Panel()
+		let source = new PaintProjectionSource(panel)
+		let outlet = new PaintTemplateSlot()
+		let log: string[] = []
+
+		source.update([['title', makeLoggedContent(log, 'title')]])
+		source.afterConnectCallback(0)
+		outlet.project(panel, null, 'title')
+		outlet.afterConnectCallback(0)
+		source.update([])
+		outlet.project(panel, makeLoggedContent(log, 'fallback'), 'title')
+		outlet.beforeDisconnectCallback(0)
+		source.beforeDisconnectCallback(0)
+		expect(log).toEqual(['connect title', 'release title', 'connect fallback', 'release fallback'])
+
+		outlet.dispose()
 		source.dispose()
 	})
 
@@ -442,7 +477,7 @@ describe('Named projection and custom bindings', () => {
 class AsyncView extends PaintComponent {
 
 	/** Initial request and pending label. */
-	source = Promise.withResolvers<PaintTemplateResult>()
+	source = Promise.withResolvers<PaintCompiledTemplateResult>()
 	label = 'pending'
 
 	protected override render() {
@@ -463,7 +498,7 @@ describe('Asynchronous paint content', () => {
 		await scene.untilRendered()
 		expect(labels(view)).toEqual(['start', 'pending', 'end'])
 		let first = view.source
-		view.source = Promise.withResolvers<PaintTemplateResult>()
+		view.source = Promise.withResolvers<PaintCompiledTemplateResult>()
 		view.label = 'loading'
 		await scene.untilRendered()
 		first.resolve(paint`<Text>stale</Text>`)
@@ -475,6 +510,21 @@ describe('Asynchronous paint content', () => {
 		view.label = 'unused'
 		await scene.untilRendered()
 		expect(labels(view)).toEqual(['start', 'A', 'B', 'end'])
+		scene.dispose()
+	})
+
+	test('changing only fallback inputs keeps the original request', async () => {
+		let scene = new PaintScene()
+		let view = new AsyncView()
+		scene.mount(view)
+		await scene.untilRendered()
+		view.label = 'loading'
+		await scene.untilRendered()
+		expect(labels(view)).toEqual(['start', 'loading', 'end'])
+
+		view.source.resolve(paint`<Text>ready</Text>`)
+		await scene.untilRendered()
+		expect(labels(view)).toEqual(['start', 'ready', 'end'])
 		scene.dispose()
 	})
 
@@ -514,7 +564,7 @@ describe('Asynchronous paint content', () => {
 		await UpdateQueue.runUntilSettled(async () => {
 			scene.mount(view)
 			await scene.untilRendered()
-			view.source = Promise.withResolvers<PaintTemplateResult>()
+			view.source = Promise.withResolvers<PaintCompiledTemplateResult>()
 			await scene.untilRendered()
 			view.source.resolve(paint`<Text>ready</Text>`)
 		})
@@ -543,6 +593,43 @@ describe('Asynchronous paint content', () => {
 		await scene.untilRendered()
 		expect(labels(group)).toEqual(['done'])
 		slot.beforeDisconnectCallback(0)
+		slot.dispose()
+		scene.dispose()
+	})
+
+	test('an earlier parent update can discard a settled branch before it renders', async () => {
+		let slot = new PaintTemplateSlot()
+		let parent = {
+			iid: getIncrementalId(),
+			willUpdate: () => UpdateQueue.enqueue(parent),
+			update: () => slot.clear(),
+		}
+		let make = vi.spyOn(slot, 'makeTemplate')
+		slot.afterConnectCallback(0)
+		slot.updateAwait(Promise.resolve(paint`<Text>discarded</Text>`))
+		parent.willUpdate()
+		await UpdateQueue.untilComplete()
+		expect(make).not.toHaveBeenCalled()
+		expect(slot.hasContent()).toBe(false)
+		slot.dispose()
+	})
+
+	test('replacement without fallback retains content and a synchronous write cancels the request', async () => {
+		let scene = new PaintScene()
+		let group = new Row()
+		scene.mount(group)
+		let slot = new PaintTemplateSlot(group)
+		slot.afterConnectCallback(0)
+		slot.update('old')
+		let source = Promise.withResolvers<string>()
+		slot.updateAwait(source.promise)
+		await scene.untilRendered()
+		expect(labels(group)).toEqual(['old'])
+
+		slot.update('new')
+		source.resolve('discarded')
+		await scene.untilRendered()
+		expect(labels(group)).toEqual(['new'])
 		slot.dispose()
 		scene.dispose()
 	})

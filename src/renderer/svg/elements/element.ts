@@ -1,7 +1,7 @@
 import type {MatrixLike} from 'ff-kit'
 import {PaintDirty, PaintElement, PaintElementFlags, PaintElementType} from '../../../core'
 import {getDetailBlock} from '../../helpers/details'
-import {createSVG, setAttribute} from '../helpers/attributes'
+import {createSVG, setAttribute, type SVGGeometryAttributes} from '../helpers/attributes'
 import type {SVGResources} from '../svg-resources'
 import {updateImage} from './image'
 import {updateShape} from './shape'
@@ -44,11 +44,18 @@ export function updateElement(
 	flags: PaintDirty,
 	resources: SVGResources,
 	view: MatrixLike,
-	simplified = false
+	simplified = false,
+	cache?: SVGGeometryAttributes
 ) {
 	if (flags & PaintDirty.Transform) {
-		let transform = node.$placedTransform()
-		setAttribute(el, 'transform', transform.isI() ? null : transform.toString())
+		let transform = node.$boundsTransform()
+		let changed = cache?.transform && !cache.transform.equals(transform)
+		
+		setAttribute(el, 'transform', transform.isI() ? null : transform.toString(), changed)
+		
+		if (cache) {
+			cache.transform = transform
+		}
 	}
 	if (flags & PaintDirty.Opacity) {
 		setAttribute(el, 'opacity', node.$effectiveOpacity === 1 ? null : node.$effectiveOpacity)
@@ -66,7 +73,7 @@ export function updateElement(
 	}
 
 	if (node.isShape()) {
-		updateShape(el, node, flags, resources, view)
+		updateShape(el, node, flags, resources, view, cache)
 	}
 	else if (flags & (PaintDirty.Geometry | PaintDirty.Layout | PaintDirty.Style)) {
 		if (simplified && (node.isTextBlock() || node.isImage())) {

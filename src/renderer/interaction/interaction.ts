@@ -10,7 +10,7 @@ import {GestureInput} from './gesture-input'
 import {changeHover, commonTarget} from './hover'
 
 
-/** Only the host receives native listeners. Boundary events are derived from logical paths. */
+/** Native events delegated to the renderer's host element. */
 const INPUTS = [
 	'pointerdown', 'pointermove', 'pointerup', 'pointercancel', 'pointerover', 'pointerout', 'lostpointercapture',
 	'mousedown', 'mousemove', 'mouseup', 'mouseover', 'mouseout', 'click', 'dblclick', 'contextmenu', 'wheel',
@@ -31,6 +31,9 @@ export class PaintInteraction {
 
 	/** Native surface owning this connection. */
 	private view: PaintViewRenderer
+
+	/** The function that removes the view's native and delegated input listeners. */
+	private releaseInputs: () => void
 
 	/** Mouse compatibility events use an independent key. */
 	private samples = new Map<number | string, Sample>()
@@ -54,16 +57,18 @@ export class PaintInteraction {
 	constructor(view: PaintViewRenderer) {
 		this.view = view
 		this.cursor = view.el.style.cursor
+
+		let handlers: DOMEvents.DOMEventHandlers = {}
 		for (let type of INPUTS) {
-			DOMEvents.on(view.el, type, this.receive, this, {passive: false})
+			handlers[type] = this.receive
 		}
+
+		this.releaseInputs = DOMEvents.onMany(view.el, handlers, this, {passive: false})
 	}
 
 	/** Stop listening before releasing native capture. */
 	disconnect() {
-		for (let type of INPUTS) {
-			DOMEvents.off(this.view.el, type, this.receive, this)
-		}
+		this.releaseInputs()
 		this.reset()
 	}
 
@@ -101,11 +106,17 @@ export class PaintInteraction {
 				this.release(id, false)
 			}
 		}
+
 		for (let [id, target] of this.touches) {
 			if (!this.valid(target)) {
 				this.touches.delete(id)
 			}
 		}
+
+		if (!this.samples.size) {
+			return
+		}
+
 		for (let [id, sample] of [...this.samples]) {
 			if (typeof id !== 'number' || !this.captures.has(id)) {
 				this.retest(id, sample)
@@ -121,7 +132,7 @@ export class PaintInteraction {
 	/** Resolve the physical target after motion of the artwork or release of capture. */
 	private retest(id: number | string, sample: Sample) {
 		let position = this.position(sample.input)
-		let target = position && this.view.$targetAt(position.viewPoint)
+		let target = position && this.view.$targetAt(position.viewPoint, position.scenePoint)
 		this.hover(id, sample.input, position ?? sample.position, target)
 	}
 
@@ -172,14 +183,16 @@ export class PaintInteraction {
 
 		let captured = pointer && this.captures.get(input.pointerId)
 		let out = type.endsWith('out')
-		let target = captured || this.view.$resolveEventTarget(out ? input.relatedTarget : input.target, position.viewPoint)
+		let native = out ? input.relatedTarget : input.target
+		let target = captured || this.view.$resolveEventTarget(native, position.viewPoint, position.scenePoint)
+		let path: PaintElement[] | undefined
 
 		if (out && !target && !captured) {
 			this.presses.delete(id)
 		}
 
 		if (out || type.endsWith('over') || type.endsWith('move')) {
-			this.hover(id, input, position, target)
+			path = this.hover(id, input, position, target)
 			if (!type.endsWith('move')) {
 				return
 			}
@@ -189,7 +202,8 @@ export class PaintInteraction {
 			if (pointer) {
 				this.samples.set(id, {input, position, path: this.samples.get(id)?.path ?? []})
 			}
-			this.trackPress(id, type, target)
+			path = ancestors(target)
+			this.trackPress(id, type, path)
 		}
 
 		if (type === 'click' && target) {
@@ -209,7 +223,7 @@ export class PaintInteraction {
 						? new PaintWheelEvent(this.view, input as unknown as WheelEvent, type, target, position)
 						: new PaintMouseEvent(this.view, input, type, target, position)
 
-				dispatch(event)
+				dispatch(event, path)
 			}
 		}
 		finally {
@@ -223,18 +237,25 @@ export class PaintInteraction {
 		}
 	}
 
+	/** A drag consumes activation while leaving ordinary presses intact. */
+	suppressClick(id: number) {
+		// Destination tools may consume the native down before normal press tracking.
+		this.presses.set(id, [])
+	}
+
 	/** Prevent a release on another painted leaf from activating it. */
-	private trackPress(id: number | string, type: string, target: PaintElement | null) {
+	private trackPress(id: number | string, type: string, path: PaintElement[]) {
 		if (type.endsWith('down')) {
 			this.clicks.delete(id)
-			this.presses.set(id, ancestors(target))
+			this.presses.set(id, path)
 		}
 		else {
-			let path = this.presses.get(id)
+			let down = this.presses.get(id)
 			this.presses.delete(id)
-			if (path) {
-				let click = type !== 'pointercancel' && target && commonTarget(path, target)
-				this.clicks.set(id, click || null)
+
+			if (down) {
+				let click = type === 'pointercancel' ? null : commonTarget(down, path)
+				this.clicks.set(id, click ?? null)
 
 				// Native activation follows release in this turn. Drop canceled contacts as well.
 				setTimeout(() => this.clicks.delete(id), 0)
@@ -253,7 +274,7 @@ export class PaintInteraction {
 
 			let id = touch.identifier
 			if (type === 'touchstart') {
-				let target = this.view.$resolveEventTarget(touch.target, position.viewPoint)
+				let target = this.view.$resolveEventTarget(touch.target, position.viewPoint, position.scenePoint)
 				if (target) {
 					this.touches.set(id, target)
 				}
@@ -288,15 +309,18 @@ export class PaintInteraction {
 		if (this.view.el.localName === 'canvas' && (id === 'mouse' || (input as PointerEvent).pointerType !== 'touch')) {
 			this.view.el.style.cursor = path.find(node => node.cursor !== 'auto')?.cursor ?? this.cursor
 		}
-		changeHover(this.view, input, position, previous, path)
+
+		return changeHover(this.view, input, position, previous, path)
 	}
 
 	/** Capture subsequent input on behalf of the receiving paint element. */
 	capture(id: number, target: PaintElement) {
 		let sample = this.samples.get(id)
+
 		if (!sample || !this.view.$readyForInput || !this.valid(target)) {
 			throw new Error('Pointer capture requires an active pointer and a connected target.')
 		}
+
 		if (this.captures.get(id) === target) {
 			return
 		}
@@ -321,10 +345,16 @@ export class PaintInteraction {
 		}
 
 		this.captures.delete(id)
+
 		if (!replacing && this.view.el.hasPointerCapture(id)) {
 			this.view.el.releasePointerCapture(id)
 		}
-		dispatch(new PaintPointerEvent(this.view, sample.input as PointerEvent, 'lostpointercapture', target, sample.position))
+
+		let event = new PaintPointerEvent(this.view, sample.input as PointerEvent, 'lostpointercapture', target, sample.position)
+		
+		this.view.fire('lostpointercapture', event)
+		dispatch(event)
+
 		if (refresh && !this.captures.has(id)) {
 			this.retest(id, sample)
 		}

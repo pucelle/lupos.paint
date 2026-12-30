@@ -4,8 +4,8 @@ import {Direction, Matrix} from 'ff-kit'
 import {computed, Effector, hasSubscribers, runTracked, trackGetOne, untrack, UpdateQueue} from 'lupos'
 import {expect, test, vi} from 'vitest'
 import {
-	CurvePath, fade, fly, Line, MemoryRenderer, paint, PaintComment, PaintComponent, PaintElement,
-	PaintGroup, PaintNode, PaintScene, Path, Rect, Stack, Transition,
+	CurvePath, fade, fly, Line, Mask, MemoryRenderer, paint, PaintComment, PaintComponent, PaintElement,
+	PaintGroup, PaintNode, PaintScene, Path, Rect, Row, Stack, Transition,
 } from 'lupos.paint'
 
 
@@ -102,6 +102,132 @@ test('a pending world matrix keeps its original value when another output joins'
 	changes.publish()
 	expect(tracker.willUpdate).toHaveBeenCalledTimes(2)
 	untrack(tracker)
+	scene.dispose()
+})
+
+
+test('tree edits do not subscribe the writer to membership or sibling order', async () => {
+	let scene = new PaintScene()
+	let group = new PaintGroup()
+	let child = new PaintGroup()
+	let marker = new PaintComment()
+	let rect = new Rect(4, 4)
+	scene.mount(group)
+	group.append(marker, rect)
+	await scene.untilRendered()
+
+	let writer = observe(() => {
+		group.prepend(child)
+		child.after(rect)
+		group.replaceChildren([marker, child])
+		scene.unmount(child)
+	})
+
+	expect(hasSubscribers(scene.root)).toBe(false)
+	expect(hasSubscribers(group)).toBe(false)
+	expect(hasSubscribers(marker)).toBe(false)
+	expect(hasSubscribers(child)).toBe(false)
+	expect(hasSubscribers(rect)).toBe(false)
+	untrack(writer)
+	scene.dispose()
+})
+
+
+test('removing a sized rectangle does not observe its displayed or authored size', async () => {
+	let scene = new PaintScene()
+	let rect = new Rect(4, 4)
+	scene.mount(rect)
+	await scene.untilRendered()
+	rect.$setLayoutSize(8, 6)
+
+	let writer = observe(() => rect.remove())
+	expect(hasSubscribers(rect, NotificationKey.LocalBox)).toBe(false)
+	expect(hasSubscribers(rect, NotificationKey.GeometryRevision)).toBe(false)
+	untrack(writer)
+	expect(rect.actualWidth).toBe(4)
+	expect(rect.actualHeight).toBe(4)
+	scene.dispose()
+})
+
+
+test('geometry writes leave layout options and ancestor dimensions unobserved', async () => {
+
+	/** A layout that also checks visibility when measuring children. */
+	class VisibleRow extends Row {
+
+		/** Excludes hidden children from measurement. */
+		override $measuresChild(child: PaintElement) {
+			return child.visible && super.$measuresChild(child)
+		}
+	}
+
+	let scene = new PaintScene()
+	let stack = new Stack()
+	let row = new VisibleRow()
+	let rect = new Rect(4, 4)
+	row.width = 20
+	row.append(rect)
+	stack.append(row)
+	scene.mount(stack)
+	await scene.untilRendered()
+
+	let writer = observe(() => {
+		rect.width = 8
+	})
+
+	expect(hasSubscribers(rect)).toBe(false)
+	expect(hasSubscribers(row)).toBe(false)
+	expect(hasSubscribers(stack)).toBe(false)
+	untrack(writer)
+
+	let reader = observe(() => [rect.layout, row.width, row.height])
+	rect.layout = {fill: true}
+	row.width = 24
+	row.height = 12
+	expect(reader.willUpdate).toHaveBeenCalledTimes(3)
+	untrack(reader)
+	await scene.untilRendered()
+	expect(rect.actualWidth).toBe(24)
+	expect(rect.actualHeight).toBe(12)
+	scene.dispose()
+})
+
+
+test('invalidating a filling child does not observe its layout options', async () => {
+	let scene = new PaintScene()
+	let stack = new Stack()
+	let rect = new Rect(4, 4)
+	rect.layout = {fill: true}
+	stack.append(rect)
+	scene.mount(stack)
+	await scene.untilRendered()
+
+	let writer = observe(() => rect.invalidateLayout())
+	expect(hasSubscribers(rect, NotificationKey.Layout)).toBe(false)
+	untrack(writer)
+	scene.dispose()
+})
+
+
+test('scheduling mask placement does not observe the child or its consumer', async () => {
+	let scene = new PaintScene()
+	let child = new Rect(1, 1)
+	let mask = new Mask(child)
+	let rect = new Rect(4, 4)
+	rect.mask = mask
+	scene.mount(rect)
+	await scene.untilRendered()
+
+	let writer = observe(() => {
+		child.invalidateArrangement()
+		mask.invalidate()
+	})
+
+	expect(hasSubscribers(child)).toBe(false)
+	expect(hasSubscribers(rect)).toBe(false)
+	untrack(writer)
+	await scene.untilRendered()
+	expect(mask.pending).toBe(false)
 	scene.dispose()
 })
 
@@ -248,15 +374,15 @@ test('coincident world transforms recheck subscriptions at publication', async (
 })
 
 
-test('internal placement reads leave the public tree and geometry getters reactive', async () => {
+test('internal placement reads leave public geometry reactive', async () => {
 	let scene = new PaintScene()
 	let group = new PaintGroup()
 	let rect = new Rect(4, 2)
 	group.append(rect)
 	scene.mount(group)
 	await scene.untilRendered()
-	let internal = observe(() => [group.$children, rect.$parent, rect.$authoredTransform, group.$targetLocalBox])
-	let external = observe(() => [group.children, rect.parent, rect.transform, group.targetLocalBox])
+	let internal = observe(() => [rect.$authoredTransform, group.$targetLocalBox])
+	let external = observe(() => [rect.transform, group.targetLocalBox])
 	rect.transform = Matrix.i().translate(5, 6)
 	await scene.untilRendered()
 	expect(internal.willUpdate).not.toHaveBeenCalled()
@@ -334,7 +460,8 @@ test('both endpoints settle before either renderer presents a frame', async () =
 	left.append(a)
 	right.append(b)
 	right.transform = Matrix.i().translate(60, 8)
-	scene.root.append(link, left, right)
+	scene.mount(link)
+	scene.root.append(left, right)
 	await scene.untilRendered()
 	let line = link.children[0] as Line
 	expect([line.x1, line.x2]).toEqual([10, 60])
@@ -379,14 +506,14 @@ test('both endpoints settle before either renderer presents a frame', async () =
 	await scene.untilRendered()
 	expect(hasSubscribers(replacement, 'worldTransform')).toBe(false)
 	replacement.width = 30
-	scene.root.append(link)
+	scene.mount(link)
 	await scene.untilRendered()
 	expect((link.children[0] as Line).x1).toBe(35)
 	scene.dispose()
 })
 
 
-test('replacing the rendered nodes does not invalidate scene or parent reads', async () => {
+test('replacing rendered nodes does not invalidate relative box reads', async () => {
 	let scene = new PaintScene()
 	let source = new Rect(10, 5)
 
@@ -394,12 +521,13 @@ test('replacing the rendered nodes does not invalidate scene or parent reads', a
 	class Marker extends PaintComponent {
 		protected override render() {
 			let box = source.getBoxRelativeTo(this)
-			return this.parent && box ? new Rect(box.width, 2) : null
+			return box ? new Rect(box.width, 2) : null
 		}
 	}
 
 	let marker = new Marker()
-	scene.root.append(source, marker)
+	scene.mount(source)
+	scene.mount(marker)
 	await scene.untilRendered()
 	expect(marker.localBox?.width).toBe(10)
 	let update = vi.spyOn(marker, 'update')
@@ -432,7 +560,8 @@ test('computed properties reconnect to stable layout outputs without a layout re
 	}
 
 	let mirror = new Mirror()
-	scene.root.append(source, mirror)
+	scene.mount(source)
+	scene.mount(mirror)
 	await scene.untilRendered()
 	expect(mirror.localBox?.width).toBe(14)
 	let box = source.localBox
@@ -449,7 +578,7 @@ test('computed properties reconnect to stable layout outputs without a layout re
 	await scene.untilRendered()
 	source.width = 14
 	await scene.untilRendered()
-	scene.root.append(mirror)
+	scene.mount(mirror)
 	await scene.untilRendered()
 	expect(mirror.localBox?.width).toBe(28)
 	scene.dispose()
@@ -525,33 +654,109 @@ test('logical paths observe edits independently of bounds and styling', async ()
 })
 
 
-test('tree order and sibling reads follow markers, moves and connection changes', async () => {
-	let scene = new PaintScene()
+test('ordinary tree reads do not subscribe to structural changes', () => {
 	let group = new PaintGroup()
 	let a = new Rect()
 	let b = new Rect()
 	group.append(a, b)
-	let order = observe(() => PaintNode.compareTreeOrder(a, b))
-	let sibling = observe(() => a.nextSibling)
-	let mount = observe(() => b.attached)
+
+	let reader = observe(() => [
+		group.children, group.childNodes, group.firstChild, group.lastChild,
+		a.parent, a.scene, a.attached, a.nextSibling, b.previousSibling,
+		group.contains(a), a.closest(PaintGroup), b.isDescendantOf(group),
+		PaintNode.compareTreeOrder(a, b), PaintNode.sortTreeOrder([b, a]),
+	])
+
+	expect(hasSubscribers(group)).toBe(false)
+	expect(hasSubscribers(a)).toBe(false)
+	expect(hasSubscribers(b)).toBe(false)
+	untrack(reader)
+})
+
+
+test('child list edits leave a rendered count unchanged until the component updates', async () => {
+	let scene = new PaintScene()
+	let source = new PaintGroup()
+
+	/** Displays the number of children at the time of rendering. */
+	class Counter extends PaintComponent {
+
+		protected override render() {
+			return new Rect(source.children.length, 1)
+		}
+	}
+
+	let counter = new Counter()
+	source.append(new Rect())
+	scene.mount(source)
+	scene.mount(counter)
+	await scene.untilRendered()
+	expect(counter.localBox?.width).toBe(1)
+
+	source.append(new Rect())
+	await scene.untilRendered()
+	expect(counter.localBox?.width).toBe(1)
+
+	counter.willUpdate()
+	await scene.untilRendered()
+	expect(counter.localBox?.width).toBe(2)
+	scene.dispose()
+})
+
+
+test('relative transforms follow detached parent changes and scene membership', async () => {
+	let group = new PaintGroup()
+	let left = new Rect()
+	let right = new Rect()
+	group.append(left, right)
+	let reader = observe(() => left.getTransformRelativeTo(right))
+	right.remove()
+	expect(reader.willUpdate).toHaveBeenCalled()
+	untrack(reader)
+
+	let scene = new PaintScene()
 	scene.mount(group)
 	await scene.untilRendered()
-	expect(mount.willUpdate).toHaveBeenCalled()
-	sibling.willUpdate.mockClear()
-	order.willUpdate.mockClear()
-	let marker = new PaintComment()
-	a.after(marker)
-	expect(a.nextSibling).toBe(marker)
-	expect(sibling.willUpdate).toHaveBeenCalled()
-	group.append(a)
-	expect(PaintNode.compareTreeOrder(a, b)).toBeGreaterThan(0)
-	expect(order.willUpdate).toHaveBeenCalled()
-	group.remove()
-	expect(b.scene).toBeNull()
-	untrack(mount)
-	untrack(order)
-	untrack(sibling)
+	reader = observe(() => left.getTransformRelativeTo(right))
+	expect(left.getTransformRelativeTo(right)).toBeNull()
+	scene.mount(right)
+	expect(reader.willUpdate).toHaveBeenCalledOnce()
+	await scene.untilRendered()
+	expect(runTracked(reader, () => left.getTransformRelativeTo(right))).not.toBeNull()
+
+	left.remove()
+	expect(reader.willUpdate).toHaveBeenCalledTimes(2)
+	expect(left.getTransformRelativeTo(right)).toBeNull()
+	untrack(reader)
 	scene.dispose()
+})
+
+
+test('relative transforms follow detached roots joining and splitting but ignore sibling order', () => {
+	let root = new PaintGroup()
+	let branch = new PaintGroup()
+	let left = new Rect()
+	let right = new Rect()
+	root.append(left)
+	branch.append(right)
+	branch.transform = Matrix.i().translate(8, 0)
+
+	let read = () => right.getTargetTransformRelativeTo(left)
+	let reader = observe(read)
+	expect(read()).toBeNull()
+
+	root.append(branch)
+	expect(reader.willUpdate).toHaveBeenCalledOnce()
+	expect(runTracked(reader, read)?.e).toBe(8)
+
+	left.after(new PaintComment())
+	root.append(left)
+	expect(reader.willUpdate).toHaveBeenCalledOnce()
+
+	branch.remove()
+	expect(reader.willUpdate).toHaveBeenCalledTimes(2)
+	expect(read()).toBeNull()
+	untrack(reader)
 })
 
 

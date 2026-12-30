@@ -1,29 +1,31 @@
-import type {Disposable, TemplateMaker} from 'lupos'
+import type {Disposable, FlatTemplateParts, Part, PartPositionType, TemplateMaker} from 'lupos'
 import type {PaintElement} from '../core/nodes/element'
 import type {PaintNode} from '../core/nodes/node'
 import {PaintTemplate} from './template'
-import type {PaintTemplateSlot} from './template-slot'
+
+
+/** Represents a disposable template part. A `null` position skips connection callbacks. */
+export type PaintTemplatePart =
+	| readonly [Part & Disposable, PartPositionType]
+	| readonly [Disposable, null]
 
 
 /** State and closures created once per instance of a compiled paint literal. */
 export interface PaintTemplateInitResult {
 
-	/** Static roots and dynamic ranges in source order. */
-	roots: readonly (PaintNode | PaintTemplateSlot)[]
+	/** The root nodes in source order, including markers for dynamic ranges. */
+	roots: readonly PaintNode[]
 
 	/** Apply dynamic inputs after render tracking has ended. */
 	update?(values: readonly unknown[], previous: readonly unknown[] | undefined): void
 
-	/** Release event handlers and nested slots when this instance is discarded. */
-	parts?: readonly Disposable[]
+	/** The slots, projections, and disposable blocks managed by the template lifecycle. */
+	parts?: FlatTemplateParts<PaintTemplatePart>
 }
 
 
 /** A dynamic tag can supply its own already constructed element. */
 export type PaintTemplateInitFN = (context: unknown, element?: PaintElement) => PaintTemplateInitResult
-
-/** Compatibility with the original paint initializer type. */
-export type PaintTemplateInstance = PaintTemplateInitResult
 
 
 /** Shared initialization code hoisted once per compiled literal. */

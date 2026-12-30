@@ -167,7 +167,7 @@ export abstract class PaintElement<E = {}> extends EventFirer<PaintElementEvents
 		}
 
 		cancelTransitions(this)
-		this.scene!.$updater.detach(this)
+		this.scene!.$detach(this)
 	}
 
 	/** Clip the element or the entire group in its local coordinates. */

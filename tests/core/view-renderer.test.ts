@@ -37,6 +37,34 @@ describe('Shared renderer views', () => {
 		scene.dispose()
 	})
 
+	test('an anchor follows its ancestors until playback ends even if a leave frame remains', async () => {
+		let renderer = createTarget()
+		let scene = new PaintScene(renderer)
+		let view = new PaintView(renderer)
+		let group = new PaintGroup()
+		let rect = new Rect(20, 10)
+		group.appendChild(rect)
+		scene.mount(group)
+		scene.transitions.manual = true
+		await scene.untilRendered()
+
+		view.viewer.anchorElement(rect)
+		let leave = new Transition(group, true)
+		leave.leave(fade({duration: 100}))
+		await scene.untilRendered()
+		scene.transitions.advance(50)
+		await scene.untilRendered()
+		expect(view.viewer.hasAnchored()).toBe(true)
+
+		scene.transitions.advance(50)
+		await scene.transitions.untilEnd()
+		expect(group.worldOpacity).toBe(0)
+		expect(view.viewer.hasAnchored()).toBe(false)
+		leave.cancel()
+		view.dispose()
+		scene.dispose()
+	})
+
 	test('view disposal releases both renderers and suspended navigation listeners', () => {
 		let renderer = createTarget()
 		let scene = new PaintScene(renderer)

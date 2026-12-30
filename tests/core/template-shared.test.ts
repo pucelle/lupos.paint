@@ -3,7 +3,7 @@ import {describe, expect, test, vi} from 'vitest'
 import {CacheBlock, CompiledTemplateResult, DIRECT_PART_CHANGE, PartPositionType, SlotContentType} from 'lupos'
 import {
 	isPaintCompiledTemplateResult, PaintCacheBlock, PaintCompiledTemplateResult, PaintForBlock, PaintGroup, PaintPartDelegator,
-	PaintTemplateMaker, PaintTemplateResult, PaintTemplateSlot, Rect,
+	PaintTemplateMaker, PaintTemplateSlot, Rect,
 } from 'lupos.paint'
 
 
@@ -98,24 +98,19 @@ describe('Paint host for shared templates', () => {
 		slot.dispose()
 	})
 
-	test('resolves a single slot or block marker to its current first node', () => {
+	test('resolves the first physical root as a marker gains and loses content', () => {
 		let rect = new Rect()
-		let slot = new PaintTemplateSlot()
-		let template = new PaintTemplateMaker(() => ({roots: [slot]})).make(null)
-		expect(template.getFirstNode()).toBeNull()
-		slot.update(rect)
-		expect(template.getFirstNode()).toBe(rect)
-		slot.dispose()
-
 		let block = new PaintForBlock(null)
 		let loop = new PaintTemplateMaker(() => ({roots: [block.marker]})).make(null)
 		expect(loop.getFirstNode()).toBe(block.marker)
 		block.range.replace([rect])
 		expect(loop.getFirstNode()).toBe(rect)
+		block.range.remove()
+		expect(loop.getFirstNode()).toBe(block.marker)
 		block.dispose()
 	})
 
-	test('retains Paint identity, inputs and compatibility names', () => {
+	test('retains Paint template identity and inputs', () => {
 		let rect = new Rect()
 		let owner = {}
 		let maker = new PaintTemplateMaker(() => ({
@@ -131,10 +126,9 @@ describe('Paint host for shared templates', () => {
 		expect(PaintCompiledTemplateResult).toBe(CompiledTemplateResult)
 		expect(isPaintCompiledTemplateResult(result)).toBe(true)
 		expect(isPaintCompiledTemplateResult(new CompiledTemplateResult({}, [], owner))).toBe(false)
-		expect(PaintTemplateResult).toBe(PaintCompiledTemplateResult)
 		expect(new PaintTemplateSlot(null, null, SlotContentType.Node).knownContentType).toBe(SlotContentType.Node)
 		expect(template.canUpdateBy(result)).toBe(true)
-		expect(template.canUpdateBy(new PaintTemplateResult(maker, [], {}))).toBe(false)
+		expect(template.canUpdateBy(new PaintCompiledTemplateResult(maker, [], {}))).toBe(false)
 		expect(template.getFirstNode()).toBe(rect)
 		expect(rect.width).toBe(15)
 	})
@@ -149,14 +143,14 @@ describe('Paint host for shared templates', () => {
 		let slot = new PaintTemplateSlot(group)
 		let block: PaintCacheBlock = new PaintCacheBlock(slot)
 		expect(PaintCacheBlock).toBe(CacheBlock)
-		let first = new PaintTemplateResult(maker, [], 'a')
+		let first = new PaintCompiledTemplateResult(maker, [], 'a')
 		block.update(first)
 		let rect = group.childNodes[0]
 		block.update(null)
 		expect(group.childNodes).toHaveLength(0)
 		block.update(first)
 		expect(group.childNodes[0]).toBe(rect)
-		block.update(new PaintTemplateResult(maker, [], 'b'))
+		block.update(new PaintCompiledTemplateResult(maker, [], 'b'))
 		expect(group.childNodes[0]).not.toBe(rect)
 		expect(released).toEqual(['a'])
 		slot.dispose()

@@ -112,13 +112,6 @@ export class PaintComponent<E = {}> extends PaintGroup<E & PaintComponentEvents>
 	$projection: PaintProjection | null = null
 
 	/**
-	 * Whether should delay the connection for template assigning properties firstly.
-	 * When create instance directly and manually, it persist `false.`
-	 * @internal
-	 */
-	$templateOwned = false
-
-	/**
 	 * The flags for the next content slot connection, or `undefined` if none is pending.
 	 * A value of `0` is valid.
 	 */
@@ -144,24 +137,6 @@ export class PaintComponent<E = {}> extends PaintGroup<E & PaintComponentEvents>
 	/** Whether is disconnecting. */
 	get disconnecting(): boolean {
 		return !!this.pendingDisconnect
-	}
-
-	/** Called when the node attaches to a scene. Connects a manually mounted component. */
-	protected override onAttach() {
-		super.onAttach()
-
-		if (!this.$templateOwned && this.scene) {
-			this.afterConnectCallback(PartCallbackParameterMask.AsDirectNode)
-		}
-	}
-
-	/** Called when the node detaches. Immediately disconnects a manually mounted component. */
-	protected override onDetach() {
-		if (!this.$templateOwned) {
-			this.beforeDisconnectCallback(PartCallbackParameterMask.MoveImmediately)
-		}
-
-		super.onDetach()
 	}
 
 	/**

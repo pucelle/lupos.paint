@@ -1,3 +1,5 @@
+import {PartCallbackParameterMask} from 'lupos'
+import type {PaintComponent} from './component'
 import {PaintSceneTransitions} from './scene-transitions'
 import type {PaintElement} from './nodes/element'
 import {PaintGroup} from './nodes/group'
@@ -22,6 +24,9 @@ export class PaintScene {
 
 	/** Replace the array only on membership changes so a pass can keep its original order. */
 	private targets: readonly PaintRenderer[] = []
+
+	/** Components connected explicitly by this scene, including mounted roots. */
+	private components = new Set<PaintComponent>()
 
 	/** Disposed scenes ignore already queued callbacks. */
 	private closed = false
@@ -158,10 +163,38 @@ export class PaintScene {
 		throwPaintErrors(errors, 'Failed to clear paint renderers.')
 	}
 
-	/** Add an initialized subtree. The same instance can later be moved or remounted. */
+	/** Attaches a subtree and connects its root if it is a component. */
 	mount(node: PaintNode) {
 		this.ensureLive()
 		this.root.appendChild(node)
+
+		if (node.isComponent() && node.scene === this) {
+			this.connectComponent(node)
+		}
+	}
+
+	/**
+	 * Connects a manually inserted component until it leaves this scene.
+	 * Templates manage their own components.
+	 */
+	connectComponent(component: PaintComponent) {
+		if (component.scene !== this || component.$detaching) {
+			throw new Error('The component must be attached to this scene.')
+		}
+
+		if (!component.connected) {
+			this.components.add(component)
+			component.afterConnectCallback(PartCallbackParameterMask.AsDirectNode)
+		}
+	}
+
+	/** @internal Disconnects a scene-owned component before releasing its pending updates. */
+	$detach(element: PaintElement) {
+		if (element.isComponent() && this.components.delete(element)) {
+			element.beforeDisconnectCallback(PartCallbackParameterMask.MoveImmediately)
+		}
+
+		this.$updater.detach(element)
 	}
 
 	/** Remove a subtree belonging to this scene. */

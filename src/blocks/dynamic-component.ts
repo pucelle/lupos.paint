@@ -1,6 +1,6 @@
 import {Part, PartCallbackParameterMask} from 'lupos'
 import {PaintElement} from '../core/nodes/element'
-import {PaintProjection, PaintProjectionInput} from '../template/projection'
+import {PaintProjectionSource, PaintProjectionInput} from '../template/projection'
 import type {PaintTemplate} from '../template/template'
 import type {PaintCompiledTemplateResult} from '../template/template-result-compiled'
 import type {PaintTemplateSlot} from '../template/template-slot'
@@ -22,11 +22,11 @@ export class PaintDynamicComponentBlock implements Part {
 	/** The constructor of the active element. */
 	private type?: ElementConstructor
 
-	/** Property and event instructions bound to the current element. */
-	private bindings?: PaintTemplate
+	/** The template that owns the active element and its bindings. */
+	private template?: PaintTemplate
 
 	/** The calling template owns children independently of constructor identity. */
-	private projection?: PaintProjection
+	private projectionSource?: PaintProjectionSource
 
 	constructor(slot: PaintTemplateSlot) {
 		this.slot = slot
@@ -35,7 +35,7 @@ export class PaintDynamicComponentBlock implements Part {
 	/** Called after connection. Reconnects projected children when a cached branch returns. */
 	afterConnectCallback(param: PartCallbackParameterMask | 0) {
 		this.connected = true
-		this.projection?.afterConnectCallback(param)
+		this.projectionSource?.afterConnectCallback(param)
 	}
 
 	/**
@@ -44,16 +44,16 @@ export class PaintDynamicComponentBlock implements Part {
 	 */
 	beforeDisconnectCallback(param: PartCallbackParameterMask | 0) {
 		this.connected = false
-		return this.projection?.beforeDisconnectCallback(param)
+		return this.projectionSource?.beforeDisconnectCallback(param)
 	}
 
 	/** Update the dynamic component constructor. */
 	update(type: ElementConstructor, result: PaintCompiledTemplateResult, children?: PaintProjectionInput) {
-		if (this.bindings && this.type === type) {
-			this.slot.updateExternalTemplate(this.bindings, result.values)
+		if (this.template && this.type === type) {
+			this.slot.updateExternalTemplate(this.template, result.values)
 
 			if (children) {
-				this.projection!.update(children)
+				this.projectionSource!.update(children)
 			}
 			return
 		}
@@ -68,34 +68,31 @@ export class PaintDynamicComponentBlock implements Part {
 				throw new TypeError('A dynamic paint tag with children must create a PaintGroup.')
 			}
 
-			if (this.projection) {
-				this.projection.retarget(element)
+			if (this.projectionSource) {
+				this.projectionSource.retarget(element)
 			}
 			else {
-				this.projection = new PaintProjection(element)
+				this.projectionSource = new PaintProjectionSource(element)
 			}
 
-			this.projection.update(children)
+			this.projectionSource.update(children)
 		}
 
-		let bindings = result.maker.make(result.context, element)
-		this.slot.updateExternalTemplate(bindings, result.values)
+		let template = result.maker.make(result.context, element)
+		this.slot.updateExternalTemplate(template, result.values)
 
-		this.bindings?.dispose()
-		this.bindings = bindings
+		this.template?.dispose()
+		this.template = template
 		this.type = type
 
 		if (this.connected) {
-			this.projection?.afterConnectCallback(0)
+			this.projectionSource?.afterConnectCallback(0)
 		}
 	}
 
 	/** The enclosing template owns the insertion slot itself. */
 	dispose() {
-		this.bindings?.dispose()
-		this.projection?.dispose()
+		this.template?.dispose()
+		this.projectionSource?.dispose()
 	}
 }
-
-
-export {PaintDynamicComponentBlock as PaintDynamicComponent}

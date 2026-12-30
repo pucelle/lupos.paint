@@ -384,7 +384,8 @@ async function testGeometryObservation() {
 	document.body.append(svg.el, canvas.el)
 	let context = canvas.el.getContext('2d')
 	let link = new Link()
-	scene.root.append(a, b, link)
+	scene.root.append(a, b)
+	scene.mount(link)
 	for (let y of [5, 35]) {
 		a.transform = Matrix.i().translate(10, y)
 		b.transform = Matrix.i().translate(90, y)

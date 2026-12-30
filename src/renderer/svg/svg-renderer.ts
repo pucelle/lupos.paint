@@ -37,19 +37,9 @@ export class SVGRenderer extends PaintViewRenderer<SVGSVGElement> {
 	}
 
 	/** Preserve the host viewBox, CSS transforms and aspect ratio. */
-	clientToView(point: Coord) {
+	get viewToClientTransform(): Matrix | null {
 		let matrix = this.el.getScreenCTM?.()
-		if (!matrix || matrix.a * matrix.d === matrix.b * matrix.c) {
-			return null
-		}
-
-		return Matrix.fromMatrixLike(matrix).inverse().transformPoint(point)
-	}
-
-	/** Map a user-space point through the outer SVG only. */
-	viewToClient(point: Coord) {
-		let matrix = this.el.getScreenCTM?.()
-		return matrix ? Matrix.fromMatrixLike(matrix).transformPoint(point) : null
+		return matrix ? Matrix.fromMatrixLike(matrix) : null
 	}
 
 	/** Native picking requires a displayed SVG in the document. */

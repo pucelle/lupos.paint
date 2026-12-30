@@ -2,6 +2,7 @@ import {Matrix} from 'ff-kit'
 import {getIncrementalId} from 'lupos'
 import type {PaintElement, PaintResource} from '../../core'
 import type {PaintSource} from '../../elements'
+import {ResourceReferences} from '../helpers/resource-references'
 import {createSVG, setAttribute} from './helpers/attributes'
 import {updateGradient} from './resources/gradient'
 import {SVGTree} from './svg-tree'
@@ -34,7 +35,18 @@ export class SVGResources {
 	private entries = new Map<PaintResource, Definition>()
 
 	/** A graphic moving between resource trees can temporarily have two native handles. */
-	private references = new Map<SVGElement, Set<PaintResource>>()
+	private references = new ResourceReferences<SVGElement>({
+		ensure: resource => this.ensure(resource),
+		acquire: resource => {
+			this.entries.get(resource)!.users++
+			this.unused.delete(resource)
+		},
+		release: resource => {
+			if (--this.entries.get(resource)!.users === 0) {
+				this.unused.add(resource)
+			}
+		},
+	})
 
 	/** Delay deletion until all old and new consumers have been reconciled. */
 	private unused = new Set<PaintResource>()
@@ -51,7 +63,7 @@ export class SVGResources {
 		let old = this.view
 		this.view = view
 
-		if (old.a !== view.a || old.b !== view.b || old.c !== view.c || old.d !== view.d) {
+		if (!Matrix.sameLinearPart(old, view)) {
 			for (let entry of this.entries.values()) {
 				entry.tree?.resample(view)
 			}
@@ -60,36 +72,7 @@ export class SVGResources {
 
 	/** Fill and stroke using the same resource on a node count as one consumer. */
 	update(el: SVGElement, node: PaintElement) {
-		let previous = this.references.get(el)
-
-		if (!node.$resources?.size) {
-			if (previous) {
-				this.release(el)
-			}
-			return
-		}
-
-		let next = new Set(node.$resources.values())
-		for (let resource of next) {
-			this.ensure(resource)
-		}
-
-		if (previous) {
-			for (let resource of previous) {
-				if (!next.has(resource)) {
-					this.drop(resource)
-				}
-			}
-		}
-
-		for (let resource of next) {
-			if (!previous?.has(resource)) {
-				this.entries.get(resource)!.users++
-				this.unused.delete(resource)
-			}
-		}
-
-		this.references.set(el, next)
+		this.references.update(el, node.$resources)
 	}
 
 	/** Resolve local solid colors or a definition previously synchronized by update. */
@@ -175,21 +158,7 @@ export class SVGResources {
 
 	/** Release old resources on removal, replacement or culling. */
 	release(el: SVGElement) {
-		let previous = this.references.get(el)
-		if (previous) {
-			for (let resource of previous) {
-				this.drop(resource)
-			}
-
-			this.references.delete(el)
-		}
-	}
-
-	/** Keep zero-use definitions alive until all new consumers are known. */
-	private drop(resource: PaintResource) {
-		if (--this.entries.get(resource)!.users === 0) {
-			this.unused.add(resource)
-		}
+		this.references.update(el, null)
 	}
 
 	/** Releasing a content tree can make nested definitions collectible in this same pass. */

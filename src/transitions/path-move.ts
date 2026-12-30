@@ -1,4 +1,4 @@
-import {Matrix} from 'ff-kit'
+import {Matrix, NumberUtils} from 'ff-kit'
 import type {CurvePath} from '../geometry'
 import type {PerFrameTransitionOptions} from 'lupos'
 import type {PaintElement} from '../core/nodes/element'
@@ -25,7 +25,7 @@ export const pathMove = /*#__PURE__*/ Transition.define((_el: PaintElement, opti
 	return {
 		...options,
 		perFrame(progress) {
-			let u = Math.max(0, Math.min(1, progress))
+			let u = NumberUtils.clamp(progress, 0, 1)
 			let point = path.spacedPointAt(u)
 			let transform = orient ? Matrix.i().rotateSelf(direction(path, u) - angle) : undefined
 
