@@ -1,10 +1,17 @@
+import {trackGetOne} from 'lupos'
 import {Box, Direction, Point} from 'ff-kit'
-import {LayoutChild} from './helpers/layout-size'
+import type {LayoutChild} from './helpers/layout-size'
 import {Layout} from './layout'
+import {NotificationKey} from '../../core/notification-keys'
 
 
 /** Overlap children around a shared anchor or position them against the inner edges. */
 export class Stack extends Layout {
+
+	/** Authored translations are applied after alignment and allocation. */
+	protected override get measuresTranslations(): boolean {
+		return false
+	}
 
 	/** Default child anchor and alignment of the combined bounds within the stack. */
 	private _align = Direction.TopLeft
@@ -23,22 +30,30 @@ export class Stack extends Layout {
 	/** Shared point in stack coordinates, published when placement is committed. */
 	private anchor = Object.freeze(new Point())
 
-	/** Where the alignment located in current origin. */
+	/** Shared anchor in local stack coordinates. */
 	get alignedAnchor(): Readonly<Point> {
+		trackGetOne(this, NotificationKey.AlignedAnchor)
 		return this.anchor
 	}
 
-	/** The unpositioned children determine the same union for every parent allocation. */
+	/** Natural bounds and the most recent width-constrained anchor union. */
 	private union: Box | null = null
 
-	/** @internal Child geometry, alignment and layout options can change the union. */
-	override $invalidateMeasurement() {
+	/** The constrained width and bounds after measurement. */
+	private constrained: {width: number, bounds: Box} | null = null
+
+	/**
+	 * Clears the cached anchor bounds and returns whether invalidation should continue.
+	 * @internal
+	 */
+	override $invalidateMeasurement(alreadyQueued = false, placed = false): boolean {
 		this.union = null
-		super.$invalidateMeasurement()
+		this.constrained = null
+		return super.$invalidateMeasurement(alreadyQueued, placed)
 	}
 
 	/** Different anchors can make the minimum span larger than any single child. */
-	protected override intrinsicContent() {
+	protected override intrinsicContent(): {minWidth: number; maxWidth: number; minHeight: number; maxHeight: number} {
 		let minimum = this.anchorBounds(true)
 		let preferred = this.measureContent()
 
@@ -51,24 +66,33 @@ export class Stack extends Layout {
 	}
 
 	/** Measure without changing the anchor used for the current frame. */
-	protected override measureContent() {
-		return this.union ??= this.anchorBounds(false)
+	protected override measureContent(width: number | null = null): Box {
+		let natural = this.union ??= this.anchorBounds(false)
+		if (width === null || width >= natural.width) {
+			return natural
+		}
+
+		if (this.constrained?.width !== width) {
+			this.constrained = {width, bounds: this.anchorBounds(false, width)}
+		}
+
+		return this.constrained.bounds
 	}
 
 	/** Normalize each footprint around its own anchor before combining margins. */
-	private anchorBounds(minimum: boolean) {
+	private anchorBounds(minimum: boolean, width: number | null = null): Box {
 		let union = Box.empty()
 
-		for (let child of this.children) {
+		for (let child of this.layoutChildren) {
 			if (child.layout?.position) {
 				continue
 			}
 
-			let item = new LayoutChild(child)
+			let item = this.layoutChild(child)
 
 			let size = minimum
 				? new Box(item.natural.x, item.natural.y, item.minWidth, item.minHeight)
-				: this.allocate(item, null, null).size
+				: this.allocate(item, width, null).size
 
 			let anchor = this.childAnchor(item, size)
 			let bounds = size.translate(-anchor.x, -anchor.y)
@@ -79,7 +103,7 @@ export class Stack extends Layout {
 	}
 
 	/** Directions refer to the footprint. Explicit coordinates originate in child space. */
-	private childAnchor(item: LayoutChild, size: Box) {
+	private childAnchor(item: LayoutChild, size: Box): Point {
 		let anchor = item.options.anchor ?? this.align
 		if (anchor instanceof Direction) {
 			return size.anchorPointAt(anchor)
@@ -90,7 +114,11 @@ export class Stack extends Layout {
 	}
 
 	/** One exact dimension can establish the other through aspect ratio or wrapping. */
-	private allocate(item: LayoutChild, availableWidth: number | null, availableHeight: number | null) {
+	private allocate(
+		item: LayoutChild,
+		availableWidth: number | null,
+		availableHeight: number | null
+	): {width: number | null; height: number | null; size: Box} {
 		let {left, right, top, bottom} = item.options.position ?? {}
 		let width: number | null = null
 		let height: number | null = null
@@ -103,15 +131,27 @@ export class Stack extends Layout {
 			height = item.height(availableHeight - top - bottom - item.margin.vertical)
 		}
 
+		// Ordinary items may wrap at the offered width but never grow to fill spare space.
+		if (availableWidth !== null && !item.options.position && item.options.shrink !== 0) {
+			let space = Math.max(0, availableWidth - item.margin.horizontal)
+			if (space < item.natural.width) {
+				width = item.width(space)
+			}
+		}
+
 		let size = item.measure(width, height)
-		if (width === null && item.width(size.width) !== size.width) {
-			width = item.width(size.width)
+		let limitedWidth = width ?? item.width(size.width)
+
+		if (width === null && limitedWidth !== size.width) {
+			width = limitedWidth
 			size = item.measure(width, height)
 		}
 
-		if (height === null && item.height(size.height) !== size.height) {
+		let limitedHeight = height ?? item.height(size.height)
+
+		if (height === null && limitedHeight !== size.height) {
 			width ??= size.width
-			height = item.height(size.height)
+			height = limitedHeight
 			size = item.measure(width, height)
 		}
 
@@ -122,14 +162,16 @@ export class Stack extends Layout {
 	protected override arrangeContent(box: Readonly<Box>) {
 		let direction = this.align.toAnchorVector()
 		let target = box.anchorPointByVector(direction)
-		let origin = this.measureContent().anchorPointByVector(direction)
+		let origin = this.measureContent(box.width).anchorPointByVector(direction)
 		let shared = target.translateSelf(-origin.x, -origin.y)
+
 		if (!this.anchor.equals(shared)) {
+			this.geometryChanged(NotificationKey.AlignedAnchor, this.anchor)
 			this.anchor = Object.freeze(shared)
 		}
 
-		for (let child of this.children) {
-			let item = new LayoutChild(child)
+		for (let child of this.layoutChildren) {
+			let item = this.layoutChild(child)
 			let {width, height, size} = this.allocate(item, box.width, box.height)
 			
 			if (item.options.position) {
@@ -139,11 +181,12 @@ export class Stack extends Layout {
 				let freeY = box.height - margin.vertical - size.height
 				let x = left ?? (right === undefined ? freeX * direction.x : freeX - right)
 				let y = top ?? (bottom === undefined ? freeY * direction.y : freeY - bottom)
-				item.place(box.x + margin.left + x, box.y + margin.top + y, width, height)
+				
+				item.place(box.x + margin.left + x, box.y + margin.top + y, width, height, size)
 			}
 			else {
 				let anchor = this.childAnchor(item, size)
-				item.place(shared.x + size.x - anchor.x, shared.y + size.y - anchor.y, width, height)
+				item.place(shared.x + size.x - anchor.x, shared.y + size.y - anchor.y, width, height, size)
 			}
 		}
 	}

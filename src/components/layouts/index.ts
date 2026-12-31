@@ -1,5 +1,6 @@
 export * from './types'
 export * from './layout'
+export type {LayoutChild} from './helpers/layout-size'
 export * from './flex'
 export * from './row-column'
 export * from './stack'

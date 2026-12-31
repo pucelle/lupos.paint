@@ -34,7 +34,7 @@ export type PaintElementEvents<E> = E & PaintTransitionEvents & PaintInteractEve
 export interface PaintElement<E = {}> extends PaintNode {
 
 	/** @internal Default click action after propagation. */
-	$activate?(event: import('../../events').PaintElementEvent): void
+	$handleDefaultClick?(event: import('../../events').PaintElementEvent): void
 }
 
 

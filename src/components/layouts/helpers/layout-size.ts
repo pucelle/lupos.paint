@@ -1,6 +1,6 @@
 import {Box, BoxOffsets, NumberUtils} from 'ff-kit'
 import {LayoutAxis, LayoutConstraints, LayoutOptions, PaintElement} from '../../../core'
-import {spacing} from './spacing'
+import {spacing} from '../../../core/spacing'
 
 
 /** Translate between a child's local sizing API and its footprint in parent coordinates. */
@@ -38,7 +38,7 @@ export class LayoutChild {
 	}
 
 	/** Leave authored translation as an independent displacement after alignment. */
-	private footprint(box: Readonly<Box> | null) {
+	private footprint(box: Readonly<Box> | null): Box {
 		if (!box) {
 			return new Box(0, 0, 0, 0)
 		}
@@ -48,29 +48,41 @@ export class LayoutChild {
 	}
 
 	/** Horizontal minimum, with an explicit zero permitting overflow. */
-	get minWidth() {
+	get minWidth(): number {
+		if (this.options.fill) {
+			return Math.max(0, this.options.minWidth ?? 0)
+		}
+
 		let min = this.axes & LayoutAxis.Width ? this.child.intrinsicSizes.minWidth * this.sx : this.natural.width
 		return Math.max(0, this.options.minWidth ?? min)
 	}
 
 	/** Vertical minimum, before imposing an optional clipping allocation. */
-	get minHeight() {
+	get minHeight(): number {
+		if (this.options.fill) {
+			return Math.max(0, this.options.minHeight ?? 0)
+		}
+
 		let min = this.axes & LayoutAxis.Height ? this.child.intrinsicSizes.minHeight * this.sy : this.natural.height
 		return Math.max(0, this.options.minHeight ?? min)
 	}
 
 	/** Resolve a preferred horizontal slot within item limits. */
-	width(value: number) {
+	width(value: number): number {
 		return NumberUtils.clamp(value, this.minWidth, this.options.maxWidth ?? Infinity)
 	}
 
 	/** Resolve a preferred vertical slot within item limits. */
-	height(value: number) {
+	height(value: number): number {
 		return NumberUtils.clamp(value, this.minHeight, this.options.maxHeight ?? Infinity)
 	}
 
-	/** Convert a parent allocation to exact limits on supported axes. */
-	private limits(width: number | null, height: number | null) {
+	/** Returns exact limits, or `null` when the child uses its natural footprint. */
+	private limits(width: number | null, height: number | null): LayoutConstraints | null {
+		if (!this.axes || width === null && height === null) {
+			return null
+		}
+
 		return LayoutConstraints.exact(
 			width !== null && this.axes & LayoutAxis.Width ? width / this.sx : null,
 			height !== null && this.axes & LayoutAxis.Height ? height / this.sy : null
@@ -78,21 +90,23 @@ export class LayoutChild {
 	}
 
 	/** Query dependent dimensions without changing the live node. */
-	measure(width: number | null, height: number | null) {
-		if (!this.axes || width === null && height === null) {
-			return this.natural
-		}
-
-		return this.footprint(this.child.measureFor(this.limits(width, height)))
+	measure(width: number | null, height: number | null): Box {
+		return this.measureFor(this.limits(width, height))
 	}
 
-	/** Align the footprint origin, leaving the child's authored matrix intact. */
-	place(x: number, y: number, width: number | null, height: number | null) {
+	/** Returns the footprint for the supplied child-local limits. */
+	private measureFor(limits: LayoutConstraints | null): Box {
+		return limits ? this.footprint(this.child.measureFor(limits)) : this.natural
+	}
+
+	/** Aligns the child using the footprint measured for this allocation, when available. */
+	place(x: number, y: number, width: number | null, height: number | null, footprint?: Readonly<Box>) {
 		let limits = this.limits(width, height)
-		let box = this.measure(width, height)
+		let box = footprint ?? this.measureFor(limits)
+		
 		this.child.$setLayoutSize(
-			limits.hasDefiniteWidth ? limits.minWidth : null,
-			limits.hasDefiniteHeight ? limits.minHeight : null
+			limits?.hasDefiniteWidth ? limits.minWidth : null,
+			limits?.hasDefiniteHeight ? limits.minHeight : null
 		)
 		this.child.$setLayoutOffset(x - box.x, y - box.y)
 	}

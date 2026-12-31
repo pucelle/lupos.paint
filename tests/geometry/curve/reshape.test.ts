@@ -1,6 +1,6 @@
 import {describe, expect, test} from 'vitest'
 import {Point} from 'ff-kit'
-import {CurvePath, LineCurve, reshapeCurvePath} from '../../../src'
+import {CurvePath, LineCurve, reshapeCurvePath} from 'lupos.paint'
 
 
 describe('Test CurvePath reshape', () => {

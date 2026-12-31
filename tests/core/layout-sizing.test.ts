@@ -90,6 +90,97 @@ describe('Intrinsic sizing and dependent reflow', () => {
 		scene.dispose()
 	})
 
+	test('reversing the main axis reuses the measured slots', async () => {
+		let scene = new PaintScene()
+		let row = new Row()
+		row.width = 100
+		row.height = 40
+		row.alignItems = 'stretch'
+		let rect = new Rect(20, 10)
+		row.append(rect)
+		scene.mount(row)
+		await scene.untilRendered()
+
+		let measure = vi.spyOn(row, '$measure')
+		row.direction = 'row-reverse'
+		await scene.untilRendered()
+		expect(measure).not.toHaveBeenCalled()
+		expect(rect.worldBox).toEqual({x: 80, y: 0, width: 20, height: 40})
+
+		row.direction = 'column-reverse'
+		await scene.untilRendered()
+		expect(rect.worldBox).toEqual({x: 0, y: 30, width: 100, height: 10})
+		scene.dispose()
+	})
+
+	test('nested stretched rows bound text queries independently of depth', async () => {
+		let scene = new PaintScene()
+		let text = block('A'.repeat(60))
+		let measure = vi.spyOn(text, 'measureFor')
+		let outer = new Row()
+		outer.width = 260
+		outer.height = 180
+		outer.alignItems = 'stretch'
+
+		let parent = outer
+		for (let i = 1; i < 16; i++) {
+			let row = new Row()
+			row.alignItems = 'stretch'
+			parent.appendChild(row)
+			parent = row
+		}
+
+		parent.appendChild(text)
+		scene.mount(outer)
+		await scene.untilRendered()
+		expect(text.layoutBox).toEqual({x: 0, y: 0, width: 260, height: 180})
+		expect(text.lines).toHaveLength(3)
+		expect(measure.mock.calls.length).toBeLessThanOrEqual(8)
+
+		measure.mockClear()
+		text.text = 'B'.repeat(90)
+		await scene.untilRendered()
+		expect(text.lines).toHaveLength(4)
+		expect(measure.mock.calls.length).toBeLessThanOrEqual(8)
+
+		measure.mockClear()
+		outer.height = null
+		outer.width = 180
+		await scene.untilRendered()
+		expect(text.lines).toHaveLength(5)
+		expect(outer.layoutBox?.height).toBe(100)
+		expect(measure.mock.calls.length).toBeLessThanOrEqual(8)
+		scene.dispose()
+	})
+
+	test('stretched height honors margins and limits without affecting aligned siblings', async () => {
+		let scene = new PaintScene()
+		let row = new Row()
+		row.width = 200
+		row.height = 100
+		let stretched = new Rect(20, 10)
+		stretched.layout = {alignSelf: 'stretch', margin: [5, 0], maxHeight: 60, basis: 30}
+		let centered = new Rect(20, 20)
+		centered.layout = {alignSelf: 'center'}
+		row.append(stretched, centered)
+		scene.mount(row)
+		await scene.untilRendered()
+		expect(stretched.worldBox).toEqual({x: 0, y: 5, width: 30, height: 60})
+		expect(centered.worldBox?.y).toBe(40)
+
+		row.height = 40
+		await scene.untilRendered()
+		expect(stretched.layoutBox?.height).toBe(30)
+		expect(centered.worldBox?.y).toBe(10)
+
+		row.height = null
+		row.minHeight = 50
+		await scene.untilRendered()
+		expect(stretched.layoutBox?.height).toBe(40)
+		expect(centered.worldBox?.y).toBe(15)
+		scene.dispose()
+	})
+
 	test('automatic row height never becomes an input to the next width allocation', async () => {
 		let scene = new PaintScene()
 		let row = new Row()

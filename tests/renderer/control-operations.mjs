@@ -1,7 +1,7 @@
 import {Box, Matrix, Selections} from 'ff-kit'
 import {
 	fly, Transition, CanvasRenderer, PaintScene, PaintView, PointerTracker, Rect, ResizeController,
-	ResizeHandles, SelectionController, ViewDragger,
+	ResizeHandles, SelectionController, SelectionRect, ViewDragger,
 } from 'lupos.paint'
 
 
@@ -127,11 +127,14 @@ await scene.untilRendered()
 let dragger = new ViewDragger(node, {view, holdToStart: true, autoScroll: false})
 let starts = []
 let preview = new Rect(8, 8, 'orange')
+let previewOptions
+let previewLayer
 let offset
 let target
 dragger.on('started', event => {
 	starts.push(event.fromHold)
-	dragger.setFollowingElement(preview)
+	dragger.setFollowingElement(preview, previewOptions)
+	previewLayer = preview.parent.parent
 })
 dragger.on('moved', event => {
 	offset = preview.parent.transform.e
@@ -152,9 +155,50 @@ await gesture('touch-hold')
 check(starts.length === 2 && starts[1] && !preview.scene && camera.currentPosition.x === 0, 'long press ' + starts)
 await gesture('touch-pinch')
 check(camera.currentZoom > 1 && !dragger.dragging, 'pinch takes both contacts ' + camera.currentZoom)
+
+camera.reset()
+camera.setZoom(2, {x: 0, y: 0})
+await scene.untilRendered()
+await gesture('drag-inside')
+check(previewLayer === view.overlay.sceneLayer && offset === 10, 'default preview follows scene units')
+previewOptions = {coordinates: 'view'}
+await gesture('drag-inside')
+check(previewLayer === view.overlay.viewLayer && offset === 20, 'fixed preview follows view pixels')
 dragger.dispose()
 camera.reset()
 await scene.untilRendered()
+
+// Equal-priority draggers follow the path from target to root.
+let child = new ViewDragger(node)
+let parent = new ViewDragger(scene.root)
+let winners = []
+child.on('started', () => winners.push('child'))
+parent.on('started', () => winners.push('parent'))
+await gesture('drag-inside')
+check(winners.join() === 'child', 'child wins before parent')
+
+// Releasing the first candidate during approval must leave capture for its parent.
+child.once('will-start', () => child.cancel())
+await gesture('drag-inside')
+check(winners.join() === 'child,parent', 'parent inherits a cancelled drag')
+
+child.once('will-start', event => view.interactions.release(event.originalEvent.pointerId, child.cancel))
+await gesture('drag-inside')
+check(winners.join() === 'child,parent,parent', 'withdrawn candidate cannot reclaim the pointer')
+
+for (let interrupt of [
+	() => view.input.fire('keydown', new KeyboardEvent('keydown', {key: 'Escape'})),
+	() => window.dispatchEvent(new Event('blur')),
+]) {
+	scene.root.once('pointerdown', event => {
+		interrupt()
+		check(!view.interactions.$busy(event.pointerId), 'pending drag released on interruption')
+	})
+	await gesture('drag-inside')
+}
+check(winners.length === 3 && camera.currentPosition.x === 0, 'interrupted gestures stay cancelled')
+child.dispose()
+parent.dispose()
 
 let handles = new ResizeHandles()
 let calls = 0
@@ -168,17 +212,24 @@ let resize = new ResizeController(view, new Box(30, 0, 100, 100), {
 		return {minSize: {width: 90, height: 10}}
 	},
 })
+check(handles.connected && handles.parent === view.overlay.viewLayer, 'resize connected in view coordinates')
 resize.on('resize-finished', event => proposed = event.box)
 await view.overlay.scene.untilRendered()
 await gesture('drag-inside')
 check(proposed?.width === 90 && calls === 1 && !artwork.scene, 'edge preview and constraint ' + proposed?.width)
 resize.dispose()
+check(!handles.connected && !handles.parent, 'resize disconnected')
 await view.overlay.scene.untilRendered()
 let selection = new Selections()
 selection.select(1, 2)
+let rect = new SelectionRect({stroke: 'red'})
 let controller = new SelectionController(view, {
+	rect, fill: 'blue',
 	selection, canStart: () => true, query: () => [2, 3], mode: 'toggle', autoScroll: false,
 })
+check(controller.rect === rect && rect.stroke === 'red' && rect.fill === 'blue', 'custom selection visual')
+let mounts = 0
+rect.on('connected', () => mounts++)
 let events = []
 for (let type of ['selection-started', 'selection-updated', 'selection-finished', 'selection-ended']) {
 	controller.on(type, () => events.push(type))
@@ -189,7 +240,30 @@ check(selection.getSelected().join() === '1,3', 'custom selection wins over came
 controller.once('selection-updated', () => controller.dragger.cancel())
 await gesture('drag-inside')
 check(selection.getSelected().join() === '1,3' && !controller.rect.parent, 'cancel restores selection')
+check(mounts === 2 && !rect.connected, 'selection reconnects and disconnects on cancel')
+
+// An ordinary root dragger takes precedence even when selection registered first.
+let tool = new ViewDragger(scene.root)
+let toolStarts = 0
+tool.on('started', () => toolStarts++)
+await gesture('drag-inside')
+check(toolStarts === 1 && mounts === 2, 'root tool wins over selection')
+tool.dispose()
+
+// Reconnect pan after selection to exercise the opposite registration order.
+view.enabled = false
+view.enabled = true
+await gesture('drag-inside')
+check(events.at(-2) === 'selection-finished' && mounts === 3 && camera.currentPosition.x === 0,
+	'selection still wins when pan is registered last')
 controller.dispose()
-view.dispose()
+
+let disposed = false
+scene.root.once('pointerdown', event => {
+	view.dispose()
+	disposed = !view.interactions.$busy(event.pointerId)
+})
+await gesture('drag-inside')
+check(disposed, 'view disposal releases a pending pan')
 scene.dispose()
 host.remove()

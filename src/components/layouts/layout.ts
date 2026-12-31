@@ -1,10 +1,74 @@
+import {trackGetOne} from 'lupos'
 import {Box, NumberUtils, ObjectUtils, SizeLike} from 'ff-kit'
 import {IntrinsicSizes, LayoutAxis, LayoutConstraints, LayoutOptions, LayoutSpacing, PaintComponent, PaintElement} from '../../core'
-import {spacing} from './helpers/spacing'
+import {LayoutChild} from './helpers/layout-size'
+import {snapshotSpacing, spacing} from '../../core/spacing'
+import {NotificationKey} from '../../core/notification-keys'
 
 
 /** A component whose children determine a preferred size and receive allocations after reflow. */
 export abstract class Layout extends PaintComponent {
+
+	/** Partition only after a structural edit or a change in fill membership. */
+	private ordinary: readonly PaintElement[] | null = null
+	private filling: PaintElement[] | null = null
+
+	/** Children for intrinsic sizing, measurement and placement by the layout algorithm. */
+	protected get layoutChildren(): readonly PaintElement[] {
+		this.partitionChildren()
+		return this.ordinary!
+	}
+
+	/** Reuse the group's element list until a decoration needs a separate list. */
+	private partitionChildren() {
+		if (this.ordinary) {
+			return
+		}
+
+		let children = this.children
+		let first = children.findIndex(child => child.layout?.fill)
+		if (first < 0) {
+			this.ordinary = children
+			return
+		}
+
+		let ordinary = children.slice(0, first)
+		let filling: PaintElement[] = []
+		for (let i = first; i < children.length; i++) {
+			let child = children[i]
+			if (child.layout?.fill) {
+				filling.push(child)
+			}
+			else {
+				ordinary.push(child)
+			}
+		}
+
+		this.ordinary = ordinary
+		this.filling = filling
+	}
+
+	/** @internal Filling children receive the finished frame independently of their natural size. */
+	override $measuresChild(child: PaintElement): boolean {
+		return !child.layout?.fill
+	}
+
+	/** Forget both lists before a new measurement can read them. */
+	protected override elementsChanged(from?: number, to?: number) {
+		this.resetChildren()
+		super.elementsChanged(from, to)
+	}
+
+	/** Drop stale references to removed children and previous fill assignments. */
+	private resetChildren() {
+		this.ordinary = null
+		this.filling = null
+	}
+
+	/** Measure and place a direct child in parent units, respecting its supported axes. */
+	protected layoutChild(child: PaintElement): LayoutChild {
+		return new LayoutChild(child)
+	}
 
 	/** Frame committed during placement, independent of visual overflow. */
 	private frame: Box | null = null
@@ -24,7 +88,7 @@ export abstract class Layout extends PaintComponent {
 
 	set padding(value: LayoutSpacing) {
 		if (!ObjectUtils.deepEqual(this._padding, value)) {
-			this._padding = typeof value === 'number' ? value : Object.freeze([...value]) as LayoutSpacing
+			this._padding = snapshotSpacing(value)
 			this.paddingOffsets = spacing(value)
 			this.invalidateLayout()
 		}
@@ -115,22 +179,24 @@ export abstract class Layout extends PaintComponent {
 	}
 
 	/** Both axes accept allocations. */
-	override get layoutAxes() {
+	override get layoutAxes(): LayoutAxis {
 		return LayoutAxis.Both
 	}
 
 	/** Fixed authored dimensions isolate content changes from outer measurement. */
-	override get $layoutBoundary() {
+	override get $layoutBoundary(): boolean {
 		return this.width !== null && this.height !== null
 	}
 
 	/** Resolved local frame. */
 	override get layoutBox(): Readonly<Box> | null {
+		trackGetOne(this, NotificationKey.LayoutBox)
 		return this.frame
 	}
 
 	/** Inner rectangle after subtracting padding. */
 	get contentBox(): Readonly<Box> {
+		trackGetOne(this, NotificationKey.ContentBox)
 		return this.content
 	}
 
@@ -140,10 +206,20 @@ export abstract class Layout extends PaintComponent {
 		previous: Readonly<LayoutOptions> | null,
 		current: Readonly<LayoutOptions> | null
 	) {
+		if (!!previous?.fill !== !!current?.fill) {
+			this.resetChildren()
+		}
+
 		let {shift: _before, ...before} = previous ?? {}
 		let {shift: _after, ...after} = current ?? {}
+
 		if (!ObjectUtils.deepEqual(before, after)) {
-			this.invalidateLayout()
+			if (previous?.fill && current?.fill) {
+				this.invalidateArrangement()
+			}
+			else {
+				this.invalidateLayout()
+			}
 		}
 	}
 
@@ -175,12 +251,12 @@ export abstract class Layout extends PaintComponent {
 	}
 
 	/** Natural measurement always starts without the last parent's allocation. */
-	protected override measure() {
+	protected override measure(): Box {
 		return this.measureConstrained(new LayoutConstraints())
 	}
 
 	/** Resolve width first. A height derived from content cannot reopen width allocation. */
-	protected override measureConstrained(limits: LayoutConstraints) {
+	protected override measureConstrained(limits: LayoutConstraints): Box {
 		let width = limits.hasDefiniteWidth ? limits.minWidth : this.width
 		let height = limits.hasDefiniteHeight ? limits.minHeight : this.height
 		let {horizontal, vertical} = this.paddingOffsets
@@ -210,12 +286,12 @@ export abstract class Layout extends PaintComponent {
 	}
 
 	/** Enforce local width limits, even when the parent's offer is smaller. */
-	private limitWidth(value: number) {
+	private limitWidth(value: number): number {
 		return Math.max(0, NumberUtils.clamp(value, this.minWidth, this.maxWidth))
 	}
 
 	/** Enforce local height limits. */
-	private limitHeight(value: number) {
+	private limitHeight(value: number): number {
 		return Math.max(0, NumberUtils.clamp(value, this.minHeight, this.maxHeight))
 	}
 
@@ -225,16 +301,45 @@ export abstract class Layout extends PaintComponent {
 	/** Commit the selected measurement before placing direct children. */
 	protected override arrange() {
 		let limits = LayoutConstraints.exact(this.allocatedWidth, this.allocatedHeight)
-		let frame = this.frame = this.measureConstrained(limits)
+		let frame = this.measureConstrained(limits)
+
+		if (!this.frame?.equals(frame)) {
+			this.geometryChanged(NotificationKey.LayoutBox, this.frame)
+			this.frame = frame
+		}
+
 		let padding = this.paddingOffsets
-		this.content = new Box(
+
+		let content = new Box(
 			padding.left,
 			padding.top,
 			Math.max(0, frame.width - padding.horizontal),
 			Math.max(0, frame.height - padding.vertical)
 		)
 
+		if (!this.content.equals(content)) {
+			this.geometryChanged(NotificationKey.ContentBox, this.content)
+			this.content = content
+		}
+
 		this.arrangeContent(this.content)
+		this.arrangeFillingChildren(frame)
+	}
+
+	/** Use the full frame even when a custom layout has no ordinary children. */
+	private arrangeFillingChildren(frame: Readonly<Box>) {
+		this.partitionChildren()
+
+		if (this.filling) {
+			for (let child of this.filling) {
+				let item = this.layoutChild(child)
+				let margin = item.margin
+				let width = item.width(frame.width - margin.horizontal)
+				let height = item.height(frame.height - margin.vertical)
+				
+				item.place(frame.x + margin.left, frame.y + margin.top, width, height)
+			}
+		}
 	}
 
 	/** Apply the chosen allocations and offsets. */
@@ -242,13 +347,15 @@ export abstract class Layout extends PaintComponent {
 
 	/** @internal Preserve blank space and include any overflow in final bounds. */
 	override $updateBounds() {
-		let children = this.childBounds(true)
-		this.bounds = children && this.frame ? this.frame.union(children) : this.frame
+		this.updateGroupBounds(this.frame)
 	}
 
 	/** @internal Forget placement owned by the previous parent. */
 	override $resetLayout() {
 		super.$resetLayout()
-		this.frame = null
+		if (this.frame) {
+			this.geometryChanged(NotificationKey.LayoutBox, this.frame)
+			this.frame = null
+		}
 	}
 }

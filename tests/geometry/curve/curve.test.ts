@@ -1,6 +1,6 @@
 import {describe, expect, test} from 'vitest'
 import {Point, Vector} from 'ff-kit'
-import {ArcCurve, CubicBezierCurve, EllipseCurve, LineCurve, QuadraticBezierCurve} from '../../../src'
+import {ArcCurve, CubicBezierCurve, EllipseCurve, LineCurve, QuadraticBezierCurve} from 'lupos.paint'
 import {expectCloseTo} from '../expect-close-to'
 
 

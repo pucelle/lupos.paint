@@ -5,6 +5,7 @@
 		"target": "ES2024",
 		"lib": ["ESNext", "DOM", "DOM.Iterable"],
 		"rootDir": "src",
+		"paths": {"lupos.paint": ["./src/index.ts"]},
 		"outDir": "out",
 		"composite": false,
 		"declaration": true,

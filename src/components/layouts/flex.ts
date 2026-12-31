@@ -1,8 +1,8 @@
-import type {Box} from 'ff-kit'
+import type {Box, SizeLike} from 'ff-kit'
 import type {IntrinsicSizes, LayoutAlignment} from '../../core'
 import {allocateFlex, FlexAllocationItem} from './helpers/flex-allocator'
 import {distributeSpace, FlexAxis} from './helpers/flex-axis'
-import {LayoutChild} from './helpers/layout-size'
+import type {LayoutChild} from './helpers/layout-size'
 import {Layout} from './layout'
 import type {FlexDirection, FlexJustifyContent} from './types'
 
@@ -16,13 +16,10 @@ interface FlexSlot extends FlexAllocationItem {
 	/** Resolved item alignment. */
 	align: LayoutAlignment
 
-	/** Main-axis space excluding margins. */
-	main: number
-
-	/** Required cross-axis space before stretching. */
+	/** The cross-axis size used to measure and align this child. */
 	cross: number
 
-	/** Automatic height remains unassigned unless vertical allocation changes it. */
+	/** The measured or assigned height. `null` allows automatic sizing. */
 	height: number | null
 }
 
@@ -50,6 +47,11 @@ interface FlexMeasurement {
 /** Single-line flexible layout with width-dependent text reflow. */
 export class Flex extends Layout {
 
+	/** Authored translations are applied after alignment and allocation. */
+	protected override get measuresTranslations(): boolean {
+		return false
+	}
+
 	/** Calculated slots belong to this container alone. */
 	private calculation: FlexMeasurement | null = null
 
@@ -65,9 +67,16 @@ export class Flex extends Layout {
 
 	set direction(value: FlexDirection) {
 		if (this._direction !== value) {
+			let previous = this.axis
 			this._direction = value
 			this.axis = new FlexAxis(value)
-			this.invalidateLayout()
+
+			if (previous.horizontal === this.axis.horizontal) {
+				this.invalidateArrangement()
+			}
+			else {
+				this.invalidateLayout()
+			}
 		}
 	}
 
@@ -113,22 +122,25 @@ export class Flex extends Layout {
 		}
 	}
 
-	/** @internal Invalidate slot calculations with the rest of the measurement cache. */
-	override $invalidateMeasurement() {
+	/**
+	 * Clears the flex calculation and returns whether invalidation should continue.
+	 * @internal
+	 */
+	override $invalidateMeasurement(alreadyQueued = false, placed = false): boolean {
 		this.calculation = null
-		super.$invalidateMeasurement()
+		return super.$invalidateMeasurement(alreadyQueued, placed)
 	}
 
 	/** Aggregate minimum dimensions, including gaps only between real elements. */
 	protected override intrinsicContent(): IntrinsicSizes {
 		let row = this.axis.horizontal
-		let gap = Math.max(0, this.children.length - 1) * this.gap
+		let gap = Math.max(0, this.layoutChildren.length - 1) * this.gap
 		let minWidth = row ? gap : 0
 		let minHeight = row ? 0 : gap
 		let maxHeight = minHeight
 
-		for (let child of this.children) {
-			let item = new LayoutChild(child)
+		for (let child of this.layoutChildren) {
+			let item = this.layoutChild(child)
 			let width = item.minWidth + item.margin.horizontal
 			let height = item.minHeight + item.margin.vertical
 			let upper = (item.options.maxHeight ?? child.intrinsicSizes.maxHeight) + item.margin.vertical
@@ -143,7 +155,7 @@ export class Flex extends Layout {
 	}
 
 	/** Resolve each distinct constraint pair once before placing children. */
-	protected override measureContent(width: number | null, height: number | null) {
+	protected override measureContent(width: number | null, height: number | null): SizeLike {
 		let result = this.calculation
 		if (!result || result.width !== width || result.height !== height) {
 			result = this.calculation = this.calculate(width, height)
@@ -157,7 +169,7 @@ export class Flex extends Layout {
 	/** Columns resolve widths before computing bases. Rows finalize widths before measuring heights. */
 	private calculate(width: number | null, height: number | null): FlexMeasurement {
 		let row = this.axis.horizontal
-		let items = this.children.map(child => new LayoutChild(child))
+		let items = this.layoutChildren.map(child => this.layoutChild(child))
 		let available = row ? width : height
 		let across = row ? height : width
 
@@ -174,22 +186,22 @@ export class Flex extends Layout {
 			spacing += this.axis.mainMargin(item.margin)
 		}
 
-		let sizes = available === null ? null : allocateFlex(available - spacing, slots).sizes
+		allocateFlex(available === null ? null : available - spacing, slots)
+
 		let main = spacing
 		let cross = 0
 		
-		for (let [i, slot] of slots.entries()) {
+		for (let slot of slots) {
 			let item = slot.item
-			slot.main = sizes?.[i] ?? (row ? item.width(slot.basis) : item.height(slot.basis))
 
-			if (row) {
+			if (row && slot.height === null) {
 				let height = item.measure(slot.main, null).height
 				slot.cross = item.height(height)
 				if (slot.cross !== height) {
 					slot.height = slot.cross
 				}
 			}
-			else {
+			else if (!row) {
 				let automatic = slot.main === slot.height && item.options.basis === undefined
 				slot.height = automatic ? null : slot.main
 			}
@@ -211,8 +223,12 @@ export class Flex extends Layout {
 		let height: number | null = null
 
 		if (row) {
-			let definite = align === 'stretch' && space !== null ? item.height(space) : null
-			basis ??= item.measure(null, definite).width
+			if (align === 'stretch' && space !== null) {
+				cross = item.height(space)
+				height = cross
+			}
+
+			basis ??= item.measure(null, height).width
 		}
 		else {
 			let preferred = item.natural.width
@@ -254,7 +270,7 @@ export class Flex extends Layout {
 			let offset = align === 'end' ? free : align === 'center' ? free / 2 : 0
 			let {x, y} = this.axis.position(box, item.margin, start, offset, slot.main)
 			let width = row ? slot.main : slot.cross
-			let height = row && align === 'stretch' ? item.height(space) : slot.height
+			let height = row && align === 'stretch' && result.height === null ? item.height(space) : slot.height
 
 			item.place(x, y, width, height)
 			start += slot.main + this.axis.mainMargin(item.margin) + this.gap + extra

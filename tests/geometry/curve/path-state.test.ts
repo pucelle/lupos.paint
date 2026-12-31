@@ -1,6 +1,6 @@
 import {Matrix, Point} from 'ff-kit'
 import {describe, expect, test} from 'vitest'
-import {CurvePath, CurvePathGroup, LineCurve} from '../../../src'
+import {CurvePath, CurvePathGroup, LineCurve} from 'lupos.paint'
 
 
 describe('Path state', () => {

@@ -65,12 +65,37 @@ describe('Shared renderer views', () => {
 		scene.dispose()
 	})
 
+	test('the overlay follows its view across host changes', () => {
+		let renderer = createTarget()
+		let document = renderer.el.ownerDocument
+		let first = document.createElement('div')
+		let second = document.createElement('div')
+		renderer.appendTo(first)
+
+		let view = new PaintView(renderer)
+		let overlay = view.overlay
+		expect(overlay.renderer.el.parentElement).toBe(first)
+		renderer.remove()
+		expect(overlay.renderer.el.parentElement).toBeNull()
+		renderer.appendTo(second)
+		expect(overlay.renderer.el.parentElement).toBe(second)
+
+		view.dispose()
+		renderer.appendTo(first)
+		expect(overlay.renderer.el.parentElement).toBeNull()
+		renderer.remove()
+	})
+
 	test('view disposal releases both renderers and suspended navigation listeners', () => {
 		let renderer = createTarget()
 		let scene = new PaintScene(renderer)
 		let view = new PaintView(renderer)
 		let overlay = view.overlay.renderer
 		expect(PaintView.of(overlay)).toBe(view)
+
+		let win = overlay.el.ownerDocument.defaultView!
+		let press = () => overlay.el.dispatchEvent(new win.MouseEvent('mousedown', {cancelable: true}))
+		expect(press()).toBe(false)
 
 		view.enabled = false
 		expect(scene.root.hasListenerType('wheel')).toBe(false)
@@ -80,6 +105,7 @@ describe('Shared renderer views', () => {
 		view.dispose()
 		expect(PaintView.of(renderer)).toBeUndefined()
 		expect(PaintView.of(overlay)).toBeUndefined()
+		expect(press()).toBe(true)
 		expect(scene.root.hasListenerType('wheel')).toBe(false)
 		scene.dispose()
 	})

@@ -1,6 +1,6 @@
 import './setup'
 import {Direction, Matrix} from 'ff-kit'
-import {describe, expect, test} from 'vitest'
+import {describe, expect, test, vi} from 'vitest'
 import {Circle, Column, Contain, Image, PaintScene, Rect, Stack, Text} from '../../out/index.js'
 
 
@@ -34,6 +34,25 @@ describe('Overlapping layouts', () => {
 		await scene.untilRendered()
 		expect(background.layoutBox?.width).toBe(200)
 		expect(badge.worldBox?.x).toBe(197)
+		scene.dispose()
+	})
+
+	test('stack placement reuses the footprint measured for opposing edges', async () => {
+		let scene = new PaintScene()
+		let stack = new Stack()
+		stack.width = 120
+		stack.height = 60
+		let rect = new Rect(10, 10)
+		rect.layout = {position: {left: 10, right: 10, top: 5, bottom: 5}}
+		stack.append(rect)
+		scene.mount(stack)
+		await scene.untilRendered()
+
+		let measure = vi.spyOn(rect, 'measureFor')
+		stack.invalidateArrangement()
+		await scene.untilRendered()
+		expect(measure).toHaveBeenCalledTimes(1)
+		expect(rect.worldBox).toEqual({x: 10, y: 5, width: 100, height: 50})
 		scene.dispose()
 	})
 
@@ -196,6 +215,18 @@ describe('Overlapping layouts', () => {
 		expect(circle.layoutOffset).toEqual(rect.layoutOffset)
 		expect(circle.worldBox?.x).toBe(8)
 		expect(rect.worldBox?.x).toBe(43)
+
+		rect.transform = Matrix.i().translateSelf(-50, 0)
+		rect.layout = {margin: [0, 5]}
+		await scene.untilRendered()
+		expect(rect.worldBox?.x).toBe(13)
+		expect(circle.worldBox?.x).toBe(33)
+		expect(contain.layoutBox?.width).toBe(76)
+
+		rect.layout = {fill: true}
+		await scene.untilRendered()
+		expect(contain.layoutBox?.width).toBe(36)
+		expect(circle.worldBox?.x).toBe(8)
 		scene.dispose()
 	})
 

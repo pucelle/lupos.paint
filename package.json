@@ -11,6 +11,13 @@
 	"type": "module",
 	"main": "out/index.js",
 	"types": "out/index.d.ts",
+	"exports": {
+		".": {
+			"types": "./out/index.d.ts",
+			"default": "./out/index.js"
+		},
+		"./*": "./*"
+	},
 	"scripts": {
 		"build": "luc -e",
 		"watch": "luc -e -w",

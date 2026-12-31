@@ -1,7 +1,7 @@
 import './setup'
 import {describe, expect, test, vi} from 'vitest'
 import {Box, Direction, Matrix, Point} from 'ff-kit'
-import {ResizeHandles, ResizeMode, ViewInteractions, resizeBox} from 'lupos.paint'
+import {PaintScene, ResizeHandles, ResizeMode, ViewInteractions, resizeBox} from 'lupos.paint'
 import {getNextZoom} from '../../out/controls/viewer/viewer-zoom'
 import {innerBox, reveal} from '../../out/controls/viewer/viewer-constraints'
 import {interpolate, ViewerAnimation} from '../../out/controls/viewer/viewer-animation'
@@ -73,12 +73,44 @@ describe('editing interactions', () => {
 		let interactions = new ViewInteractions()
 		let hold = vi.fn()
 		let pan = vi.fn()
-		interactions.$register(4, {priority: 2, cancel: hold, ready: () => false, approve: () => true})
-		interactions.$register(4, {priority: 0, cancel: pan, ready: () => true, approve: () => true})
-		expect(interactions.$claim(4, pan, 5, false)).toBe(true)
+		interactions.$register(4, {$priority: 2, cancel: hold, $ready: () => false})
+		interactions.$register(4, {$priority: 0, cancel: pan, $ready: () => true})
+		expect(interactions.$canClaim(4, pan, 5, false)).toBe(true)
+		expect(interactions.acquire(4, pan)).toBe(true)
 		expect(hold).toHaveBeenCalledOnce()
 		interactions.release(4, pan)
 		expect(interactions.$busy(4)).toBe(false)
+	})
+
+	test('an application tool keeps ownership while pending draggers release capture', () => {
+		let interactions = new ViewInteractions()
+		let tool = vi.fn()
+		let cancel = vi.fn(() => interactions.release(3, cancel))
+		let dragger = {$priority: 2, cancel, $ready: () => true}
+
+		interactions.$register(3, dragger)
+		expect(interactions.acquire(3, tool)).toBe(true)
+		expect(cancel).toHaveBeenCalledOnce()
+		expect(interactions.$busy(3)).toBe(true)
+		expect(interactions.$register(3, dragger)).toBe(false)
+		interactions.release(3, tool)
+		expect(interactions.$busy(3)).toBe(false)
+	})
+
+	test('independent pointers release only their own owners', () => {
+		let interactions = new ViewInteractions()
+		let first = vi.fn(() => interactions.release(1, first))
+		let second = vi.fn(() => interactions.release(2, second))
+
+		expect(interactions.acquire(1, first)).toBe(true)
+		expect(interactions.acquire(2, second)).toBe(true)
+		interactions.release(1, second)
+		expect(interactions.acquire(1, second)).toBe(false)
+		interactions.release(1, first)
+		interactions.cancel()
+		expect(first).not.toHaveBeenCalled()
+		expect(second).toHaveBeenCalledOnce()
+		expect(interactions.$busy(2)).toBe(false)
 	})
 
 	test('all selection modes use the original snapshot and deduplicate hits', () => {
@@ -99,16 +131,21 @@ describe('editing interactions', () => {
 		}
 	})
 
-	test('continuous edge targets respect side modes and hidden markers', () => {
+	test('continuous edge targets respect side modes and hidden markers', async () => {
+		let scene = new PaintScene()
 		let handles = new ResizeHandles()
 		handles.configure({mode: ResizeMode.VerticalSides, showHandles: false, edgeHitSize: 16})
 		handles.updateBox(new Box(0, 0, 100, 50), Matrix.i().rotateSelf(1))
+		scene.mount(handles)
+		await scene.untilRendered()
 		let hits = [...handles.directions].filter(([hit]) => hit.visible)
 		expect(hits.map(([, direction]) => direction)).toEqual(expect.arrayContaining([Direction.Top, Direction.Bottom]))
 		expect(hits.length).toBe(2)
 		handles.mode = ResizeMode.None
 		handles.updateBox(new Box(0, 0, 100, 50), Matrix.i())
+		await scene.untilRendered()
 		expect([...handles.directions.keys()].some(hit => hit.visible)).toBe(false)
-		expect(handles.outline.visible).toBe(true)
+		expect(handles.outline!.visible).toBe(true)
+		scene.dispose()
 	})
 })

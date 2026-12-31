@@ -1,6 +1,6 @@
 import {Matrix, Point, Vector} from 'ff-kit'
 import {describe, expect, test} from 'vitest'
-import {ArcCurve, EllipseCurve} from '../../../src'
+import {ArcCurve, EllipseCurve} from 'lupos.paint'
 import {expectCloseTo} from '../expect-close-to'
 
 

@@ -1,6 +1,6 @@
 import {describe, expect, test} from 'vitest'
 import {Point} from 'ff-kit'
-import {CurvePath, CurvePathGroup, LineCurve} from '../../../src'
+import {CurvePath, CurvePathGroup, LineCurve} from 'lupos.paint'
 import {expectCloseTo} from '../expect-close-to'
 
 

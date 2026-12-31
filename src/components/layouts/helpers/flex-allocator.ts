@@ -4,6 +4,9 @@ import {NumberUtils} from 'ff-kit'
 /** Main-axis requirements after resolving the child's natural dimensions. */
 export interface FlexAllocationItem {
 
+	/** The allocated main-axis size, excluding margins. */
+	main: number
+
 	/** Preferred size before growing or shrinking. */
 	basis: number
 
@@ -21,21 +24,20 @@ export interface FlexAllocationItem {
 }
 
 
-/** Slot sizes and any space that cannot be allocated. */
-export interface FlexAllocation {
+/** Assigns main-axis sizes in place. A null allocation keeps each clamped basis. */
+export function allocateFlex(available: number | null, items: readonly FlexAllocationItem[]) {
+	let used = 0
 
-	/** One slot per item in the original order. */
-	sizes: number[]
+	for (let item of items) {
+		item.main = NumberUtils.clamp(item.basis, item.min, item.max)
+		used += item.main
+	}
 
-	/** Negative values indicate overflow. */
-	remaining: number
-}
+	if (available === null || available === used) {
+		return
+	}
 
-
-/** Freeze constrained slots permanently and redistribute only the unconsumed space. */
-export function allocateFlex(available: number, items: readonly FlexAllocationItem[]): FlexAllocation {
-	let sizes = items.map(item => NumberUtils.clamp(item.basis, item.min, item.max))
-	let remaining = available - sizes.reduce((sum, size) => sum + size, 0)
+	let remaining = available - used
 	let growing = remaining > 0
 	let weights = items.map(item => Math.max(0, growing ? item.grow : item.shrink * item.basis))
 
@@ -53,22 +55,22 @@ export function allocateFlex(available: number, items: readonly FlexAllocationIt
 			}
 
 			// Divide last so an integral share stays exact at a text wrapping boundary.
-			let next = sizes[i] + remaining * weights[i] / total
-			let size = NumberUtils.clamp(next, items[i].min, items[i].max)
+			let item = items[i]
+			let next = item.main + remaining * weights[i] / total
+			let size = NumberUtils.clamp(next, item.min, item.max)
+			
 			if (next !== size) {
 				weights[i] = 0
 				clamped = true
 			}
 
-			sizes[i] = size
+			item.main = size
 		}
 
-		remaining = available - sizes.reduce((sum, size) => sum + size, 0)
-		
 		if (!clamped) {
 			break
 		}
-	}
 
-	return {sizes, remaining}
+		remaining = available - items.reduce((sum, item) => sum + item.main, 0)
+	}
 }

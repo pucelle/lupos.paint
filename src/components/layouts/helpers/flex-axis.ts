@@ -1,4 +1,4 @@
-import type {Box, BoxOffsets} from 'ff-kit'
+import type {Box, BoxOffsets, Coord} from 'ff-kit'
 import type {FlexDirection, FlexJustifyContent} from '../types'
 
 
@@ -17,17 +17,17 @@ export class FlexAxis {
 	}
 
 	/** Main axis outer spacing. */
-	mainMargin(margin: Readonly<BoxOffsets>) {
+	mainMargin(margin: Readonly<BoxOffsets>): number {
 		return this.horizontal ? margin.horizontal : margin.vertical
 	}
 
 	/** Cross axis outer spacing. */
-	crossMargin(margin: Readonly<BoxOffsets>) {
+	crossMargin(margin: Readonly<BoxOffsets>): number {
 		return this.horizontal ? margin.vertical : margin.horizontal
 	}
 
 	/** Convert the start of the outer margin box into a physical content position. */
-	position(box: Readonly<Box>, margin: Readonly<BoxOffsets>, start: number, cross: number, size: number) {
+	position(box: Readonly<Box>, margin: Readonly<BoxOffsets>, start: number, cross: number, size: number): Coord {
 		let length = this.horizontal ? box.width : box.height
 		let main = this.reversed ? length - start - size - this.mainMargin(margin) : start
 		return {
@@ -39,7 +39,11 @@ export class FlexAxis {
 
 
 /** Leading space and extra separation, excluding the authored gap. */
-export function distributeSpace(mode: FlexJustifyContent, remaining: number, count: number) {
+export function distributeSpace(
+	mode: FlexJustifyContent,
+	remaining: number,
+	count: number
+): {start: number; extra: number} {
 	let start = 0
 	let extra = 0
 	if (mode === 'end') {

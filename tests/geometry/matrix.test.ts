@@ -1,6 +1,6 @@
 import {Matrix, Point} from 'ff-kit'
 import {describe, expect, test} from 'vitest'
-import {Matrix2, TransformComponents} from '../../src'
+import {Matrix2, TransformComponents} from 'lupos.paint'
 import {expectCloseTo} from './expect-close-to'
 
 

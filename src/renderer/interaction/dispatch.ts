@@ -36,11 +36,11 @@ export function ancestors(node: PaintElement | null): PaintElement[] {
 
 /** Only native input bubbles. EventFirer still owns registration, scope and once. */
 export function dispatch(event: PaintElementEvent, path = ancestors(event.target)) {
-	let activation: PaintElement | undefined
+	let defaultTarget: PaintElement | undefined
 
 	for (let node of path) {
-		if (event.type === 'click' && !activation && node.$activate) {
-			activation = node
+		if (event.type === 'click' && !defaultTarget && node.$handleDefaultClick) {
+			defaultTarget = node
 		}
 		
 		event.$setCurrentTarget(node)
@@ -54,6 +54,6 @@ export function dispatch(event: PaintElementEvent, path = ancestors(event.target
 	}
 
 	if (!event.defaultPrevented) {
-		activation?.$activate?.(event)
+		defaultTarget?.$handleDefaultClick?.(event)
 	}
 }
