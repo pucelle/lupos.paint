@@ -69,6 +69,19 @@ describe('camera geometry and motion', () => {
 
 
 describe('editing interactions', () => {
+	test('capture remains until the last pending candidate releases its pointer', () => {
+		let interactions = new ViewInteractions()
+		let first = vi.fn()
+		let second = vi.fn()
+		interactions.$register(7, {$priority: 2, cancel: first, $ready: () => true})
+		interactions.$register(7, {$priority: 1, cancel: second, $ready: () => true})
+
+		expect(interactions.release(7, first)).toBe(true)
+		expect(interactions.release(7, first)).toBe(true)
+		expect(interactions.release(7, second)).toBe(false)
+		expect(interactions.release(7, second)).toBe(false)
+	})
+
 	test('pending hold allows pan and cleanup releases remaining candidates', () => {
 		let interactions = new ViewInteractions()
 		let hold = vi.fn()
@@ -104,9 +117,9 @@ describe('editing interactions', () => {
 
 		expect(interactions.acquire(1, first)).toBe(true)
 		expect(interactions.acquire(2, second)).toBe(true)
-		interactions.release(1, second)
+		expect(interactions.release(1, second)).toBe(true)
 		expect(interactions.acquire(1, second)).toBe(false)
-		interactions.release(1, first)
+		expect(interactions.release(1, first)).toBe(false)
 		interactions.cancel()
 		expect(first).not.toHaveBeenCalled()
 		expect(second).toHaveBeenCalledOnce()

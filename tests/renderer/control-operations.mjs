@@ -109,9 +109,22 @@ check(!tracker.active && destination === node, 'free pointer destination')
 tracker.start()
 canvas.el.dispatchEvent(new KeyboardEvent('keydown', {key: 'Escape', cancelable: true, bubbles: true}))
 check(!tracker.active, 'free tracking Escape')
+
+let destinations = []
+tracker.on('moved', event => destinations.push(event))
+tracker.once('started', () => {
+	tracker.cancel()
+	tracker.start()
+})
+tracker.start()
+canvas.el.dispatchEvent(new PointerEvent('pointermove', {clientX: 25, clientY: 30, bubbles: true}))
+check(tracker.active && !destinations.length, 'restarting during started discards the previous sample')
+canvas.el.dispatchEvent(new PointerEvent('pointermove', {clientX: 35, clientY: 30, bubbles: true}))
+check(destinations.length === 1 && destinations[0]?.target === node, 'restarted tracker receives new input')
 tracker.dispose()
 
-let edge = new PointerTracker(view, {edgeSize: 30, edgeSpeed: 200})
+let edgeOptions = {edgeSize: 30, edgeSpeed: 200}
+let edge = new PointerTracker(view, edgeOptions)
 let moves = []
 edge.on('moved', event => moves.push(event.scenePoint.x))
 edge.start()
@@ -119,24 +132,34 @@ canvas.el.dispatchEvent(new PointerEvent('pointermove', {clientX: 197, clientY: 
 for (let i = 0; i < 8 && moves.length < 2; i++) {
 	await new Promise(requestAnimationFrame)
 }
-edge.dispose()
 check(moves.length >= 2 && moves.at(-1) > moves[0], 'stationary edge movement ' + moves)
+edgeOptions.edgeSize = 0
+canvas.el.dispatchEvent(new PointerEvent('pointermove', {clientX: 197, clientY: 60, bubbles: true}))
+let stoppedAt = moves.length
+await new Promise(requestAnimationFrame)
+await new Promise(requestAnimationFrame)
+check(moves.length === stoppedAt, 'a zero edge size stops an active scroll loop')
+edge.dispose()
 camera.reset()
 await scene.untilRendered()
 
 let dragger = new ViewDragger(node, {view, holdToStart: true, autoScroll: false})
 let starts = []
+let initialSample
+let movedSample
 let preview = new Rect(8, 8, 'orange')
 let previewOptions
 let previewLayer
 let offset
 let target
 dragger.on('started', event => {
+	initialSample = event
 	starts.push(event.fromHold)
 	dragger.setFollowingElement(preview, previewOptions)
 	previewLayer = preview.parent.parent
 })
 dragger.on('moved', event => {
+	movedSample = event
 	offset = preview.parent.transform.e
 	target = event.getHitTarget()
 })
@@ -147,6 +170,11 @@ camera.reset()
 await scene.untilRendered()
 await gesture('drag-inside')
 check(starts.length === 1 && offset === 20 && target === node && !preview.scene && !preview.parent, 'drag preview and drop target')
+check(initialSample !== movedSample && initialSample.viewOffset.x === 0 && movedSample.viewOffset.x === 20,
+	'drag samples keep their original displacement')
+check(initialSample.startScenePoint !== initialSample.scenePoint
+	&& initialSample.startScenePoint.equals(initialSample.scenePoint)
+	&& movedSample.startScenePoint.equals(initialSample.scenePoint), 'the initial scene position stays fixed')
 await gesture('touch-pan')
 check(starts.length === 1 && camera.currentPosition.x > 0, 'pan before touch hold')
 camera.reset()
@@ -204,8 +232,10 @@ let handles = new ResizeHandles()
 let calls = 0
 let artwork = new Rect(100, 100, 'red')
 let proposed
-let resize = new ResizeController(view, new Box(30, 0, 100, 100), {
-	handles, showHandles: false,
+let resize = new ResizeController(view, {
+	box: new Box(30, 0, 100, 100),
+	handles,
+	showHandles: false,
 	preview: () => artwork,
 	getConstraints: () => {
 		calls++
@@ -213,15 +243,49 @@ let resize = new ResizeController(view, new Box(30, 0, 100, 100), {
 	},
 })
 check(handles.connected && handles.parent === view.overlay.viewLayer, 'resize connected in view coordinates')
+let resizeEvents = []
+for (let type of ['resize-started', 'resize-finished', 'resize-cancelled', 'resize-ended']) {
+	resize.on(type, () => resizeEvents.push(type))
+}
+resize.on('resize-ended', () => check(!artwork.parent && !resize.dragger.dragging, 'resize cleanup'))
 resize.on('resize-finished', event => proposed = event.box)
 await view.overlay.scene.untilRendered()
 await gesture('drag-inside')
 check(proposed?.width === 90 && calls === 1 && !artwork.scene, 'edge preview and constraint ' + proposed?.width)
+check(resizeEvents.join() === 'resize-started,resize-finished,resize-ended', 'resize events ' + resizeEvents)
+
+resizeEvents.length = 0
+resize.once('resize-started', () => resize.dragger.cancel())
+await view.overlay.scene.untilRendered()
+await gesture('drag-inside')
+check(resizeEvents.join() === 'resize-started,resize-cancelled,resize-ended', 'resize cancellation ' + resizeEvents)
 resize.dispose()
 check(!handles.connected && !handles.parent, 'resize disconnected')
 await view.overlay.scene.untilRendered()
+
+// Removing the target during a live drag cancels the sample being processed.
+let resizeTarget = new Rect(100, 100)
+resizeTarget.transform = Matrix.i().translateSelf(30, 0)
+scene.mount(resizeTarget)
+await scene.untilRendered()
+let live = new ResizeController(view, {
+	element: resizeTarget,
+	behavior: 'live',
+	showHandles: false,
+})
+let liveEvents = []
+live.once('resize-started', () => resizeTarget.remove())
+for (let type of ['resize-updated', 'resize-cancelled', 'resize-ended']) {
+	live.on(type, () => liveEvents.push(type))
+}
+await view.overlay.scene.untilRendered()
+await gesture('drag-inside')
+check(liveEvents.join() === 'resize-cancelled,resize-ended', 'removed resize target ' + liveEvents)
+live.dispose()
+await view.overlay.scene.untilRendered()
+
 let selection = new Selections()
-selection.select(1, 2)
+selection.select([1, 2])
 let rect = new SelectionRect({stroke: 'red'})
 let controller = new SelectionController(view, {
 	rect, fill: 'blue',
@@ -258,6 +322,28 @@ check(events.at(-2) === 'selection-finished' && mounts === 3 && camera.currentPo
 	'selection still wins when pan is registered last')
 controller.dispose()
 
+// Detaching the renderer during a query must discard the pending matches.
+let interrupted = new SelectionController(view, {
+	selection,
+	canStart: () => true,
+	query: () => {
+		scene.removeRenderer(canvas)
+		return [999]
+	},
+})
+let before = selection.getSelected().join()
+let interruptedEvents = []
+for (let type of ['selection-updated', 'selection-cancelled', 'selection-ended']) {
+	interrupted.on(type, () => interruptedEvents.push(type))
+}
+await gesture('drag-inside')
+check(interruptedEvents.join() === 'selection-cancelled,selection-ended', 'query cancellation ' + interruptedEvents)
+check(selection.getSelected().join() === before && !interrupted.rect.parent, 'query restores selection')
+interrupted.dispose()
+scene.addRenderer(canvas)
+await scene.untilRendered()
+
+let pendingResize = new ResizeController(view, {box: new Box(100, 60, 30, 30)})
 let disposed = false
 scene.root.once('pointerdown', event => {
 	view.dispose()
@@ -265,5 +351,6 @@ scene.root.once('pointerdown', event => {
 })
 await gesture('drag-inside')
 check(disposed, 'view disposal releases a pending pan')
+check(!pendingResize.handles.parent, 'view disposal removes resize handles')
 scene.dispose()
 host.remove()

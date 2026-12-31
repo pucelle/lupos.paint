@@ -8,6 +8,7 @@ export class ViewInput extends KeyReceiver {
 	/** Restore the host's original tab order on suspension. */
 	private addedTabIndex = false
 
+	/** Creates a keyboard receiver scoped to the renderer host by default. */
 	constructor(renderer: PaintViewRenderer, options?: KeyReceiverOptions) {
 		super(renderer.el, {...options, triggerMode: options?.triggerMode ?? 'focus'})
 	}
@@ -33,7 +34,7 @@ export class ViewInput extends KeyReceiver {
 	override disconnect() {
 		super.disconnect()
 		this.host.removeEventListener('pointerdown', this.focus)
-		
+
 		if (this.addedTabIndex) {
 			this.host.removeAttribute('tabindex')
 			this.addedTabIndex = false

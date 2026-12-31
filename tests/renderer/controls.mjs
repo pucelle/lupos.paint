@@ -149,7 +149,7 @@ await fetch('/drag-inside', {method: 'POST'})
 check(cancelled === 1 && !ancestor.dragging, 'capture loss after detaching the child')
 ancestor.dispose()
 link.appendChild(rect)
-let resize = new ResizeController(main, new Box(30, 30, 100, 60))
+let resize = new ResizeController(main, {box: new Box(30, 30, 100, 60)})
 let finished
 resize.on('resize-finished', event => finished = event.box)
 rect.transform = Matrix.i().translateSelf(100, 0)

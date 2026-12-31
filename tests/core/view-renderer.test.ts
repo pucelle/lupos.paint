@@ -65,6 +65,99 @@ describe('Shared renderer views', () => {
 		scene.dispose()
 	})
 
+	test('an immediate command supersedes a pending animation and settles after presentation', async () => {
+		let renderer = createTarget()
+		let scene = new PaintScene(renderer)
+		let view = new PaintView(renderer, {viewer: {limitViewRange: false}})
+		let camera = view.viewer
+		let events: string[] = []
+		camera.on('view-transition-started', () => events.push('start'))
+		camera.on('view-updated', () => events.push('update'))
+		camera.on('view-transition-ended', () => events.push('end'))
+		camera.on('view-update-ended', () => events.push('settled'))
+
+		camera.moveBy({x: 10, y: 0})
+		camera.options.transition = false
+		camera.moveBy({x: 5, y: 0})
+		expect(camera.currentPosition.x).toBe(15)
+		expect(events).toEqual(['start'])
+
+		await scene.untilRendered()
+		expect(events).toEqual(['start', 'update', 'end', 'settled'])
+		view.dispose()
+		scene.dispose()
+	})
+
+	test('window blur follows the renderer across documents and stops after disposal', () => {
+		let renderer = createTarget()
+		let first = renderer.el.ownerDocument.defaultView!
+		let second = createTarget().el.ownerDocument.defaultView!
+		let scene = new PaintScene(renderer)
+		let view = new PaintView(renderer)
+		let cancel = vi.spyOn(view.interactions, 'cancel')
+
+		renderer.appendTo(first.document.body)
+		first.dispatchEvent(new first.Event('blur'))
+		expect(cancel).toHaveBeenCalledTimes(1)
+
+		renderer.appendTo(second.document.body)
+		first.dispatchEvent(new first.Event('blur'))
+		expect(cancel).toHaveBeenCalledTimes(1)
+		second.dispatchEvent(new second.Event('blur'))
+		expect(cancel).toHaveBeenCalledTimes(2)
+
+		view.dispose()
+		cancel.mockClear()
+		second.dispatchEvent(new second.Event('blur'))
+		expect(cancel).not.toHaveBeenCalled()
+		scene.dispose()
+		renderer.remove()
+	})
+
+	test('repeated activation keeps a single connection and transfers controls between scenes', () => {
+		let renderer = createTarget({interactable: true})
+		let first = new PaintScene(renderer)
+		let second = new PaintScene()
+		let view = new PaintView(renderer, {enabled: false})
+		let connect = vi.spyOn(view.input, 'connect')
+		expect(renderer.interactable).toBe(false)
+
+		view.enabled = true
+		view.enabled = true
+		expect(connect).toHaveBeenCalledTimes(1)
+		expect(first.root.hasListenerType('wheel')).toBe(true)
+
+		first.removeRenderer(renderer)
+		expect(first.root.hasListenerType('wheel')).toBe(false)
+		second.addRenderer(renderer)
+		expect(connect).toHaveBeenCalledTimes(2)
+		expect(second.root.hasListenerType('wheel')).toBe(true)
+
+		view.enabled = false
+		view.dispose()
+		expect(second.root.hasListenerType('wheel')).toBe(false)
+		expect(renderer.interactable).toBe(true)
+		first.dispose()
+		second.dispose()
+	})
+
+	test('creating an overlay leaves input connected and respects disabled views', () => {
+		let renderer = createTarget()
+		let scene = new PaintScene(renderer)
+		let view = new PaintView(renderer, {enabled: false})
+		let disconnect = vi.spyOn(view.input, 'disconnect')
+		let overlay = view.overlay.renderer
+		expect(disconnect).not.toHaveBeenCalled()
+		expect(overlay.interactable).toBe(false)
+		expect(overlay.el.style.display).toBe('none')
+
+		view.enabled = true
+		expect(overlay.interactable).toBe(true)
+		expect(overlay.el.style.display).toBe('')
+		view.dispose()
+		scene.dispose()
+	})
+
 	test('the overlay follows its view across host changes', () => {
 		let renderer = createTarget()
 		let document = renderer.el.ownerDocument
