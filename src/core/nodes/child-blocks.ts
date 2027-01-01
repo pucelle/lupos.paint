@@ -22,20 +22,31 @@ const DENSE_WRITES = 1 / 4
 const ELEMENT_INDICES = new WeakMap<PaintElement, number>()
 
 
-/** Validate the cached position against the live element list after moves and template edits. */
-export function childBlockIndex(children: readonly PaintElement[], child: PaintElement): number {
-	let index = ELEMENT_INDICES.get(child)
-	if (index === undefined || children[index] !== child) {
-		index = ListUtils.binaryFindLowerInsertIndex(children, child, PaintNode.compareTreeOrder)
-		ELEMENT_INDICES.set(child, index)
-	}
-
-	return Math.floor(index / CHILD_BLOCK_SIZE)
-}
-
-
 /** Represents the cached bounds of consecutive, fixed-size groups of children. */
 export class ChildBlocks<T> {
+
+	/** Returns the child's block index, checking the cached position after sibling edits. */
+	static getIndex(children: readonly PaintElement[], child: PaintElement): number {
+		let index = ELEMENT_INDICES.get(child)
+		if (index === undefined || children[index] !== child) {
+			index = ListUtils.binaryFindLowerInsertIndex(children, child, PaintNode.compareTreeOrder)
+			ELEMENT_INDICES.set(child, index)
+		}
+
+		return Math.floor(index / CHILD_BLOCK_SIZE)
+	}
+
+	/** Combines the block bounds without mutating any cached box. */
+	static union(blocks: readonly (Box | null | undefined)[], box: Box | null = null): Box | null {
+		for (let i = 0; i < blocks.length; i++) {
+			let extent = blocks[i]
+			if (extent) {
+				box = box ? box.unionSelf(extent) : extent.clone()
+			}
+		}
+
+		return box
+	}
 
 	/** The bounds of each block. A value of `undefined` marks a block for recomputation. */
 	readonly values: (T | undefined)[]
@@ -77,7 +88,7 @@ export class ChildBlocks<T> {
 		let order = child.$siblingOrder
 
 		if (start > end || order < children[start].$siblingOrder || order > children[end].$siblingOrder) {
-			hint = childBlockIndex(children, child)
+			hint = ChildBlocks.getIndex(children, child)
 		}
 
 		if (!this.rebuild) {
@@ -136,17 +147,4 @@ export class ChildBlocks<T> {
 		this.writes = this.dirty = 0
 		return this.values
 	}
-}
-
-
-/** Combines the block bounds without mutating any cached box. */
-export function unionBlocks(blocks: readonly (Box | null | undefined)[], box: Box | null = null): Box | null {
-	for (let i = 0; i < blocks.length; i++) {
-		let extent = blocks[i]
-		if (extent) {
-			box = box ? box.unionSelf(extent) : extent.clone()
-		}
-	}
-	
-	return box
 }

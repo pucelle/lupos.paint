@@ -35,6 +35,11 @@ export abstract class Shape<P extends ShapePath = ShapePath> extends PaintGraphi
 		this.fill = fill
 	}
 
+	/** Returns whether the stroke renders as a filled outline with variable width. */
+	isTapered(): boolean {
+		return this.isPath() && !!this.reshape?.gradientStroking
+	}
+
 	/** Interior paint. */
 	get fill(): PaintSource {
 		return this.interior

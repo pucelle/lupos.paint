@@ -1,3 +1,4 @@
+/** Represents a gap followed by a painted interval, in pattern units. */
 interface DashItem {
 
 	/** Empty length in front. */
@@ -8,16 +9,14 @@ interface DashItem {
 }
 
 
+/** Iterates the visible intervals of a repeating dash pattern. */
 export class DashArrayGenerator {
 
+	/** The alternating lengths of painted and empty intervals. */
 	private dashArray: number[]
+
+	/** The starting position within the repeating pattern. */
 	private dashOffset: number
-
-	/** Accumulated index, plus after each iteration. */
-	private itemIndex: number = 0
-
-	/** Index in dash array, indicates the last index of solid. */
-	private dashIndex = 0
 
 	constructor(
 		dashArray: number[],
@@ -31,69 +30,46 @@ export class DashArrayGenerator {
 		this.dashOffset = dashOffset
 	}
 
+	/** Starts at the requested offset and stops immediately for a gap-only pattern. */
 	*iterate(): Iterable<DashItem> {
+		let pattern = this.dashArray
+		let count = pattern.length
+
+		// Odd patterns swap painted intervals and gaps on the second repetition.
+		if (count % 2 === 0 && !pattern.some((length, i) => i % 2 === 0 && length > 0)) {
+			return
+		}
+
+		let period = pattern.reduce((sum, length) => sum + length, 0)
+		if (count % 2) {
+			period *= 2
+		}
+
+		let offset = this.dashOffset - Math.floor(this.dashOffset / period) * period
+		let index = 0
+
+		while (index < count * 2 && offset > pattern[index % count]) {
+			offset -= pattern[index % count]
+			index++
+		}
+
+		let remaining = pattern[index % count] - offset
+		if (index % 2 === 0) {
+			yield {empty: 0, solid: remaining}
+			index++
+		}
+		else {
+			yield {empty: remaining, solid: pattern[(index + 1) % count]}
+			index += 2
+		}
+
 		while (true) {
-			if (this.itemIndex === 0) {
-				let item = this.produceFirstItem()
-				this.itemIndex++
-
-				yield item
+			yield {
+				empty: pattern[index % count],
+				solid: pattern[(index + 1) % count],
 			}
-			else {
-				let empty = this.dashArray[(this.dashIndex + 1) % this.dashArray.length]
-				let solid = this.dashArray[(this.dashIndex + 2) % this.dashArray.length]
-
-				this.dashIndex += 2
-				this.itemIndex++
-
-				yield {
-					empty,
-					solid,
-				}
-			}
-		}
-	}
-
-	/** Process dash offset, produce the first item. */
-	private produceFirstItem(): DashItem {
-		let oneLoopLength = 0
-
-		// [1, 2, 1] equals [1, 2, 1, 1, 2, 1],
-		// Double it if odd count.
-		for (let v of this.dashArray) {
-			oneLoopLength += v * 2
-		}
-
-		let offset = this.dashOffset - Math.floor(this.dashOffset / oneLoopLength) * oneLoopLength
-		let currentLength = 0
-		let empty = 0
-		let solid = 0
-
-		for (let i = 0; i < this.dashArray.length * 2; i++) {
-			let v = this.dashArray[i % this.dashArray.length]
-			currentLength += v
-
-			if (currentLength < offset) {
-				continue
-			}
-
-			let value = currentLength - offset
-
-			if (i % 2 === 0) {
-				solid = value
-				this.dashIndex = i
-			}
-			else {
-				empty = value
-				solid = this.dashArray[(i + 1) % this.dashArray.length]
-				this.dashIndex = i + 1
-			}
-			break
-		}
-
-		return {
-			empty,
-			solid,
+			
+			index += 2
 		}
 	}
 }

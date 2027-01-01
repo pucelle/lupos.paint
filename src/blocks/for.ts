@@ -1,4 +1,4 @@
-import {reportUpdateError} from '../core/scene-updater'
+import {PaintSceneUpdater} from '../core/scene-updater'
 import {DIRECT_PART_CHANGE, EditRecord, ForBlock, ForBlockKey, ForBlockRenderFn, getIncrementalId, IN_DEV, Part, PartCallbackParameterMask, PartPositionType, untrack, Updatable, UpdateQueue} from 'lupos'
 import {PaintComment} from '../core/nodes/comment'
 import {PaintProjectionRange} from '../template/projection-range'
@@ -103,7 +103,7 @@ export class PaintForBlock<T> implements Part, Updatable {
 			this.reconcile(keys, results)
 		}
 		catch (error) {
-			reportUpdateError(this.marker, error)
+			PaintSceneUpdater.reportError(this.marker, error)
 		}
 	}
 

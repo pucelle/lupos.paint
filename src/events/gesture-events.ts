@@ -11,6 +11,17 @@ export type PaintGestureEventMap = GestureEvents.EventsFor<PaintTouchEvent>
 /** A configured listener must not change the thresholds of other listeners. */
 export class Channel extends EventFirer<PaintGestureEventMap> {
 
+	/** Returns the configured gesture receivers for the element. */
+	static of(element: PaintElement): Set<Channel> | readonly Channel[] {
+		return CHANNELS.get(element) ?? NO_CHANNELS
+	}
+
+	/** Releases a gesture channel and cancels its pending recognizers. */
+	release(element: PaintElement) {
+		CHANNELS.delete(element, this)
+		cancel(this)
+	}
+
 	/** Immutable snapshot of the registration options. */
 	readonly options: GestureEvents.Options
 
@@ -19,6 +30,10 @@ export class Channel extends EventFirer<PaintGestureEventMap> {
 		this.options = {...options}
 	}
 }
+
+
+/** The empty channel list for elements that use only default gesture listeners. */
+const NO_CHANNELS: readonly Channel[] = []
 
 
 /** Default subscriptions live on the element's EventFirer. */
@@ -52,7 +67,7 @@ export namespace PaintGestureEvents {
 			return element as EventFirer<any>
 		}
 
-		for (let channel of channelsOf(element)) {
+		for (let channel of Channel.of(element)) {
 			if (ObjectUtils.deepEqual(channel.options, options, 1)) {
 				return channel
 			}
@@ -70,14 +85,14 @@ export namespace PaintGestureEvents {
 		element.off(type, handler, scope)
 		releaseGroup(element, group)
 
-		for (let channel of channelsOf(element)) {
+		for (let channel of Channel.of(element)) {
 			channel.off(type, handler, scope)
 
 			if (channel.hasListeners()) {
 				releaseGroup(channel, group)
 			}
 			else {
-				releaseChannel(element, channel)
+				channel.release(element)
 			}
 		}
 	}
@@ -101,23 +116,6 @@ export function listensToGroup(emitter: EventFirer<any>, group: GestureEvents.Gr
 	}
 	
 	return false
-}
-
-
-/** Releases a gesture channel and cancels its pending recognizers. */
-export function releaseChannel(element: PaintElement, channel: Channel) {
-	CHANNELS.delete(element, channel)
-	cancel(channel)
-}
-
-
-/** The empty channel list for elements that use only default gesture listeners. */
-const NO_CHANNELS: readonly Channel[] = []
-
-
-/** @internal Configured receivers for the same logical element. */
-export function channelsOf(element: PaintElement): Set<Channel> | readonly Channel[] {
-	return CHANNELS.get(element) ?? NO_CHANNELS
 }
 
 

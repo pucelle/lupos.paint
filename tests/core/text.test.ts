@@ -259,3 +259,21 @@ describe('Text layout', () => {
 		scene.dispose()
 	})
 })
+
+test('ellipsis preserves the space before a shortened word', async () => {
+	let scene = new PaintScene()
+	let text = new Text('I love paint')
+	text.measurer = value => ({width: value.length})
+	text.maxLines = 1
+	text.ellipsis = true
+	text.width = 6
+	scene.mount(text)
+	await scene.untilRendered()
+	expect(text.lines[0].text).toBe('I lov…')
+	expect(text.lines[0].width).toBe(6)
+
+	text.width = 3
+	await scene.untilRendered()
+	expect(text.lines[0].text).toBe('I…')
+	scene.dispose()
+})

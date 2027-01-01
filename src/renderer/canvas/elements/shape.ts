@@ -1,6 +1,5 @@
 import type {Matrix} from 'ff-kit'
 import type {Shape} from '../../../elements'
-import {isTapered} from '../../helpers/shape'
 import type {CanvasResources} from '../canvas-resources'
 
 
@@ -29,8 +28,9 @@ export function paintShape(
 		return
 	}
 
-	let tapered = isTapered(shape)
+	let tapered = shape.isTapered()
 	let fill = resources.paint(context, tapered ? shape.stroke : shape.fill, transform)
+	
 	if (fill) {
 		context.globalAlpha = tapered ? shape.strokeOpacity : shape.fillOpacity
 		context.fillStyle = fill

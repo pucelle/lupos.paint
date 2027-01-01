@@ -1,9 +1,10 @@
 import {Box, Matrix} from 'ff-kit'
 import {PaintDirty, PaintElement, PaintResource, PaintResourceCache, PaintScene} from '../../core'
+import {Line} from '../../elements/curves/line'
 import type {ClipPath, Mask, PaintSource, Pattern, Shape, ShapePath} from '../../elements'
 import {getRenderScale} from '../helpers'
 import {ResourceReferences} from '../helpers/resource-references'
-import {canDrawLine, getShapeRenderPath} from '../helpers/shape'
+import {getShapeRenderPath} from '../helpers/shape'
 import {createCanvasPath, primitivePath} from './helpers/path'
 import {CanvasSurface} from './helpers/surface'
 import {createGradient} from './resources/gradient'
@@ -105,7 +106,7 @@ export class CanvasResources {
 	pathEntry(shape: Shape, view: Matrix, transform?: Matrix): PathEntry | null {
 		let entry = this.paths.get(shape)
 		
-		if (shape.isRect() || shape.isCircle() || shape.isEllipse() || canDrawLine(shape)) {
+		if (shape.isRect() || shape.isCircle() || shape.isEllipse() || Line.canDrawEndpoints(shape)) {
 			if (entry) {
 				return entry
 			}

@@ -4,8 +4,8 @@ import {Box, ListUtils} from 'ff-kit'
 import type {LayoutOptions} from '../layout-options'
 import {PaintDirty} from '../dirty'
 import type {PaintScene} from '../scene'
-import {checkForCycles} from '../resource'
-import {ChildBlocks, MIN_BLOCK_CHILDREN, unionBlocks} from './child-blocks'
+import {PaintResource} from '../resource'
+import {ChildBlocks, MIN_BLOCK_CHILDREN} from './child-blocks'
 import {PaintElement} from './element'
 import {PaintNode, PaintNodeType} from './node'
 import {reconcileNodes, sameItems} from './reconcile'
@@ -247,7 +247,7 @@ export class PaintGroup<E = {}> extends PaintElement<E> {
 		}
 
 		if (child.isElement()) {
-			checkForCycles(this, child)
+			PaintResource.$checkForCycles(this, child)
 		}
 	}
 
@@ -519,7 +519,7 @@ export class PaintGroup<E = {}> extends PaintElement<E> {
 		}
 
 		let blocks = this.naturalBlocks ??= new ChildBlocks<Box | null>(children.length)
-		return unionBlocks(blocks.update((start, end) => measureRange(children, start, end)))
+		return ChildBlocks.union(blocks.update((start, end) => measureRange(children, start, end)))
 	}
 }
 

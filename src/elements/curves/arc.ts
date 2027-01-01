@@ -48,40 +48,6 @@ export abstract class ArcSegment extends Segment {
 			this.invalidateSource()
 		}
 	}
-
-	/** Fit the radii to the endpoints without changing the authored values. */
-	protected drawArc(path: CurvePath, rx: number, ry = rx, xAxisAngle?: number) {
-		let dx = this.x2 - this.x1
-		let dy = this.y2 - this.y1
-		if (dx === 0 && dy === 0) {
-			return
-		}
-
-		if (rx <= 0 || ry <= 0) {
-			path.lineTo(this.x2, this.y2)
-			return
-		}
-
-		if (xAxisAngle === undefined) {
-			let radius = Math.max(rx, Math.hypot(dx, dy) / 2)
-			path.arcTo(this.x2, this.y2, radius, this.largeArcFlag, this.clockwiseFlag)
-		}
-		else {
-
-			// In unit-circle coordinates the chord can span at most two radii.
-			let cos = Math.cos(xAxisAngle)
-			let sin = Math.sin(xAxisAngle)
-			let x = (dx * cos + dy * sin) / rx
-			let y = (dy * cos - dx * sin) / ry
-			let scale = Math.max(1, Math.hypot(x, y) / 2)
-
-			path.ellipseTo(
-				this.x2, this.y2,
-				rx * scale, ry * scale,
-				xAxisAngle, this.largeArcFlag, this.clockwiseFlag
-			)
-		}
-	}
 }
 
 
@@ -121,6 +87,6 @@ export class Arc extends ArcSegment {
 
 	/** Keep circular arcs as ArcCurve segments. */
 	protected override drawTo(path: CurvePath) {
-		this.drawArc(path, this.r)
+		path.arcTo(this.x2, this.y2, this.r, this.largeArcFlag, this.clockwiseFlag)
 	}
 }

@@ -1,8 +1,9 @@
 import type {MatrixLike} from 'ff-kit'
 import {PaintDirty} from '../../../core'
+import {Line} from '../../../elements/curves/line'
 import type {Shape} from '../../../elements'
 import {svgPoint} from '../../../geometry/curve/curve-paths/helpers/svg-path-d'
-import {canDrawLine, getShapeRenderPath, isTapered} from '../../helpers/shape'
+import {getShapeRenderPath} from '../../helpers/shape'
 import {setAttribute, type SVGGeometryAttributes} from '../helpers/attributes'
 import type {SVGResources} from '../svg-resources'
 
@@ -16,7 +17,7 @@ export function updateShape(
 	view: MatrixLike,
 	cache?: SVGGeometryAttributes
 ) {
-	let tapered = isTapered(shape)
+	let tapered = shape.isTapered()
 	if (flags & (PaintDirty.Geometry | PaintDirty.RenderGeometry) || tapered && flags & (PaintDirty.Transform | PaintDirty.Style)) {
 		if (shape.isRect()) {
 			let {rx, ry} = shape.cornerRadii
@@ -30,7 +31,7 @@ export function updateShape(
 			setAttribute(el, 'cy', shape.cy)
 			setAttribute(el, 'r', Math.max(0, shape.r))
 		}
-		else if (canDrawLine(shape)) {
+		else if (Line.canDrawEndpoints(shape)) {
 			let d = 'M' + svgPoint(shape.x1, shape.y1) + 'L' + svgPoint(shape.x2, shape.y2)
 			setAttribute(el, 'd', d, cache?.d !== undefined && cache.d !== d)
 			

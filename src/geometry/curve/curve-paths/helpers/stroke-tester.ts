@@ -1,8 +1,10 @@
-import {type Point, Vector} from 'ff-kit'
+import type {Point} from 'ff-kit'
 import {ArcCurve, CubicBezierCurve, Curve, EllipseCurve, LineCurve, QuadraticBezierCurve} from '../../curves'
 import {distanceSquared} from '../../curves/helpers/closest-point'
 import {DashArrayGenerator} from '../../reshape/helpers/dash-array'
-import type {ReshapeStrokeStyleData} from '../../reshape/reshape'
+import {withinMiterLimit} from '../../reshape/helpers/line-join'
+import {strokeEndpointDirection} from '../../reshape/helpers/line-segments'
+import type {ReshapeStrokeStyleData} from '../../reshape/types'
 import type {CurvePath} from '../curve-path'
 
 
@@ -200,6 +202,11 @@ export class StrokeTester {
 function splitDashes(path: CurvePath, pattern: number[], offset: number): CurvePath[] {
 	let runs: CurvePath[] = []
 	let length = path.getLength()
+	
+	if (!Number.isFinite(length)) {
+		return []
+	}
+
 	let position = 0
 	let startsSolid = false
 	let generator = new DashArrayGenerator(pattern, offset)
@@ -229,30 +236,10 @@ function splitDashes(path: CurvePath, pattern: number[], offset: number): CurveP
 }
 
 
-/** A repeated Bezier control point can make the endpoint derivative vanish. */
-function direction(curve: Curve, end: 0 | 1): Vector {
-	let tangent = curve.tangentAt(end)
-	if (!tangent.x && !tangent.y) {
-		let start = curve.startPoint
-		let finish = curve.endPoint
-		if (curve instanceof CubicBezierCurve) {
-			if (end && !curve.controlPoint1.equals(finish)) {
-				start = curve.controlPoint1
-			}
-			else if (!end && !curve.controlPoint2.equals(start)) {
-				finish = curve.controlPoint2
-			}
-		}
-		tangent = Vector.fromDiff(finish, start)
-	}
-	return tangent.normalizeSelf()
-}
-
-
 /** Test the outward half-plane beyond the endpoint's normal. */
 function pastEnd(curve: Curve, end: 0 | 1, point: Point): boolean {
 	let vertex = end ? curve.endPoint : curve.startPoint
-	let tangent = direction(curve, end)
+	let tangent = strokeEndpointDirection(curve, end)
 	let projection = (point.x - vertex.x) * tangent.x + (point.y - vertex.y) * tangent.y
 	return end ? projection > 0 : projection < 0
 }
@@ -267,7 +254,7 @@ function squareCap(curve: Curve, end: 0 | 1, point: Point, radius: number): bool
 		return false
 	}
 
-	let tangent = direction(curve, end)
+	let tangent = strokeEndpointDirection(curve, end)
 	let outward = (x * tangent.x + y * tangent.y) * (end ? 1 : -1)
 	return outward >= 0 && outward <= radius && Math.abs(x * tangent.y - y * tangent.x) <= radius
 }
@@ -284,8 +271,8 @@ function inJoin(
 ): boolean {
 	let x = point.x - after.startPoint.x
 	let y = point.y - after.startPoint.y
-	let a = direction(before, 1)
-	let b = direction(after, 0)
+	let a = strokeEndpointDirection(before, 1)
+	let b = strokeEndpointDirection(after, 0)
 	let incoming = x * a.x + y * a.y
 	let outgoing = x * b.x + y * b.y
 	if (incoming < 0 || outgoing > 0) {
@@ -301,9 +288,7 @@ function inJoin(
 		return false
 	}
 
-	// The miter length in radii is 1 / cos(turn / 2).
-	let cosine = a.x * b.x + a.y * b.y
-	if (join === 'miter' && limit * limit * (1 + cosine) >= 2) {
+	if (join === 'miter' && withinMiterLimit(a.dot(b), limit)) {
 		return Math.abs(a.x * y - a.y * x) <= radius && Math.abs(b.x * y - b.y * x) <= radius
 	}
 

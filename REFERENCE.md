@@ -412,6 +412,8 @@ path.reshape = {smooth: {radius: 5}}
 - `getPath()` caches geometry. After editing a source curve in place, call `path.invalidateGeometry()`. Replace reshape options and dash arrays to update them.
 - `Path` accepts a `CurvePath` or `CurvePathGroup`. `reshapedPath` applies partial extraction and smoothing. `renderPath` also applies variable-width stroking. A renderer can call `getRenderPath(viewScaling)` for its own scale. Paint a tapered outline with the stroke paint as a fill.
 
+Use `curve.reshape(options, viewScaling, style)` to reshape a single `CurvePath` directly. The scale defaults to `1` and the stroke style is optional. The returned `continuous` path includes trimming and smoothing. The `result` is that centerline or its variable-width outline. A dashed outline is a `CurvePathGroup`, even when the dash pattern leaves no visible segments.
+
 The relative drawing methods on `CurvePath` and `CurvePathGroup` use the current endpoint as their origin, including Bézier control points. To interpolate two drawable paths, create `let mix = from.makeMixer(to)` once and call `mix(rate)` for each frame. Both paths must be open or both closed. Unequal cubic segment counts are aligned by distance along each path.
 
 Path coordinate queries return the parameter `t` used by `pointAt(t)`. Use `mapT2U(t)` for the fraction of total path length.
@@ -779,7 +781,7 @@ history.redo()
 history.dispose()
 ```
 
-An outer transaction publishes one change. An exception rolls back its edits. Use `store.beginTransaction()` for a session spanning multiple input events, then call `commit()` or `rollback()`. Apply incoming patches with `store.apply(patch, {origin: 'remote'})` so history can protect remote changes during local undo.
+An outer transaction publishes one change. An exception restores the original objects so existing observed views and subscriptions remain valid. Use `store.beginTransaction()` for a session spanning multiple input events, then call `commit()` or `rollback()`. Apply incoming patches with `store.apply(patch, {origin: 'remote'})` so history can protect remote changes during local undo and redo. A remote insertion starts a new identity for each ID in its subtree. History skips conflicting restorations and dependent edits.
 
 ## Rendering and export
 

@@ -11,7 +11,7 @@ import type {Mask} from '../../elements/mask'
 import {LayoutOptions, snapshotLayoutOptions} from '../layout-options'
 import {IntrinsicSizes, LayoutAxis, LayoutConstraints} from '../layout-types'
 import {INHERITED, MEASUREMENT_INPUTS, PaintDirty} from '../dirty'
-import {setElementResource, type PaintResource} from '../resource'
+import {PaintResource} from '../resource'
 import {PaintNode, PaintNodeType} from './node'
 import {isTranslation, relativeTransform} from './relative-transform'
 import {NotificationKey} from '../notification-keys'
@@ -196,7 +196,22 @@ export abstract class PaintElement<E = {}> extends EventFirer<PaintElementEvents
 
 	/** Change subscriptions only after the proposed resource graph is valid. */
 	protected setResource(key: string, resource: PaintResource | null) {
-		runUntracked(() => setElementResource(this, key, resource))
+		runUntracked(() => {
+			let previous = this.$resources?.get(key)
+			if (resource) {
+				PaintResource.$checkForCycles(this, resource)
+				this.$resources ??= new Map()
+				this.$resources.set(key, resource)
+			}
+			else {
+				this.$resources?.delete(key)
+			}
+
+			if (this.scene) {
+				previous?.$release(this)
+				resource?.$use(this)
+			}
+		})
 	}
 
 	/** Authored transform, independent of placement by a layout. */

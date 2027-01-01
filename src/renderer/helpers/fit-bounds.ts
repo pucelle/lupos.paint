@@ -1,9 +1,8 @@
 import {Box, Matrix, type MatrixLike} from 'ff-kit'
 import {PaintDirty, PaintElement, PaintGraphic, PaintScene, type PaintGroup} from '../../core'
-import {ChildBlocks, MIN_BLOCK_CHILDREN, unionBlocks} from '../../core/nodes/child-blocks'
-import {getGraphicBounds} from './bounding-box'
+import {ChildBlocks, MIN_BLOCK_CHILDREN} from '../../core/nodes/child-blocks'
+import {getGraphicBounds, getInteractionBounds} from './bounding-box'
 import type {PaintDamage} from './damage'
-import {isTapered} from './shape'
 
 
 /**
@@ -136,7 +135,7 @@ export class FitBounds {
 	/** Fitting uses a stable scale. Raster bounds also cover text beyond the layout box. */
 	private measure(node: PaintGraphic): Readonly<Box> | null {
 		if (this.view && node.isPath()) {
-			if (isTapered(node)) {
+			if (node.isTapered()) {
 				this.sampled.add(node)
 			}
 			else {
@@ -150,17 +149,11 @@ export class FitBounds {
 
 		if (this.painted) {
 			let visual = this.painted.$getBounds(node)
-			let local = node.localBox
+			let area = getInteractionBounds(node)
 
-			if (!local) {
+			if (!area) {
 				return visual ?? null
 			}
-
-			if (node.hitTestMode === 'stroke' && node.isShape()) {
-				local = local.expand(node.strokeWidth * Math.max(2, node.strokeMiterLimit) / 2)
-			}
-
-			let area = node.worldTransform.transformBox(local)
 
 			return visual ? area.unionSelf(visual) : area
 		}
@@ -234,7 +227,7 @@ export class FitBounds {
 			return extent
 		})
 
-		return unionBlocks(ranges, box)
+		return ChildBlocks.union(ranges, box)
 	}
 
 	/** Returns the combined bounds of a child range without modifying the cached child boxes. */

@@ -1,31 +1,31 @@
 import './setup'
-import {type Disposable, type Part, PartPositionType, EventModifiers, PartCallbackParameterMask} from 'lupos'
+import {type Disposable, type EventHandler, type Part, PartPositionType, EventModifiers, PartCallbackParameterMask} from 'lupos'
 import {GestureInput} from '../../out/renderer/interaction/gesture-input.js'
-import {channelsOf, CLEANUP} from '../../out/events/gesture-events.js'
+import {Channel, CLEANUP} from '../../out/events/gesture-events.js'
 import {expect, test, vi} from 'vitest'
 import {
-	PaintEvents, PaintEventBinding, PaintGestureEvents, PaintOnBinding, PaintPartDelegator,
+	PaintEventBinding, PaintGestureEvents, PaintOnBinding, PaintPartDelegator,
 	PaintTemplateMaker, PaintScene, Rect, PaintMouseEvent, type PaintPointerEvent, PaintTouchEvent,
 } from 'lupos.paint'
 
 
-test('static methods and replaceable callbacks share filters but consume once independently', () => {
+test('fixed and dynamic event names share filters but consume once independently', () => {
 	let scene = new PaintScene()
 	let a = new Rect()
 	let b = new Rect()
 	let names = EventModifiers.prepareStatic('left', 'once')
 	let first = vi.fn()
 	let second = vi.fn()
-	let group = new PaintEvents(a, {}, ['click', first, names])
-	let binding = new PaintEventBinding(b, 'click', {}, names)
-	binding.handler = second
+	let fixed = bindEvent(a, 'click', first, names)
+	let dynamic = new PaintOnBinding(b, {}, names)
+	dynamic.update('click', second)
 	scene.mount(a)
 	scene.mount(b)
 	expect(a.hasListeners()).toBe(false)
 	expect(b.hasListeners()).toBe(false)
 
-	group.afterConnectCallback()
-	binding.afterConnectCallback()
+	fixed.afterConnectCallback()
+	dynamic.afterConnectCallback()
 
 	for (let rect of [a, b]) {
 		for (let button of [2, 0, 0]) {
@@ -37,10 +37,23 @@ test('static methods and replaceable callbacks share filters but consume once in
 	expect(first).toHaveBeenCalledOnce()
 	expect(second).toHaveBeenCalledOnce()
 	expect(names.prepared?.once).toBe(true)
-	group.dispose()
-	binding.dispose()
+	fixed.dispose()
+	dynamic.dispose()
 	scene.dispose()
 })
+
+
+/** Creates a fixed-name binding with a replaceable callback. */
+function bindEvent(
+	rect: Rect,
+	name: string,
+	handler: EventHandler,
+	modifiers?: EventModifiers.Names
+): PaintEventBinding {
+	let binding = new PaintEventBinding(rect, name, {}, modifiers)
+	binding.handler = handler
+	return binding
+}
 
 
 test('prepared once can consume an event with no input payload', () => {
@@ -48,7 +61,7 @@ test('prepared once can consume an event with no input payload', () => {
 	let rect = new Rect()
 	let handler = vi.fn()
 	let names = EventModifiers.prepareStatic('once')
-	let part = new PaintEvents(rect, {}, ['transition-enter-ended', handler, names])
+	let part = bindEvent(rect, 'transition-enter-ended', handler, names)
 
 	scene.mount(rect)
 	part.afterConnectCallback()
@@ -61,7 +74,11 @@ test('prepared once can consume an event with no input payload', () => {
 
 
 /** Creates a template that manages standalone listener bindings as parts. */
-function listenerHost(rect: Rect, listeners: (Part & Disposable)[]) {
+function listenerHost(rect: Rect, listeners: (Part & Disposable)[]): {
+	mount(scene: PaintScene): void
+	remove(): void
+	dispose(): void
+} {
 	let template = new PaintTemplateMaker(() => ({
 		roots: [rect],
 		parts: listeners.flatMap(listener => [listener, PartPositionType.Normal]),
@@ -83,6 +100,11 @@ function listenerHost(rect: Rect, listeners: (Part & Disposable)[]) {
 			template.beforeDisconnectCallback(PartCallbackParameterMask.MoveImmediately)
 			rect.remove()
 		},
+
+		/** Releases the template's listeners after their final use. */
+		dispose() {
+			template.dispose()
+		},
 	}
 }
 
@@ -94,7 +116,7 @@ test('static input follows the element across scenes and is released on disposal
 	let template = vi.fn()
 	let manual = vi.fn()
 	let event = {} as PaintMouseEvent
-	let part = new PaintEvents(rect, {}, ['click', template])
+	let part = bindEvent(rect, 'click', template)
 
 	let host = listenerHost(rect, [part])
 	rect.on('click', manual)
@@ -125,7 +147,7 @@ test('explicitly disconnected standalone listeners are silent before attachment 
 	let scene = new PaintScene()
 	let rect = new Rect()
 	let handler = vi.fn()
-	let part = new PaintEvents(rect, {}, ['transition-enter-ended', handler])
+	let part = bindEvent(rect, 'transition-enter-ended', handler)
 	let host = listenerHost(rect, [part])
 
 	rect.fire('transition-enter-ended')
@@ -148,12 +170,12 @@ test('disposing a detached template releases its custom listeners before element
 	let scene = new PaintScene()
 	let rect = new Rect()
 	let handler = vi.fn()
-	let group = new PaintEvents(rect, {}, ['transition-enter-ended', handler])
+	let fixed = bindEvent(rect, 'transition-enter-ended', handler)
 	let dynamic = new PaintOnBinding(rect, {})
 	dynamic.update('transition-leave-ended', handler)
 	let template = new PaintTemplateMaker(() => ({
 		roots: [rect],
-		parts: [group, PartPositionType.Normal, dynamic, PartPositionType.Normal],
+		parts: [fixed, PartPositionType.Normal, dynamic, PartPositionType.Normal],
 	})).make(null)
 
 	scene.mount(rect)
@@ -181,7 +203,7 @@ test('imperative registrations keep their order and lifetime across remounts', (
 	let calls: string[] = []
 	let event = {} as PaintMouseEvent
 	let dispose = rect.onMany({click: () => calls.push('first')})
-	let part = new PaintEvents(rect, {}, ['click', () => calls.push('template')])
+	let part = bindEvent(rect, 'click', () => calls.push('template'))
 
 	let host = listenerHost(rect, [part])
 	host.mount(scene)
@@ -209,7 +231,7 @@ test('configured gestures cancel active work but keep their registration until r
 	let handler = vi.fn()
 	scene.mount(rect)
 	PaintGestureEvents.on(rect, 'hold:start', handler, null, {becomeHoldAfterDuration: 300})
-	let [channel] = channelsOf(rect)
+	let [channel] = Channel.of(rect)
 	let clear = vi.fn()
 	CLEANUP.add(channel, clear)
 
@@ -217,11 +239,11 @@ test('configured gestures cancel active work but keep their registration until r
 	scene.mount(rect)
 	expect(clear).toHaveBeenCalledOnce()
 	CLEANUP.delete(channel, clear)
-	expect([...channelsOf(rect)]).toEqual([channel])
+	expect([...Channel.of(rect)]).toEqual([channel])
 	expect(channel.hasListener('hold:start', handler)).toBe(true)
 
 	PaintGestureEvents.off(rect, 'hold:start', handler)
-	expect([...channelsOf(rect)]).toHaveLength(0)
+	expect([...Channel.of(rect)]).toHaveLength(0)
 	scene.dispose()
 })
 
@@ -231,14 +253,12 @@ test('pending once inputs keep their position and consumed inputs stay removed o
 	let rect = new Rect()
 	let calls: string[] = []
 	let event = {} as PaintMouseEvent
-	let part = new PaintEvents(rect, {}, [
-		'click', () => calls.push('once'), ['once'],
-		'click', () => calls.push('stable'),
-	])
+	let once = bindEvent(rect, 'click', () => calls.push('once'), ['once'])
+	let stable = bindEvent(rect, 'click', () => calls.push('stable'))
 	let install = vi.spyOn(rect, 'on')
 	let callback = new PaintEventBinding(rect, 'click', {})
 	callback.handler = () => calls.push('callback')
-	let host = listenerHost(rect, [part, callback])
+	let host = listenerHost(rect, [once, stable, callback])
 
 	host.mount(scene)
 	host.remove()
@@ -253,8 +273,7 @@ test('pending once inputs keep their position and consumed inputs stay removed o
 	expect(calls).toEqual(['stable', 'callback'])
 	expect(install).toHaveBeenCalledTimes(3)
 
-	part.dispose()
-	callback.dispose()
+	host.dispose()
 	scene.dispose()
 })
 
@@ -266,8 +285,8 @@ test('dynamic input retains its position before static input and releases it whe
 	let calls: string[] = []
 	let dynamic = new PaintPartDelegator(PaintOnBinding, rect, {})
 	dynamic.update(true, 'click', () => calls.push('dynamic'))
-	let group = new PaintEvents(rect, {}, ['click', () => calls.push('static')])
-	let host = listenerHost(rect, [dynamic, group])
+	let fixed = bindEvent(rect, 'click', () => calls.push('static'))
+	let host = listenerHost(rect, [dynamic, fixed])
 
 	host.mount(scene)
 	rect.fire('click', event)
@@ -279,7 +298,7 @@ test('dynamic input retains its position before static input and releases it whe
 
 	host.remove()
 	dynamic.update(false)
-	group.dispose()
+	fixed.dispose()
 	expect(rect.hasListeners()).toBe(false)
 	dynamic.dispose()
 	scene.dispose()
@@ -442,16 +461,17 @@ test('an explicitly disconnected input is installed once and observes updates', 
 })
 
 
-test('a retained group keeps its input registrations across repeated mounts', () => {
+test('a template retains separate input registrations across repeated mounts', () => {
 	let scene = new PaintScene()
 	let rect = new Rect()
 	let handler = vi.fn()
-	let part = new PaintEvents(rect, {}, ['click', handler, 'mousemove', handler])
+	let click = bindEvent(rect, 'click', handler)
+	let move = bindEvent(rect, 'mousemove', handler)
 	let register = vi.spyOn(rect, 'on')
 	let unregister = vi.spyOn(rect, 'off')
 	let event = {} as PaintMouseEvent
 
-	let host = listenerHost(rect, [part])
+	let host = listenerHost(rect, [click, move])
 	for (let i = 0; i < 3; i++) {
 		host.mount(scene)
 		rect.fire('click', event)
@@ -462,29 +482,27 @@ test('a retained group keeps its input registrations across repeated mounts', ()
 	expect(register).toHaveBeenCalledTimes(2)
 	expect(unregister).not.toHaveBeenCalled()
 
-	part.dispose()
+	host.dispose()
 	expect(rect.hasListeners()).toBe(false)
 	scene.dispose()
 })
 
 
-test('mixed groups keep inputs and gestures in order across mounts', () => {
+test('a template preserves input and gesture order across mounts', () => {
 	let scene = new PaintScene()
 	let rect = new Rect()
 	let calls: string[] = []
 	let event = {} as PaintMouseEvent
-	let part = new PaintEvents(rect, {}, [
-		'click', () => calls.push('first'),
-		'transition-enter-ended', () => calls.push('start'),
-		'click', () => calls.push('once'), ['once'],
-		'tap', () => calls.push('tap'),
-		'transition-enter-ended', () => calls.push('middle'), ['once'],
-		'click', () => calls.push('last'),
-		'transition-enter-ended', () => calls.push('end'),
-	])
 	let register = vi.spyOn(rect, 'on')
-
-	let host = listenerHost(rect, [part])
+	let host = listenerHost(rect, [
+		bindEvent(rect, 'click', () => calls.push('first')),
+		bindEvent(rect, 'transition-enter-ended', () => calls.push('start')),
+		bindEvent(rect, 'click', () => calls.push('once'), ['once']),
+		bindEvent(rect, 'tap', () => calls.push('tap')),
+		bindEvent(rect, 'transition-enter-ended', () => calls.push('middle'), ['once']),
+		bindEvent(rect, 'click', () => calls.push('last')),
+		bindEvent(rect, 'transition-enter-ended', () => calls.push('end')),
+	])
 	host.mount(scene)
 	host.remove()
 	expect(rect.hasListenerType('click')).toBe(true)
@@ -509,7 +527,7 @@ test('mixed groups keep inputs and gestures in order across mounts', () => {
 	expect(register).toHaveBeenCalledTimes(7)
 
 	host.remove()
-	part.dispose()
+	host.dispose()
 	expect(rect.hasListeners()).toBe(false)
 	scene.dispose()
 })
@@ -520,13 +538,13 @@ test('a retained modifier handler survives cached moves and is skipped after dis
 	let rect = new Rect()
 	let calls: string[] = []
 	let event = new PaintMouseEvent({scene} as any, {button: 0} as MouseEvent, 'click', rect, {} as any)
-	let first = new PaintEvents(rect, {}, ['click', () => {
+	let first = bindEvent(rect, 'click', () => {
 		calls.push('first')
 		if (calls.length > 2) {
 			second.dispose()
 		}
-	}])
-	let second = new PaintEvents(rect, {}, ['click', () => calls.push('second'), ['left']])
+	})
+	let second = bindEvent(rect, 'click', () => calls.push('second'), ['left'])
 	let install = vi.spyOn(rect, 'on')
 
 	let host = listenerHost(rect, [first, second])
@@ -547,7 +565,7 @@ test('a retained gesture ignores detached dispatch and forwards every argument o
 	let scene = new PaintScene()
 	let rect = new Rect()
 	let handler = vi.fn()
-	let part = new PaintEvents(rect, {}, ['slide', handler, ['once']])
+	let part = bindEvent(rect, 'slide', handler, ['once'])
 	let host = listenerHost(rect, [part])
 	let event = {} as PaintTouchEvent
 	let start = {x: 1, y: 2}
@@ -567,12 +585,12 @@ test('a retained gesture ignores detached dispatch and forwards every argument o
 })
 
 
-test('replacing the last grouped tap handler cancels the original contact', () => {
+test('replacing the last tap binding cancels the original contact', () => {
 	let scene = new PaintScene()
 	let rect = new Rect()
 	let input = new GestureInput(node => node.scene === scene)
 	let handler = vi.fn()
-	let part = new PaintEvents(rect, {}, ['tap', handler])
+	let part = bindEvent(rect, 'tap', handler)
 	scene.mount(rect)
 	part.afterConnectCallback()
 
@@ -587,7 +605,7 @@ test('replacing the last grouped tap handler cancels the original contact', () =
 
 	feed('touchstart', 10)
 	part.dispose()
-	let replacement = new PaintEvents(rect, {}, ['tap', handler])
+	let replacement = bindEvent(rect, 'tap', handler)
 	expect(rect.hasListenerType('tap')).toBe(false)
 	replacement.afterConnectCallback()
 	feed('touchend', 30)

@@ -3,6 +3,7 @@ import {Matrix} from 'ff-kit'
 import {PaintGroup, type PaintElement} from '../../core'
 import type {PaintPointerEvent, PaintTouchEvent} from '../../events'
 import type {PaintView} from '../view'
+import {PaintOverlay} from '../view-overlay'
 import {VIEWS} from '../view-registry'
 import {EdgeScroll} from './edge-scroll'
 import {ViewDragStartEvent, type DragEvents, type DragFollowingOptions, type ViewDragEvent, type ViewDraggerOptions} from './types'
@@ -240,8 +241,7 @@ export class ViewDragger extends EventFirer<DragEvents> {
 
 	/** Mount a detached preview without altering its authored transform. */
 	setFollowingElement(element: PaintElement | null, options: DragFollowingOptions = {}) {
-		this.preview?.replaceChildren([])
-		this.preview?.remove()
+		PaintOverlay.$removePreview(this.preview)
 		this.preview = undefined
 
 		if (!element) {
@@ -257,9 +257,8 @@ export class ViewDragger extends EventFirer<DragEvents> {
 
 		let wrapper = this.preview = this.view.overlay.createLayer(coordinates)
 		wrapper.opacity = options.opacity ?? 1
-		wrapper.appendChild(element)
-
 		this.positionPreview(this.lastEvent)
+		PaintOverlay.$mountElement(wrapper, element)
 	}
 
 	/** Keep child animation independent of pointer translation. */

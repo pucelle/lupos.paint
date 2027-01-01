@@ -156,6 +156,9 @@ dragger.on('started', event => {
 	initialSample = event
 	starts.push(event.fromHold)
 	dragger.setFollowingElement(preview, previewOptions)
+	if (preview instanceof SelectionRect) {
+		check(preview.connected, 'drag connects component artwork')
+	}
 	previewLayer = preview.parent.parent
 })
 dragger.on('moved', event => {
@@ -189,9 +192,11 @@ camera.setZoom(2, {x: 0, y: 0})
 await scene.untilRendered()
 await gesture('drag-inside')
 check(previewLayer === view.overlay.sceneLayer && offset === 10, 'default preview follows scene units')
+preview = new SelectionRect()
 previewOptions = {coordinates: 'view'}
 await gesture('drag-inside')
 check(previewLayer === view.overlay.viewLayer && offset === 20, 'fixed preview follows view pixels')
+check(!preview.connected && !preview.parent, 'drag releases component artwork')
 dragger.dispose()
 camera.reset()
 await scene.untilRendered()
@@ -230,7 +235,7 @@ parent.dispose()
 
 let handles = new ResizeHandles()
 let calls = 0
-let artwork = new Rect(100, 100, 'red')
+let artwork = new SelectionRect({fill: 'red'})
 let proposed
 let resize = new ResizeController(view, {
 	box: new Box(30, 0, 100, 100),
@@ -247,7 +252,10 @@ let resizeEvents = []
 for (let type of ['resize-started', 'resize-finished', 'resize-cancelled', 'resize-ended']) {
 	resize.on(type, () => resizeEvents.push(type))
 }
-resize.on('resize-ended', () => check(!artwork.parent && !resize.dragger.dragging, 'resize cleanup'))
+resize.on('resize-started', () => check(artwork.connected, 'resize connects component artwork'))
+resize.on('resize-ended', () => {
+	check(!artwork.connected && !artwork.parent && !resize.dragger.dragging, 'resize cleanup')
+})
 resize.on('resize-finished', event => proposed = event.box)
 await view.overlay.scene.untilRendered()
 await gesture('drag-inside')
@@ -301,9 +309,11 @@ for (let type of ['selection-started', 'selection-updated', 'selection-finished'
 await gesture('drag-inside')
 check(events.join() === 'selection-started,selection-updated,selection-finished,selection-ended', 'selection events ' + events)
 check(selection.getSelected().join() === '1,3', 'custom selection wins over camera')
+selection.select([1])
 controller.once('selection-updated', () => controller.dragger.cancel())
 await gesture('drag-inside')
 check(selection.getSelected().join() === '1,3' && !controller.rect.parent, 'cancel restores selection')
+check(selection.getLatestTouched() === 1, 'cancel restores the Shift anchor')
 check(mounts === 2 && !rect.connected, 'selection reconnects and disconnects on cancel')
 
 // An ordinary root dragger takes precedence even when selection registered first.

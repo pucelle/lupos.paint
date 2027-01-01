@@ -5,9 +5,8 @@ import {EditType, getEditRecord} from 'lupos'
 import {PaintDirty, PaintElement, PaintGroup, PaintScene} from '../../core'
 import {INHERITED} from '../../core/dirty'
 import type {Path} from '../../elements'
-import {getGraphicBounds, ViewportCuller} from '../helpers'
+import {getGraphicBounds, getInteractionBounds, ViewportCuller} from '../helpers'
 import {createElement, updateElement} from './elements/element'
-import {isTapered} from '../helpers/shape'
 import type {SVGResources} from './svg-resources'
 
 
@@ -120,11 +119,11 @@ export class SVGTree {
 				value = 'none'
 			}
 			else {
-				value = mode === 'stroke' && isTapered(node) ? 'fill' : mode
+				value = mode === 'stroke' && node.isTapered() ? 'fill' : mode
 			}
 		}
 		else if (node.isShape()) {
-			let tapered = isTapered(node)
+			let tapered = node.isTapered()
 			let fill = tapered ? node.strokeOpacity : node.fillOpacity
 
 			if (fill <= 0 || node.strokeOpacity <= 0) {
@@ -167,7 +166,12 @@ export class SVGTree {
 						expanded.set(node, PaintDirty.All)
 					}
 					else if (node.isGraphic() && !expanded.has(node)) {
-						expanded.set(node, PaintDirty.None)
+
+						// Keep the culling margin current even for unchanged graphics.
+						let box = this.boxes.get(node)
+						if (box === undefined || this.culler.includes(box) !== this.elements.has(node)) {
+							expanded.set(node, PaintDirty.None)
+						}
 					}
 				}
 			}
@@ -231,7 +235,7 @@ export class SVGTree {
 			if (flags & PaintDirty.Geometry && node.isPath()) {
 				
 				// Entering or leaving tapered mode exchanges the fill and stroke roles.
-				let tapered = isTapered(node)
+				let tapered = node.isTapered()
 				if (tapered !== this.tapered.has(node)) {
 					flags |= PaintDirty.Style
 				}
@@ -247,8 +251,11 @@ export class SVGTree {
 			if (cull && node.isGraphic()) {
 				let box = this.boxes.get(node)
 
-				if (box === undefined || flags & ~(PaintDirty.Interaction | PaintDirty.Opacity | PaintDirty.Visibility)) {
-					box = getGraphicBounds(node, this.view)
+				if (box === undefined || flags & ~(PaintDirty.Opacity | PaintDirty.Visibility)) {
+					box = node.hitTestMode === 'stroke' && node.isShape() && node.stroke === null && !node.isTapered()
+						? getInteractionBounds(node)
+						: getGraphicBounds(node, this.view)
+
 					this.boxes.set(node, box)
 				}
 
@@ -301,7 +308,7 @@ export class SVGTree {
 			// An SVG ancestor already applies inherited changes.
 			// Tapered paths still depend on scale.
 			if (flags & INHERITED && !(flags & PaintDirty.Structure) && entry.revision === node.$localRevision) {
-				if (flags & PaintDirty.Transform && node.isPath() && isTapered(node)) {
+				if (flags & PaintDirty.Transform && node.isPath() && node.isTapered()) {
 					flags |= PaintDirty.RenderGeometry
 				}
 				flags &= ~INHERITED
@@ -338,7 +345,15 @@ export class SVGTree {
 			return
 		}
 
-		let previous = Array.from(parent.children)
+		// Read the live collection once and keep the original insertion anchors.
+		let children = parent.children
+		let item = children.item.bind(children)
+		let previous = new Array<Element>(children.length)
+		
+		for (let i = 0; i < previous.length; i++) {
+			previous[i] = item(i)!
+		}
+
 		let area = this.areas.get(group)
 		let next: Element[] = area ? [area] : []
 

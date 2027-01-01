@@ -4,7 +4,6 @@ import type {Shape} from '../../../elements'
 import {CHILD_BLOCK_SIZE} from '../../../core/nodes/child-blocks'
 import {FitBounds, type BoundsBlocks} from '../../helpers/fit-bounds'
 import {ViewportCuller} from '../../helpers/in-out-view'
-import {isTapered} from '../../helpers/shape'
 import {acceptsInput} from '../../interaction/dispatch'
 import type {CanvasPainter} from '../canvas-painter'
 import type {CanvasRenderer} from '../canvas-renderer'
@@ -191,7 +190,7 @@ export class CanvasHitTester {
 		let mode = shape.hitTestMode
 		let stroke = mode === 'stroke'
 			|| mode === 'auto' && shape.stroke && shape.stroke !== 'none' && shape.strokeOpacity > 0
-		let tapered = isTapered(shape)
+		let tapered = shape.isTapered()
 		let fill = mode === 'fill' || (tapered ? stroke
 			: mode === 'auto' && shape.fill && shape.fill !== 'none' && shape.fillOpacity > 0)
 

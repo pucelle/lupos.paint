@@ -9,6 +9,37 @@ import type {SelectionControllerEvents, SelectionEvent, SelectionMode, Selection
 /** To control rect selection. */
 export class SelectionController<T> extends EventFirer<SelectionControllerEvents<T>> {
 
+	/** Returns the selection for this sample relative to the initial snapshot. */
+	static combine<T>(before: readonly T[], items: Iterable<T>, mode: SelectionMode): Set<T> {
+		if (mode === 'replace') {
+			return new Set(items)
+		}
+
+		let next = new Set(before)
+
+		if (mode === 'add') {
+			for (let item of items) {
+				next.add(item)
+			}
+		}
+		else if (mode === 'subtract') {
+			for (let item of items) {
+				next.delete(item)
+			}
+		}
+		else {
+
+			// Toggle each match once, even if the query returns duplicates.
+			for (let item of new Set(items)) {
+				if (!next.delete(item)) {
+					next.add(item)
+				}
+			}
+		}
+
+		return next
+	}
+
 	/** Styleable selection decoration. */
 	readonly rect: SelectionRect
 
@@ -25,7 +56,7 @@ export class SelectionController<T> extends EventFirer<SelectionControllerEvents
 	private query: SelectionOptions<T>['query']
 
 	/** The initial selection, retained until the gesture ends. */
-	private before?: T[]
+	private before?: ReturnType<Selections<T>['snapshot']>
 
 	/** The combination policy chosen at the initial press. */
 	private mode: SelectionMode = 'replace'
@@ -66,7 +97,7 @@ export class SelectionController<T> extends EventFirer<SelectionControllerEvents
 
 	/** Saves the original selection and resolves the mode once for the entire drag. */
 	private start(drag: ViewDragEvent, options: SelectionOptions<T>) {
-		this.before = this.selection.getSelected()
+		this.before = this.selection.snapshot()
 		let input = drag.originalEvent
 		let additive = input.ctrlKey || input.metaKey || input.shiftKey
 
@@ -103,7 +134,7 @@ export class SelectionController<T> extends EventFirer<SelectionControllerEvents
 		this.rect.updateBox(event.box)
 
 		let query = this.query
-		let next = combineSelection(this.before!, query(event.box), this.mode)
+		let next = SelectionController.combine(this.before!.items, query(event.box), this.mode)
 
 		// Both the query and selection listeners can cancel the drag synchronously.
 		if (this.before) {
@@ -117,7 +148,7 @@ export class SelectionController<T> extends EventFirer<SelectionControllerEvents
 
 	/** Restores the initial selection before notifying cancellation listeners. */
 	private cancel(drag: ViewDragEvent) {
-		this.selection.selectOnly(this.before!)
+		this.before!.restore()
 		this.fire('selection-cancelled', this.sample(drag))
 	}
 
@@ -135,36 +166,4 @@ export class SelectionController<T> extends EventFirer<SelectionControllerEvents
 		this.dragger.dispose()
 		this.rect.remove()
 	}
-}
-
-
-/** Returns the selection for this sample relative to the initial snapshot. */
-export function combineSelection<T>(before: T[], items: Iterable<T>, mode: SelectionMode): Set<T> {
-	if (mode === 'replace') {
-		return new Set(items)
-	}
-
-	let next = new Set(before)
-
-	if (mode === 'add') {
-		for (let item of items) {
-			next.add(item)
-		}
-	}
-	else if (mode === 'subtract') {
-		for (let item of items) {
-			next.delete(item)
-		}
-	}
-	else {
-
-		// Toggle each match once, even if the query returns duplicates.
-		for (let item of new Set(items)) {
-			if (!next.delete(item)) {
-				next.add(item)
-			}
-		}
-	}
-
-	return next
 }

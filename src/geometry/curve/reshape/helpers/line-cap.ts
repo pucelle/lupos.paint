@@ -1,11 +1,17 @@
 import {RadialLine, Vector} from 'ff-kit'
-import {CubicBezierCurve} from '../../curves'
+import {CubicBezierCurve, LineCurve, type Curve} from '../../curves'
 
 
-/** Calculate the curve for rounded line join. */
-export function calcRoundLineCapBezierCurves(radial1: RadialLine, radial2: RadialLine): [CubicBezierCurve, CubicBezierCurve] {
+/** Returns a rounded cap, or a straight edge when the tangents cancel. */
+export function calcRoundLineCap(radial1: RadialLine, radial2: RadialLine): Curve[] {
 	let radius = Vector.fromDiff(radial1.point, radial2.point).getLength() / 2
-	let vector = radial1.vector.add(radial2.vector).normalizeSelf().multiplyScalarSelf(radius)
+	let vector = radial1.vector.add(radial2.vector)
+	
+	if (vector.isZero()) {
+		return [new LineCurve(radial1.point, radial2.point)]
+	}
+
+	vector.normalizeSelf().multiplyScalarSelf(radius)
 	let centerP = radial1.point.mix(radial2.point, 0.5).addSelf(vector)
 	let centerV = vector.rotateSelf(Math.PI / 2)
 	let centerRadial = new RadialLine(centerP, centerV)

@@ -8,6 +8,33 @@ import {CurveType, type CurveData} from '../types'
  */
 export abstract class CurvePathBuilder {
 
+	/**
+	 * Creates a path from absolute commands, or returns `null` for an empty list.
+	 * The first command must be a move.
+	 */
+	protected static buildPath<T extends CurvePathBuilder>(
+		Path: new () => T,
+		data: readonly CurveData[]
+	): T | null {
+		if (!data.length) {
+			return null
+		}
+
+		if (data[0].type !== CurveType.MoveTo) {
+			throw new Error('Curve data must start with a move.')
+		}
+
+		let path = new Path()
+		path.addCurveDataList(data)
+
+		return path
+	}
+
+	/** Returns whether the winding satisfies the fill rule. */
+	protected static isFilled(winding: number, fillRule: 'nonzero' | 'evenodd'): boolean {
+		return fillRule === 'nonzero' ? winding !== 0 : winding % 2 !== 0
+	}
+
 	/** The current position in the active subpath. */
 	abstract get endPoint(): Readonly<Point>
 
@@ -177,24 +204,4 @@ export abstract class CurvePathBuilder {
 		let {x, y} = this.endPoint
 		this.cubicBezierTo(x + dx, y + dy, x + dcx1, y + dcy1, x + dcx2, y + dcy2)
 	}
-}
-
-
-/**
- * Creates a path from absolute commands, or returns `null` for an empty list.
- * The first command must be a move.
- */
-export function buildPath<T extends CurvePathBuilder>(Path: new () => T, data: readonly CurveData[]): T | null {
-	if (!data.length) {
-		return null
-	}
-
-	if (data[0].type !== CurveType.MoveTo) {
-		throw new Error('Curve data must start with a move.')
-	}
-
-	let path = new Path()
-	path.addCurveDataList(data)
-	
-	return path
 }

@@ -266,8 +266,12 @@ export class PaintInteraction {
 	/** Preserve the initial logical target independently for every changed contact. */
 	private touch(input: TouchEvent) {
 		let type = input.type as keyof PaintInteractEvents
-		for (let touch of Array.from(input.changedTouches)) {
+		let touches = input.changedTouches
+
+		for (let i = 0; i < touches.length; i++) {
+			let touch = touches[i]
 			let position = this.position(touch)
+			
 			if (!position) {
 				continue
 			}

@@ -20,6 +20,7 @@
 	},
 	"scripts": {
 		"build": "luc -e",
+		"prepack": "node -e \"require('node:fs').rmSync('out', {recursive: true, force: true})\" && npm run build",
 		"watch": "luc -e -w",
 		"build-test": "cd tests/core && luc -e",
 		"test": "npm run build && npm run build-test && vitest run",
@@ -30,7 +31,7 @@
 		"test:types": "npm run build && cd tests && luc -e"
 	},
 	"dependencies": {
-		"ff-kit": "^2.1.0",
+		"ff-kit": "^2.2.0",
 		"lupos": "^1.0.0"
 	},
 	"devDependencies": {
@@ -52,8 +53,6 @@
 		"out/elements",
 		"out/components",
 		"out/controls",
-		"out/font-text",
-		"out/geometry",
-		"out/math"
+		"out/geometry"
 	]
 }

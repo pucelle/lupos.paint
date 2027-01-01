@@ -4,6 +4,7 @@ import type {PaintGroup} from '../../core'
 import {ResizeHandles} from './resize-handles'
 import {ViewDragger, type ViewDragEvent} from '../drag'
 import type {PaintView} from '../view'
+import {PaintOverlay} from '../view-overlay'
 import {resizeBox} from './resize-box'
 import type {ResizeOptions, ResizeConstraints, ResizeEvent, ResizeControllerEvents} from './types'
 
@@ -69,8 +70,7 @@ export class ResizeController extends EventFirer<ResizeControllerEvents> {
 		})
 
 		this.dragger.on('ended', () => {
-			this.preview?.replaceChildren([])
-			this.preview?.remove()
+			PaintOverlay.$removePreview(this.preview)
 			this.preview = undefined
 			this.current = undefined
 			this.refresh()
@@ -110,7 +110,7 @@ export class ResizeController extends EventFirer<ResizeControllerEvents> {
 			if (this.current && artwork && !artwork.scene && !artwork.parent) {
 				this.preview = this.view.overlay.createLayer('scene')
 				this.preview.opacity = this.options.previewOpacity ?? 0.5
-				this.preview.appendChild(artwork)
+				PaintOverlay.$mountElement(this.preview, artwork)
 				this.refresh()
 			}
 		}

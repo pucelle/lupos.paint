@@ -1,4 +1,5 @@
 import './setup'
+import {proxyOf} from 'lupos'
 import {describe, expect, test, vi} from 'vitest'
 import {MemoryRenderer, PaintComponent, PaintForBlock, PaintScene, Rect, Row, Text, paint} from 'lupos.paint'
 
@@ -239,6 +240,26 @@ describe('Paint template controls', () => {
 		view.items.splice(0)
 		await scene.untilRendered()
 		expect(row.children).toEqual([tail])
+		scene.dispose()
+	})
+
+	test('a loop renders a reusable iterable again when a dependency changes', async () => {
+		let scene = new PaintScene()
+		let block = new PaintForBlock<number>(null)
+		let state = proxyOf({factor: 1})
+		scene.mount(block.marker)
+		block.updateRenderFn(value => value * state.factor)
+		block.updateData(new Set([1, 2, 3]))
+		block.afterConnectCallback(0)
+		await scene.untilRendered()
+		expect(scene.root.children.map(node => (node as Text).text)).toEqual(['1', '2', '3'])
+
+		state.factor = 2
+		await scene.untilRendered()
+		expect(scene.root.children.map(node => (node as Text).text)).toEqual(['2', '4', '6'])
+
+		block.beforeDisconnectCallback(0)
+		block.dispose()
 		scene.dispose()
 	})
 

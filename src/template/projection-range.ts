@@ -10,28 +10,6 @@ import type {PaintNode} from '../core/nodes/node'
 const RANGES = new WeakMap<PaintNode, PaintProjectionRange>()
 
 
-/**
- * Expands nested ranges before their markers into one shared array.
- * Returns the original roots when no marker needs expansion.
- */
-export function physicalNodes(nodes: readonly PaintNode[]): readonly PaintNode[] {
-	let result: PaintNode[] | undefined
-
-	for (let i = 0; i < nodes.length; i++) {
-		let node = nodes[i]
-		let range = node.isComment() && RANGES.get(node)
-		if (range) {
-			result ??= nodes.slice(0, i)
-			range.$appendPhysicalNodes(result)
-		}
-
-		result?.push(node)
-	}
-
-	return result ?? nodes
-}
-
-
 /** Represents the ordered roots of a projected or dynamically rendered range. */
 export class PaintProjectionRange {
 
@@ -52,6 +30,28 @@ export class PaintProjectionRange {
 		}
 
 		return node ?? null
+	}
+
+	/**
+	 * Expands nested ranges before their markers into one shared array.
+	 * Returns the original roots when no marker needs expansion.
+	 * @internal
+	 */
+	static $physicalNodes(nodes: readonly PaintNode[]): readonly PaintNode[] {
+		let result: PaintNode[] | undefined
+
+		for (let i = 0; i < nodes.length; i++) {
+			let node = nodes[i]
+			let range = node.isComment() && RANGES.get(node)
+			if (range) {
+				result ??= nodes.slice(0, i)
+				range.appendPhysicalNodes(result)
+			}
+
+			result?.push(node)
+		}
+
+		return result ?? nodes
 	}
 
 	/** An unparented range contributes its members to a containing template's roots. */
@@ -76,14 +76,11 @@ export class PaintProjectionRange {
 		}
 	}
 
-	/**
-	 * Appends this range's members to the enclosing template in source order.
-	 * @internal
-	 */
-	$appendPhysicalNodes(result: PaintNode[]) {
+	/** Appends this range's members to the enclosing template in source order. */
+	private appendPhysicalNodes(result: PaintNode[]) {
 		for (let node of this.nodes) {
 			if (node.isComment()) {
-				RANGES.get(node)?.$appendPhysicalNodes(result)
+				RANGES.get(node)?.appendPhysicalNodes(result)
 			}
 
 			result.push(node)
@@ -97,7 +94,7 @@ export class PaintProjectionRange {
 
 	/** Component roots already have an authoritative list on the group. */
 	private get members(): readonly PaintNode[] {
-		return this.wholeGroup ? this.parent!.childNodes : physicalNodes(this.nodes)
+		return this.wholeGroup ? this.parent!.childNodes : PaintProjectionRange.$physicalNodes(this.nodes)
 	}
 
 	/**
@@ -148,7 +145,21 @@ export class PaintProjectionRange {
 		}
 
 		if (this.wholeGroup) {
-			this.nodes = nodes = nodes.slice()
+			nodes = nodes.slice()
+
+			// The marker already owns its rows and will expand them on the next move.
+			let nested = new Set<PaintNode>()
+			
+			for (let node of nodes) {
+				let range = node.isComment() && RANGES.get(node)
+				if (range) {
+					for (let child of range.nodes) {
+						nested.add(child)
+					}
+				}
+			}
+
+			this.nodes = nodes.filter(node => !nested.has(node))
 		}
 
 		parent.$insertNodes(nodes, before)
@@ -194,7 +205,7 @@ export class PaintProjectionRange {
 		let parent = this.parent ?? this.before?.parent
 
 		if (this.wholeGroup) {
-			let roots = physicalNodes(next)
+			let roots = PaintProjectionRange.$physicalNodes(next)
 			if (!sameItems(parent!.childNodes, roots) || roots.some(isLeaving)) {
 				if (parent!.attached) {
 					this.sync(parent!, roots)
@@ -212,7 +223,7 @@ export class PaintProjectionRange {
 
 			if (!sameItems(this.nodes, next)) {
 				if (parent) {
-					this.sync(parent, physicalNodes(next))
+					this.sync(parent, PaintProjectionRange.$physicalNodes(next))
 				}
 
 				this.nodes = next

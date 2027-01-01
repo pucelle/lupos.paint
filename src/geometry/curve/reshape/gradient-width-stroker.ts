@@ -1,23 +1,24 @@
 import {MathUtils, Point, Vector} from 'ff-kit'
-import {CurvePath, CurvePathGroup} from '../curve-paths'
-import {LineCurve, Curve} from '../curves'
+import type {CurvePath} from '../curve-paths/curve-path'
+import {LineCurve, type Curve} from '../curves'
 import {DashArrayGenerator} from './helpers/dash-array'
-import {calcMiterLineJoinBevelPoints, calcRoundLineJoinBezierCurve} from './helpers/line-join'
-import {connectTwoLineSegments, makeRadial} from './helpers/line-segments'
-import {calcRoundLineCapBezierCurves} from './helpers/line-cap'
+import {calcRoundLineJoinBezierCurve, withinMiterLimit} from './helpers/line-join'
+import {connectTwoLineSegments, makeRadial, strokeEndpointDirection} from './helpers/line-segments'
+import {calcRoundLineCap} from './helpers/line-cap'
 
 
-/** When dash array set, cut to several parts. */
+/** Represents a visible dash and its position along the original path. */
 interface DashPart {
+
+	/** The centerline of the dash. */
 	path: CurvePath
+
+	/** The distance from the start of the full path to the start of the dash. */
 	startLength: number
 }
 
 
-/** 
- * Make a filled path from a curve path stroking,
- * which can stroke by gradient stroking widths.
- */
+/** Represents a variable-width stroke sampled along a path. */
 export class GradientWidthStroker {
 
 	private curvePath: CurvePath
@@ -107,31 +108,22 @@ export class GradientWidthStroker {
 		return MathUtils.mix(this.startWidth, this.endWidth,  Math.pow(rate, this.power))
 	}
 
-	/** Generate a new filled curve path, or a dashed curve path group. */
-	generate(): CurvePath | CurvePathGroup {
-		if (this.dashArrayGenerator) {
-			return this.generateDashParts()
+	/** Returns the visible dashes, or `null` for a solid stroke. */
+	getDashParts(tipTolerance = 0): DashPart[] | null {
+		if (!this.dashArrayGenerator) {
+			return null
 		}
-		else {
-			return this.generateOne(this.curvePath, 0)
-		}
-	}
 
-	/** Generate a multi curve path when dash array set. */
-	private generateDashParts(): CurvePathGroup {
-		let parts = this.cutToDashParts()
-		let paths = parts.map(part => this.generateOne(part.path, part.startLength))
-
-		return CurvePathGroup.fromCurvePaths(paths) ?? new CurvePathGroup()
-	}
-
-	/** Cut to several parts when setting dash array. */
-	private cutToDashParts(): DashPart[] {
 		let totalLength = this.curvePath.getLength()
+		if (!Number.isFinite(totalLength)) {
+			return []
+		}
+
+		let tipStart = this.lengthBeforeGradient + this.gradientLength - tipTolerance
 		let currentLength = 0
 		let parts: DashPart[] = []
 
-		for (let dashItem of this.dashArrayGenerator!.iterate()) {
+		for (let dashItem of this.dashArrayGenerator.iterate()) {
 			let strokeWidth = this.getStrokeWidthAtLength(currentLength)
 
 			// A zero-width tip cannot advance in local stroke units. Use the mean width to start.
@@ -160,18 +152,23 @@ export class GradientWidthStroker {
 			let endU = Math.min(endLength / totalLength, 1)
 			let startT = this.curvePath.mapU2T(startU)
 			let endT = this.curvePath.mapU2T(endU)
+			currentLength = endLength
+
+			// Distinct arc lengths can round to the same parameter near a tapered tip.
+			if (startT === endT) {
+				continue
+			}
+
 			let curvePart = this.curvePath.partOf(startT, endT)
 	
-			// Here we make the parts have lower lengthDivisions.
-			// This can be achieved by testing local index and generating parameter t.
-			// By multiply 12 and striped t, then ceil can get a reduced lengthDivisions.
-			let startIT = this.curvePath.mapGlobalT2Local(startT)
-			let endIT = this.curvePath.mapGlobalT2Local(endT)
-			let strippedT = (endIT.i - startIT.i - 1) + endIT.t + (1 - startIT.t)
-			let lengthDivisions = Math.min(Math.ceil(strippedT * 12), 12)
-
-			for (let curve of curvePart.curves) {
-				curve.lengthDivisions = lengthDivisions
+			// Whole curves may belong to the source path.
+			// Only a span shorter than one curve is guaranteed to contain new segments exclusively.
+			let count = this.curvePath.curves.length
+			let span = endT * count - startT * count
+			if (span > 0 && span < 1) {
+				for (let curve of curvePart.curves) {
+					curve.lengthDivisions = Math.ceil(span * curve.lengthDivisions)
+				}
 			}
 
 			parts.push({
@@ -179,20 +176,23 @@ export class GradientWidthStroker {
 				startLength,
 			})
 
-			if (endT >= 1) {
+			// Stop only when both the remaining taper and its width fit within the tolerance.
+			if (endT >= 1 || (endLength > tipStart && strokeWidth < tipTolerance)) {
 				break
 			}
-
-			currentLength = endLength
 		}
 
 		return parts
 	}
 
-	/** Generate a new filled path. */
-	private generateOne(path: CurvePath, pathStartLength: number): CurvePath {
+	/** Returns the outline segments for a solid stroke or one dash. */
+	generate(path: CurvePath, pathStartLength: number): Curve[] {
 		let curves: Curve[] = []
 		let {leftList, rightList} = this.doCurvePathSampling(path, pathStartLength)
+
+		if (!leftList.length) {
+			return curves
+		}
 
 		// Connect left.
 		for (let i = 0; i < leftList.length; i++) {
@@ -210,7 +210,7 @@ export class GradientWidthStroker {
 		// Connect right end to left start.
 		this.connectSides(rightList[rightList.length - 1], leftList[0], curves)
 
-		return CurvePath.fromCurves(curves, true)!
+		return curves
 	}
 
 	/** Sampling curve path for points, and make left and right stroke curve points. */
@@ -226,12 +226,19 @@ export class GradientWidthStroker {
 
 		for (let i = 0; i < path.curves.length; i++) {
 			let curve = path.curves[i]
-			let {left, right} = this.doCurveSampling(curve, pathStartLength + currentLength)
+			let length = curve.getLength()
+
+			// Smoothing can consume an entire line. Repeated sampling may still give it a tiny length.
+			if (length === 0 || curve instanceof LineCurve && curve.startPoint.equals(curve.endPoint)) {
+				continue
+			}
+
+			let {left, right} = this.doCurveSampling(curve, pathStartLength + currentLength, length)
 
 			leftList.push(left)
 			rightList.push(right)
 
-			currentLength += curve.getLength()
+			currentLength += length
 		}
 
 		rightList.reverse()
@@ -242,29 +249,46 @@ export class GradientWidthStroker {
 		}
 	}
 
-	/** Sampling one curve points, and make left and right stroke curve points. */
-	private doCurveSampling(curve: Curve, startLength: number): {left: Point[], right: Point[]} {
+	/** Samples both edges of a curve in opposite directions around the outline. */
+	private doCurveSampling(curve: Curve, startLength: number, length: number): {left: Point[], right: Point[]} {
 		let left: Point[] = []
 		let right: Point[] = []
 		let ts: number[] = curve.getCurvatureAdaptiveTs(undefined, this.viewScaling)
 
-		for (let t of ts) {
-			let normal = curve.tangentAt(t).normalizeSelf()
-			normal.rotateSelf(Math.PI / 2)
-
+		for (let i = 0; i < ts.length; i++) {
+			let t = ts[i]
 			let point = curve.pointAt(t)
-			let u = curve.mapT2U(t)
-			let strokeWidth = this.getStrokeWidthAtLength(startLength + u * curve.getLength())
-			let halfWidth = strokeWidth / 2
-			
-			normal.multiplyScalarSelf(-halfWidth)
+			let normal: Vector
+			let reversal = false
 
-			// Left points connect in anti-clockwise order.
+			if (t === 0 || t === 1) {
+				normal = strokeEndpointDirection(curve, t)
+			}
+			else {
+				normal = curve.tangentAt(t)
+
+				// At a reversal the derivative vanishes and the two stroke edges swap sides.
+				if (normal.getLengthSquare() <= Number.EPSILON * length * length) {
+					normal = Vector.fromDiff(point, curve.pointAt(ts[i - 1]))
+					reversal = true
+				}
+				normal.normalizeSelf()
+			}
+
+			let u = curve.mapT2U(t)
+			let width = this.getStrokeWidthAtLength(startLength + u * length)
+
+			normal.rotateSelf(Math.PI / 2).multiplyScalarSelf(-width / 2)
+
 			let leftPoint = point.add(normal)
 			let rightPoint = point.add(normal.negativeSelf())
-
 			left.push(leftPoint)
 			right.push(rightPoint)
+
+			if (reversal) {
+				left.push(rightPoint)
+				right.push(leftPoint)
+			}
 		}
 
 		right.reverse()
@@ -275,104 +299,73 @@ export class GradientWidthStroker {
 		}
 	}
 
-	/** Connect two adjacent line segments. */
+	/** Joins adjacent stroke edges and appends the completed segments to the outline. */
 	private connectSegments(segments1: Point[], segments2: Point[] | undefined, curves: Curve[]) {
+		let join = segments2 && connectTwoLineSegments(segments1, segments2)
+		let end = segments1.length - (join ? 2 : 1)
+		for (let i = 0; i < end; i++) {
+			curves.push(new LineCurve(segments1[i], segments1[i + 1]))
+		}
+
 		if (!segments2) {
-			for (let i = 0; i < segments1.length - 1; i++) {
-				curves.push(new LineCurve(segments1[i], segments1[i+1]))
+			return
+		}
+
+		if (!join) {
+			let last = segments1[end]
+			if (!last.equals(segments2[0])) {
+				curves.push(new LineCurve(last, segments2[0]))
 			}
 			return
 		}
 
-		let connectResult = connectTwoLineSegments(segments1, segments2)
-		if (connectResult) {
-			if (connectResult.indexRange1) {
-				segments1 = segments1.slice(connectResult.indexRange1[0], connectResult.indexRange1[1])
-			}
-
-			if (connectResult.indexRange2) {
-				segments2 = segments2.slice(connectResult.indexRange2[0], connectResult.indexRange2[1])
-			}
+		// The second ray points back toward the corner, opposite to the outgoing edge.
+		if (!join.outerIntersected || this.lineJoin === 'miter'
+			&& withinMiterLimit(-join.radial1.vector.dot(join.radial2.vector), this.miterLimit)
+		) {
+			curves.push(new LineCurve(segments1[end], join.point))
+			segments2[0] = join.point
 		}
+		else {
+			let corner = segments1[end + 1]
+			curves.push(new LineCurve(segments1[end], corner))
 
-		// Not push last line.
-		for (let i = 0; i < segments1.length - 2; i++) {
-			curves.push(new LineCurve(segments1[i], segments1[i+1]))
-		}
-
-		if (connectResult) {
-			if (connectResult.outerIntersected) {
-				if (this.lineJoin === 'round') {
-					let radial1 = connectResult.radial1
-					let radial2 = connectResult.radial2
-					curves.push(new LineCurve(segments1[segments1.length - 2], segments1[segments1.length - 1]))
-					curves.push(calcRoundLineJoinBezierCurve(radial1, radial2))
-				}
-
-				else if (this.lineJoin === 'bevel') {
-					curves.push(new LineCurve(segments1[segments1.length - 1], segments2[0]))
-				}
-
-				else if (this.lineJoin === 'miter') {
-					let radial1 = connectResult.radial1
-					let radial2 = connectResult.radial2
-					let miterLimit = this.miterLimit
-					let bevelPoints = calcMiterLineJoinBevelPoints(radial1, radial2, miterLimit)
-
-					if (bevelPoints) {
-						curves.push(new LineCurve(segments1[segments1.length - 2], bevelPoints[0]))
-						curves.push(new LineCurve(bevelPoints[0], bevelPoints[1]))
-						segments2[0] = bevelPoints[1]
-					}
-					else {
-						curves.push(new LineCurve(segments1[segments1.length - 2], connectResult.point))
-						segments2[0] = connectResult.point
-					}
-				}
-			}
-			else {
-				curves.push(new LineCurve(segments1[segments1.length - 2], connectResult.point))
-				segments2[0] = connectResult.point
-			}
+			curves.push(this.lineJoin === 'round'
+				? calcRoundLineJoinBezierCurve(corner, segments2[0], join.point)
+				: new LineCurve(corner, segments2[0])
+			)
 		}
 	}
 
-	/** Connect left and right sides in clockwise. */
+	/** Closes the outline between the two stroke edges. */
 	private connectSides(segments1: Point[], segments2: Point[], curves: Curve[]) {
+		let last = segments1.length - 1
+		let start = segments1[last]
+		let end = segments2[0]
+
+		// A collapsed edge has no direction from which to extend a cap.
+		if (this.lineCap === 'butt' || start.equals(end)
+			|| start.equals(segments1[last - 1]) || end.equals(segments2[1])
+		) {
+			curves.push(new LineCurve(start, end))
+			return
+		}
+
+		let radial1 = makeRadial(segments1, last, 1)
+		let radial2 = makeRadial(segments2, 0, -1)
+
 		if (this.lineCap === 'round') {
-			let radial1 = makeRadial(segments1, segments1.length - 1, 1)
-			let radial2 = makeRadial(segments2, 0, -1)
-
-			curves.push(...calcRoundLineCapBezierCurves(radial1, radial2))
+			curves.push(...calcRoundLineCap(radial1, radial2))
 		}
-		else if (this.lineCap === 'square') {
-			let radial1 = makeRadial(segments1, segments1.length - 1, 1)
-			let radial2 = makeRadial(segments2, 0, -1)
-			let pointDiffLengthHalf = Vector.fromDiff(radial1.point, radial2.point).getLength() / 2
-			let point1 = radial1.point.add(radial1.vector.multiplyScalar(pointDiffLengthHalf))
-			let point2 = radial2.point.add(radial2.vector.multiplyScalar(pointDiffLengthHalf))
+		else {
+			let radius = start.distanceTo(end) / 2
+			let point1 = start.add(radial1.vector.multiplyScalar(radius))
+			let point2 = end.add(radial2.vector.multiplyScalar(radius))
 
 			curves.push(
-				new LineCurve(
-					radial1.point,
-					point1,
-				),
-				new LineCurve(
-					point1,
-					point2,
-				),
-				new LineCurve(
-					point2,
-					radial2.point,
-				)
-			)
-		}
-		else if (this.lineCap === 'butt') {
-			curves.push(
-				new LineCurve(
-					segments1[segments1.length - 1],
-					segments2[0]
-				)
+				new LineCurve(start, point1),
+				new LineCurve(point1, point2),
+				new LineCurve(point2, end)
 			)
 		}
 	}

@@ -1,5 +1,5 @@
 import type {Box} from 'ff-kit'
-import {reportUpdateError} from './scene-updater'
+import {PaintSceneUpdater} from './scene-updater'
 import {Connectable, Disposable, Part, getComponentSlotParameter, PartCallbackParameterMask, runTracked, getIncrementalId, IN_DEV, Observed, promisify, untrack, Updatable, UpdateQueue, watchComponentUpdate} from 'lupos'
 import type {PaintProjectionSource} from '../template/projection'
 import {PaintRenderResult, PaintTemplateSlot} from '../template/template-slot'
@@ -244,7 +244,7 @@ export class PaintComponent<E = {}> extends PaintGroup<E & PaintComponentEvents>
 		}
 		catch (error) {
 			this.$stateMask |= ComponentStateMask.UpdateFailed
-			reportUpdateError(this, error)
+			PaintSceneUpdater.reportError(this, error)
 		}
 	}
 

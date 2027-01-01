@@ -136,6 +136,11 @@ export abstract class DataTree<D extends object, T extends string, I extends Dat
 		let {id, path} = change
 		this.checkEdge(this.getType(id), type)
 
+		// A tail insertion leaves all existing siblings in place.
+		if (change.type === 'insert' && change.position === -1 && exists) {
+			return {...step, rollback: this.insertMember(edit, change)}
+		}
+
 		let order = children.map(item => ({id: this.idOf(item)}))
 		let restoreSource: (() => void) | undefined
 
@@ -204,20 +209,31 @@ export abstract class DataTree<D extends object, T extends string, I extends Dat
 		}
 	}
 
-	/** Validates the insertion position before registering the new member's identifiers. */
-	private insertMember(edit: TreeEdit<D, T, I>, change: TreeChange<I, 'insert'>, order: {id: I}[]): () => I[] {
-		let {key, type, step} = edit
+	/** Indexes the new subtree and records its inverse deletion. */
+	private insertMember(edit: TreeEdit<D, T, I>, change: TreeChange<I, 'insert'>, order?: {id: I}[]): () => void {
+		let {key, type, step, children} = edit
+		let {id, position} = change
 		let item: D = structuredClone(change.value)
 		let childId = this.idOf(item)
 
-		this.place(order, childId, change.position, false)
+		if (order) {
+			this.place(order, childId, position, false)
+		}
 
-		for (let added of this.register(item, type, change.id)) {
+		for (let added of this.register(item, type, id)) {
 			step.ids.push(added)
 		}
 
-		step.undo.push({type: 'delete', id: change.id, path: [key, {id: childId}]})
-		return () => this.unregister(childId)
+		step.undo.push({type: 'delete', id, path: [key, {id: childId}]})
+		if (order) {
+			return () => this.unregister(childId)
+		}
+
+		children.push(item)
+		return () => {
+			children.pop()
+			this.unregister(childId)
+		}
 	}
 
 	/** Moves a member and saves its sibling anchor so rollback can restore both parents. */
@@ -237,10 +253,8 @@ export abstract class DataTree<D extends object, T extends string, I extends Dat
 
 		this.checkMember(childId, source, type)
 
-		for (let ancestor: I | null = id; ancestor !== null; ancestor = this.getParentId(ancestor)) {
-			if (ancestor === childId) {
-				throw new Error('Cyclic move')
-			}
+		if (source !== id && this.$wouldCycle(childId, id)) {
+			throw new Error('Cyclic move')
 		}
 
 		this.place(order, childId, change.position, source === id)

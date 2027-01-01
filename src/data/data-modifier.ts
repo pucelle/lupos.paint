@@ -1,9 +1,9 @@
 import {JSONPatcher, SetMap} from 'ff-kit'
-import type {JSONPatch, JSONPatchApplyResult, JSONPatchPath} from 'ff-kit'
+import type {JSONPatch, JSONPatchPath} from 'ff-kit'
 import {trackSet} from 'lupos'
 import {DataObserver} from './data-observer'
 import {DataTree} from './data-tree'
-import {collectChangedIds, DataTransaction} from './data-transaction'
+import {DataTransaction} from './data-transaction'
 import type {DataStep, TransactionAction} from './data-transaction'
 import type {
 	DataChange, DataId, DataPatch, DataPosition, DataTransactionOptions, DataTransactionResult,
@@ -19,6 +19,9 @@ export class DataModifier<D extends object, T extends string = string, I extends
 
 	/** Unpublished sessions temporarily detached from the editor. */
 	private paused = new Map<DataStep<I>[], Set<I>>()
+
+	/** History subscribers that run before application listeners can edit again. */
+	private histories = new Set<(result: DataTransactionResult<I>) => void>()
 
 	/** One listener call per outer commit. */
 	private listeners = new Set<(result: DataTransactionResult<I>) => void>()
@@ -42,6 +45,12 @@ export class DataModifier<D extends object, T extends string = string, I extends
 		for (let reset of this.resets) {
 			reset()
 		}
+	}
+
+	/** @internal Records each outer commit before publishing it to application code. */
+	$onCommit(record: (result: DataTransactionResult<I>) => void): () => boolean {
+		this.histories.add(record)
+		return () => this.histories.delete(record)
 	}
 
 	/** Subscribe to committed changes. Returns a disposer. */
@@ -176,13 +185,11 @@ export class DataModifier<D extends object, T extends string = string, I extends
 
 		let result = JSONPatcher.apply(item, patch, {
 			strict: true,
+			retainRollback: true,
 			onChange: (target, key) => writes.push([target, key]),
 		})
 
-		let rollback = (): JSONPatchApplyResult<D> => JSONPatcher.apply(item, result.undo, {
-			strict: true,
-			generateUndo: false,
-		})
+		let rollback = result.rollback!
 
 		try {
 			if (this.idOf(item) !== id) {
@@ -271,7 +278,7 @@ export class DataModifier<D extends object, T extends string = string, I extends
 		this.active = parent
 
 		if (action === 'pause') {
-			this.paused.set(steps, collectChangedIds(steps))
+			this.paused.set(steps, transaction.$collectChangedIds())
 		}
 		else if (action === 'rollback') {
 			for (let i = steps.length - 1; i >= 0; i--) {
@@ -288,6 +295,10 @@ export class DataModifier<D extends object, T extends string = string, I extends
 
 	/** Fire Lupos invalidations and one document-level event after commit. */
 	private publish(steps: DataStep<I>[], result: DataTransactionResult<I>) {
+		for (let record of this.histories) {
+			record(result)
+		}
+
 		let targets = new SetMap<object, string>()
 
 		for (let step of steps) {

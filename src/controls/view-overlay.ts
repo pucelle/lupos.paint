@@ -1,4 +1,4 @@
-import {type PaintComponent, PaintGroup, PaintScene} from '../core'
+import {type PaintComponent, type PaintElement, PaintGroup, PaintScene} from '../core'
 import {type PaintViewRenderer, SVGRenderer, ViewDirty, type PaintViewPresentation} from '../renderer'
 
 
@@ -8,6 +8,22 @@ export type OverlayCoordinates = 'scene' | 'view'
 
 /** Represents an independent SVG surface for editing controls above a renderer. */
 export class PaintOverlay {
+
+	/** @internal Mounts overlay artwork and starts its component lifecycle. */
+	static $mountElement(layer: PaintGroup, element: PaintElement) {
+		layer.appendChild(element)
+		if (element.isComponent()) {
+			layer.scene!.connectComponent(element)
+		}
+	}
+
+	/** @internal Detaches reusable artwork before removing its temporary layer. */
+	static $removePreview(layer: PaintGroup | undefined) {
+		if (layer) {
+			layer.firstChild?.remove()
+			layer.remove()
+		}
+	}
 
 	/** The SVG renderer that presents the decorations above the main surface. */
 	readonly renderer: SVGRenderer
@@ -63,8 +79,7 @@ export class PaintOverlay {
 
 	/** Connects a component to the overlay until it leaves the scene. */
 	mount(component: PaintComponent, coordinates: OverlayCoordinates) {
-		this.getLayer(coordinates).appendChild(component)
-		this.scene.connectComponent(component)
+		PaintOverlay.$mountElement(this.getLayer(coordinates), component)
 	}
 
 	/** Creates a passive group for a temporary preview. */

@@ -1,7 +1,11 @@
 import {PaintElementFlags, PaintElementType} from '../core/paint-types'
 import {type Box, ObjectUtils} from 'ff-kit'
-import {CurvePath, CurvePathGroup, PathReshapeOptions, reshapeCurvePath} from '../geometry'
+import {CurvePath, CurvePathGroup, type PathReshapeOptions} from '../geometry'
 import {PaintSource, Shape, ShapePath} from './shapes/shape'
+
+
+/** The maximum length and width of a dashed tip omitted at the current scale, in pixels. */
+const DASH_TIP_TOLERANCE = 0.01
 
 
 /** A retained curve or compound path. Each subpath is reshaped independently. */
@@ -80,7 +84,7 @@ export class Path extends Shape {
 			return this.path
 		}
 
-		return mapPaths(this.path, path => reshapeCurvePath(path, 1, {}, {partial, smooth}).continuous)
+		return mapPaths(this.path, path => path.reshape({partial, smooth}).continuous)
 	}
 
 	/** Measure centerline geometry independently of the renderer's zoom. */
@@ -112,7 +116,7 @@ export class Path extends Shape {
 		if (this.rendered === undefined) {
 			let {partial: [start, end] = [0, 1], smooth} = this.options ?? {}
 			let partial: [number, number] = [start, start + (end - start) * fraction]
-			this.rendered = mapPaths(this.path, path => reshapeCurvePath(path, 1, {}, {partial, smooth}).continuous)
+			this.rendered = mapPaths(this.path, path => path.reshape({partial, smooth}).continuous)
 		}
 
 		return this.rendered
@@ -138,9 +142,13 @@ export class Path extends Shape {
 			dashOffset: this.strokeDashOffset,
 		}
 
-		let result = mapPaths(centerline, path => {
-			return reshapeCurvePath(path, viewScaling, style, {gradientStroking}).result
-		})
+		let tolerance = style.dashArray && gradientStroking.endWidth === 0 && viewScaling > 0
+			? DASH_TIP_TOLERANCE / viewScaling
+			: 0
+
+		let result = mapPaths(centerline, path =>
+			path.$createOutline(gradientStroking, viewScaling, style, tolerance)
+		)
 
 		if (this.outlines.size >= 4) {
 			this.outlines.delete(this.outlines.keys().next().value!)

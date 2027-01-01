@@ -614,6 +614,24 @@ describe('Asynchronous paint content', () => {
 		slot.dispose()
 	})
 
+	test('waits for a pending slot reused by a render scope', async () => {
+		let slot = new PaintTemplateSlot()
+		let source = Promise.withResolvers<string>()
+		slot.afterConnectCallback(0)
+		slot.updateAwait(source.promise)
+
+		let render = UpdateQueue.runUntilSettled(async () => {
+			slot.updateAwait(source.promise)
+		}).then(() => slot.hasContent())
+
+		await UpdateQueue.untilComplete()
+		await UpdateQueue.untilComplete()
+		await UpdateQueue.untilComplete()
+		source.resolve('done')
+		expect(await render).toBe(true)
+		slot.dispose()
+	})
+
 	test('replacement without fallback retains content and a synchronous write cancels the request', async () => {
 		let scene = new PaintScene()
 		let group = new Row()

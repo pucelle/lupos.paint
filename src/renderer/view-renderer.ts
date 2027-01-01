@@ -424,9 +424,9 @@ export abstract class PaintViewRenderer<E extends ViewHost = ViewHost> extends E
 		}
 
 		this.owner = scene
-		this.fire('attached', scene)
 		this.connectInput()
 		this.watchContainer()
+		this.fire('attached', scene)
 	}
 
 	/** Request a presentation for this target alone. */

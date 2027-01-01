@@ -1,11 +1,15 @@
-import {buildPath, CurvePathBuilder} from './curve-path-builder'
+import {CurvePathBuilder} from './curve-path-builder'
 import {StrokeTester, type StrokeHitOptions} from './helpers/stroke-tester'
+import {lengthRatio} from '../length'
 import {distanceSquared} from '../curves/helpers/closest-point'
 import {Box, IntegralLookup, MathUtils, Matrix, Point, Vector} from 'ff-kit'
 import {CurveData, CurveType} from '../types'
 import {ArcCurve, Curve, CubicBezierCurve, LineCurve, QuadraticBezierCurve, EllipseCurve} from '../curves'
-import {makeSVGPathD} from './helpers/svg-path-d'
+import {makeSVGPathD, parseSVGPathD} from './helpers/svg-path-d'
 import {pairCurves} from './helpers/path-mixer'
+import {CurvePathSmoother} from '../reshape/smoother'
+import {GradientWidthStroker} from '../reshape/gradient-width-stroker'
+import type {PathReshapeOptions, ReshapedPaths, ReshapeStrokeStyleData} from '../reshape/types'
 
 
 /** Represents a continuous path that caches its length, bounds, and stroke geometry. */
@@ -13,7 +17,7 @@ export class CurvePath extends CurvePathBuilder {
 
 	/** Creates a path from serialized commands, or returns `null` for an empty list. */
 	static fromCurveData(dataList: readonly CurveData[]): CurvePath | null {
-		return buildPath(CurvePath, dataList)
+		return super.buildPath(CurvePath, dataList)
 	}
 
 	/** Make a curve path from curve list. */
@@ -161,29 +165,26 @@ export class CurvePath extends CurvePathBuilder {
 			))
 		}
 
-		else if (data.type === CurveType.ArcTo) {
-			let {x, y, r, largeArcFlag, clockwiseFlag} = data
+		else if (data.type === CurveType.ArcTo || data.type === CurveType.EllipseTo) {
+			let {x, y, largeArcFlag, clockwiseFlag} = data
+			let start = this.endPoint
+			if (start.x === x && start.y === y) {
+				return
+			}
 
-			this.addCurve(new ArcCurve(
-				this.endPoint,
-				new Point(x, y),
-				r,
-				largeArcFlag,
-				clockwiseFlag
-			))
-		}
-
-		else if (data.type === CurveType.EllipseTo) {
-			let {x, y, rx, ry, xAxisAngle, largeArcFlag, clockwiseFlag} = data
-
-			this.addCurve(new EllipseCurve(
-				this.endPoint,
-				new Point(x, y),
-				new Vector(rx, ry),
-				xAxisAngle,
-				largeArcFlag,
-				clockwiseFlag
-			))
+			let end = new Point(x, y)
+			if (data.type === CurveType.ArcTo ? data.r <= 0 : data.rx <= 0 || data.ry <= 0) {
+				this.addCurve(new LineCurve(start, end))
+			}
+			else if (data.type === CurveType.ArcTo) {
+				this.addCurve(new ArcCurve(start, end, data.r, largeArcFlag, clockwiseFlag))
+			}
+			else {
+				this.addCurve(new EllipseCurve(
+					start, end, new Vector(data.rx, data.ry),
+					data.xAxisAngle, largeArcFlag, clockwiseFlag
+				))
+			}
 		}
 
 		else if (data.type === CurveType.QuadraticBezierTo) {
@@ -239,19 +240,14 @@ export class CurvePath extends CurvePathBuilder {
 	mapU2T(globalU: number): number {
 		let {i, u} = this.mapGlobalU2Local(globalU)
 		let curve = this.curves[i]
-		let t = curve.mapU2T(u)
-
-		return (i + t) / this.curves.length
+		return curve ? this.mapLocalT2Global(i, curve.mapU2T(u)) : 0
 	}
 
 	/** Converts a path parameter to a fraction of the total arc length. */
 	mapT2U(globalT: number): number {
 		let {i, t} = this.mapGlobalT2Local(globalT)
 		let curve = this.curves[i]
-		let u = curve.mapT2U(t)
-		let index = (i + u) / this.curves.length
-
-		return IntegralLookup.lookupYRateByXRate(index, this.getLengths())
+		return curve ? this.mapLocalU2Global(i, curve.mapT2U(t)) : 0
 	}
 
 	/**
@@ -260,9 +256,16 @@ export class CurvePath extends CurvePathBuilder {
 	 */
 	mapGlobalT2Local(globalT: number): {i: number, t: number} {
 		let index = globalT * this.curves.length
+
+		// Multiplying an exact segment fraction can round to either side of its boundary.
+		let boundary = Math.round(index)
+		if (globalT === boundary / this.curves.length) {
+			index = boundary
+		}
+
 		let i = Math.floor(index)
 
-		if (i === this.curves.length) {
+		if (i > 0 && i === this.curves.length) {
 			i -= 1
 		}
 
@@ -273,13 +276,13 @@ export class CurvePath extends CurvePathBuilder {
 
 	/** Converts a segment's local parameter to a parameter on the entire path. */
 	mapLocalT2Global(curveIndex: number, curveT: number): number {
-		return (curveIndex + curveT) / this.curves.length
+		return lengthRatio(curveIndex + curveT, this.curves.length)
 	}
 
 	/** Returns the segment index and local length fraction for a fraction of the total arc length. */
 	mapGlobalU2Local(globalU: number): {i: number, u: number} {
 		let il = IntegralLookup.lookupXRateByYRate(globalU, this.getLengths()) * this.curves.length
-		let i = Math.min(Math.floor(il), this.curves.length - 1)
+		let i = Math.min(Math.floor(il), Math.max(0, this.curves.length - 1))
 		let u = il - i
 
 		return {i, u}
@@ -291,35 +294,29 @@ export class CurvePath extends CurvePathBuilder {
 		let startLength = curveIndex === 0 ? 0 : lengths[curveIndex - 1]
 		let endLength = lengths[curveIndex]
 
-		return MathUtils.mix(startLength, endLength, curveU) / this.getLength()
+		return lengthRatio(MathUtils.mix(startLength, endLength, curveU), this.getLength())
 	}
 
 	/** Returns the point at a path parameter between `0` and `1`. */
 	pointAt(globalT: number): Point {
 		let {i, t} = this.mapGlobalT2Local(globalT)
-		return this.curves[i].pointAt(t)
+		return this.curves[i]?.pointAt(t) ?? this.moveToPoint?.clone() ?? new Point()
 	}
 
 	/** Returns the point at the specified fraction of the total arc length. */
 	spacedPointAt(globalU: number): Point {
 		let {i, u} = this.mapGlobalU2Local(globalU)
-		return this.curves[i].spacedPointAt(u)
+		return this.curves[i]?.spacedPointAt(u) ?? this.pointAt(0)
 	}
 
 	/** Get generating parameter `t` at specified arc length. */
 	tAtLength(length: number): number {
-		let totalLength = this.getLength()
-		let u = length / totalLength
-
-		return this.mapU2T(u)
+		return this.mapU2T(lengthRatio(length, this.getLength()))
 	}
 
-	/** Get point at specified arc length. */
+	/** Returns the point at the given length, or the origin for an empty path. */
 	pointAtLength(length: number): Point {
-		let totalLength = this.getLength()
-		let u = length / totalLength
-
-		return this.spacedPointAt(u)
+		return this.spacedPointAt(lengthRatio(length, this.getLength()))
 	}
 
 	/** Returns points at equal parameter intervals, including both endpoints. */
@@ -337,6 +334,10 @@ export class CurvePath extends CurvePathBuilder {
 	 * even for zero-length segments.
 	 */
 	private samplePoints(divisions: number, spaced: boolean): Point[] {
+		if (!this.startPoint) {
+			return []
+		}
+
 		let points: Point[] = [this.startPoint]
 		for (let i = 1; i < divisions; i++) {
 			let rate = i / divisions
@@ -370,16 +371,13 @@ export class CurvePath extends CurvePathBuilder {
 			return []
 		}
 
-		let ts: number[] = this.curves[0].getCurvatureAdaptiveTs(maxPixelDiff, scaling)
+		let ts = [0]
+		for (let i = 0; i < this.curves.length; i++) {
+			let local = this.curves[i].getCurvatureAdaptiveTs(maxPixelDiff, scaling)
 
-		for (let i = 1; i < this.curves.length; i++) {
-			let curve = this.curves[i]
-			let curveTs = curve.getCurvatureAdaptiveTs(maxPixelDiff, scaling)
-
-			// Skip first
-			for (let j = 1; j < curveTs.length; j++) {
-				let t = curveTs[j]
-				ts.push(this.mapLocalT2Global(i, t))
+			// Each segment starts at the previous segment's endpoint.
+			for (let j = 1; j < local.length; j++) {
+				ts.push(this.mapLocalT2Global(i, local[j]))
 			}
 		}
 
@@ -395,44 +393,33 @@ export class CurvePath extends CurvePathBuilder {
 			return []
 		}
 
-		let points: Point[] = this.curves[0].getCurvatureAdaptivePoints(maxPixelDiff, scaling)
-
-		for (let i = 1; i < this.curves.length; i++) {
-			let curve = this.curves[i]
-			let curvePoints = curve.getCurvatureAdaptivePoints(maxPixelDiff, scaling)
-
-			// Skip first
-			for (let j = 1; j < curvePoints.length; j++) {
-				let p = curvePoints[j]
-				points.push(p)
+		let points = [this.startPoint]
+		for (let curve of this.curves) {
+			let local = curve.getCurvatureAdaptivePoints(maxPixelDiff, scaling)
+			for (let j = 1; j < local.length; j++) {
+				points.push(local[j])
 			}
 		}
 
 		return points
 	}
 
-	/**
-	 * Get tangent vector by generating parameter `t`.
-	 * The returned vector length also represent the changing speed of curve point based on t.
-	 */
+	/** Returns the tangent, or a zero vector when the path has no segments. */
 	tangentAt(globalT: number): Vector {
 		let {i, t} = this.mapGlobalT2Local(globalT)
-		return this.curves[i].tangentAt(t)
+		return this.curves[i]?.tangentAt(t) ?? new Vector()
 	}
 
-	/**
-	 * Get unit normal vector by generating parameter `t`.
-	 * Normal vector direction is always equals tangent vector rotate 90° clockwise.
-	 */
+	/** Returns the unit normal, or a zero vector when the path has no segments. */
 	normalAt(globalT: number, clockwiseFlag: 0 | 1): Vector {
 		let {i, t} = this.mapGlobalT2Local(globalT)
-		return this.curves[i].normalAt(t, clockwiseFlag)
+		return this.curves[i]?.normalAt(t, clockwiseFlag) ?? new Vector()
 	}
 
-	/** Get curvature, which means `1 / Curvature Radius`. */
+	/** Returns the curvature, or zero when the path has no segments. */
 	curvatureAt(globalT: number): number {
 		let {i, t} = this.mapGlobalT2Local(globalT)
-		return this.curves[i].curvatureAt(t)
+		return this.curves[i]?.curvatureAt(t) ?? 0
 	}
 
 	/**
@@ -458,33 +445,109 @@ export class CurvePath extends CurvePathBuilder {
 		return this.cachedBox = box!
 	}
 
-	/** Get partial curve by start and end generating parameters `t`. */
+	/** Returns the requested interval without adding a segment at an exact end boundary. */
 	partOf(startT: number, endT: number): CurvePath {
+		if (!this.curves.length || startT === 0 && endT === 1) {
+			return this.clone()
+		}
+
+		let path = new CurvePath()
+		if (startT === endT) {
+			path.moveToPoint = this.pointAt(startT)
+			return path
+		}
+
 		let start = this.mapGlobalT2Local(startT)
 		let end = this.mapGlobalT2Local(endT)
-		let willClose = startT <= 0 && endT >= 1 && this.closed
-		let path = new CurvePath()
 
-		if (start.i === end.i) {
-			path.addCurve(this.curves[start.i].partOf(start.t, end.t))
-		}
-		else {
-			path.addCurve(this.curves[start.i].partOf(start.t, 1))
-		}
+		// A new path has no cached geometry to invalidate between segments.
+		path.curves.push(this.curves[start.i].partOf(start.t, start.i === end.i ? end.t : 1))
 
 		for (let i = start.i + 1; i < end.i; i++) {
-			path.addCurve(this.curves[i])
+			path.curves.push(this.curves[i])
 		}
 
-		if (start.i != end.i) {
-			path.addCurve(this.curves[end.i].partOf(0, end.t))
-		}
-
-		if (willClose) {
-			path.closePath()
+		if (start.i !== end.i && end.t > 0) {
+			path.curves.push(this.curves[end.i].partOf(0, end.t))
 		}
 
 		return path
+	}
+
+	/**
+	 * Returns the centerline after trimming and smoothing, together with its optional outline.
+	 * Empty and zero-length centerlines skip stroking. Other closed centerlines reject it.
+	 */
+	reshape(
+		options: PathReshapeOptions,
+		viewScaling = 1,
+		style?: ReshapeStrokeStyleData
+	): ReshapedPaths {
+		let {partial, smooth, gradientStroking} = options
+		let continuous: CurvePath = this
+
+		if (partial && this.curves.length) {
+			continuous = this.partOf(partial[0], partial[1])
+		}
+
+		if (smooth && continuous.curves.length) {
+			let {radius, cornerIndices} = smooth
+			let smoother = new CurvePathSmoother(continuous, radius, cornerIndices)
+			continuous = CurvePath.fromCurves(smoother.generate(), continuous.closed)!
+		}
+
+		let result = gradientStroking
+			? continuous.$createOutline(gradientStroking, viewScaling, style)
+			: continuous
+
+		return {continuous, result}
+	}
+
+	/** @internal Creates the stroke outline, preserving every dash unless rendering a tapered tip. */
+	$createOutline(
+		gradientStroking: NonNullable<PathReshapeOptions['gradientStroking']>,
+		viewScaling: number,
+		style: ReshapeStrokeStyleData = {},
+		tipTolerance = 0
+	): CurvePath | CurvePathGroup {
+		if (!this.curves.length || !(this.getLength() > 0)) {
+			return this
+		}
+
+		if (this.closed) {
+			throw new Error(`Can't apply gradient stroking to closed path!`)
+		}
+
+		let stroker = new GradientWidthStroker(
+			this,
+			viewScaling,
+			gradientStroking.indexRange,
+			gradientStroking.startWidth,
+			gradientStroking.endWidth,
+			gradientStroking.power,
+			style.strokeLineCap,
+			style.strokeLineJoin,
+			style.strokeMiterLimit,
+			style.dashArray,
+			style.dashOffset
+		)
+
+		let parts = stroker.getDashParts(tipTolerance)
+		if (parts) {
+			let group = new CurvePathGroup()
+			for (let part of parts) {
+				let curves = stroker.generate(part.path, part.startLength)
+				let outline = CurvePath.fromCurves(curves, true)
+				if (outline) {
+					group.addCurvePath(outline)
+				}
+			}
+
+			return group
+		}
+		else {
+			return CurvePath.fromCurves(stroker.generate(this, 0), true) ?? this
+		}
 	}
 
 	/** Execute a transform and get a new curve path. */
@@ -504,7 +567,7 @@ export class CurvePath extends CurvePathBuilder {
 	/** Convert all curves to cubic bezier curves. */
 	toCubicBezierCurvePath(): CurvePath {
 		let curves = this.curves.map(curve => curve.toCubicBezierCurves()).flat()
-		return CurvePath.fromCurves(curves, this.closed)!
+		return CurvePath.fromCurves(curves, this.closed) ?? this.clone()
 	}
 
 	/** Whether equals another curve path. */
@@ -515,6 +578,11 @@ export class CurvePath extends CurvePathBuilder {
 
 		if (this.curves.length !== curvePath.curves.length) {
 			return false
+		}
+
+		if (!this.curves.length) {
+			let other = curvePath.moveToPoint
+			return this.moveToPoint === other || !!(other && this.moveToPoint?.equals(other))
 		}
 
 		for (let i = 0; i < this.curves.length; i++) {
@@ -575,10 +643,10 @@ export class CurvePath extends CurvePathBuilder {
 		return this.cachedJson = pathData
 	}
 
-	/** Get the closest point in the curve path, to specified point. */
+	/** Returns the nearest point, using the move point or origin for an empty path. */
 	closestPointTo(point: Point): Point {
 		let distance = Infinity
-		let closestPoint: Point
+		let closestPoint: Point | undefined
 
 		for (let curve of this.curves) {
 			let curveClosestPoint = curve.closestPointTo(point)
@@ -590,7 +658,7 @@ export class CurvePath extends CurvePathBuilder {
 			}
 		}
 
-		return closestPoint!
+		return closestPoint ?? this.pointAt(0)
 	}
 
 	/** Knows X value, calc generating parameter `t`. */
@@ -626,7 +694,7 @@ export class CurvePath extends CurvePathBuilder {
 	 * Default value of `fillRule` is `nonzero`.
 	 */
 	isPointInside(point: Point, fillRule: 'nonzero' | 'evenodd' = 'nonzero'): boolean {
-		return isFilled(this.getWindingNumber(point), fillRule)
+		return CurvePath.isFilled(this.getWindingNumber(point), fillRule)
 	}
 
 	/** Count signed crossings of a ray pointing right, ignoring tangential contacts. */
@@ -699,7 +767,189 @@ export class CurvePath extends CurvePathBuilder {
 }
 
 
-/** Apply the fill rule to the combined winding of all closed subpaths. */
-export function isFilled(winding: number, fillRule: 'nonzero' | 'evenodd'): boolean {
-	return fillRule === 'nonzero' ? winding !== 0 : winding % 2 !== 0
+/** Represents a compound path made up of independent subpaths. */
+export class CurvePathGroup extends CurvePathBuilder {
+
+	/** Creates a compound path from serialized commands, or returns `null` for an empty list. */
+	static fromCurveData(dataList: readonly CurveData[]): CurvePathGroup | null {
+		return super.buildPath(CurvePathGroup, dataList)
+	}
+
+	/** Make a path from a curve path list. */
+	static fromCurvePaths(curvePathList: CurvePath[], closeIt: boolean = false): CurvePathGroup | null {
+		if (curvePathList.length === 0) {
+			return null
+		}
+
+		let path = new CurvePathGroup()
+		path.addCurvePaths(curvePathList)
+
+		if (closeIt) {
+			path.closePath()
+		}
+
+		return path
+	}
+
+	/** Parse SVG path data, keeping each absolute move as a separate subpath. */
+	static fromSVGPathD(d: string): CurvePathGroup | null {
+		let group = new CurvePathGroup()
+		parseSVGPathD(d, group)
+		return group
+	}
+
+
+	/** Curve path list. */
+	readonly curvePaths: CurvePath[] = []
+
+	/** Start point. */
+	get startPoint(): Readonly<Point> {
+		if (this.curvePaths.length > 0) {
+			return this.curvePaths[0].startPoint
+		}
+		else {
+			throw new Error(`Expected an initial move.`)
+		}
+	}
+
+	/** The current endpoint of the last subpath. */
+	get endPoint(): Readonly<Point> {
+		return this.getEndCurvePath().endPoint
+	}
+
+	/** Add one curve path to the end. */
+	addCurvePath(path: CurvePath) {
+		this.curvePaths.push(path)
+	}
+
+	/** Add a curve path list to the end. */
+	addCurvePaths(paths: CurvePath[]) {
+
+		// Note using `push(...list)` with list having more than 6000 elements
+		// will cause Maximum call stack exceed error.
+		for (let path of paths) {
+			this.curvePaths.push(path)
+		}
+	}
+
+	/** Returns the active subpath. Throws if no subpath has started. */
+	private getEndCurvePath(): CurvePath {
+		if (this.curvePaths.length === 0) {
+			throw new Error(`Expected an active subpath.`)
+		}
+
+		return this.curvePaths[this.curvePaths.length - 1]
+	}
+
+	/** Begin a new subpath at the specified point. */
+	moveTo(x: number, y: number) {
+		let path = new CurvePath()
+		path.moveTo(x, y)
+		this.addCurvePath(path)
+	}
+
+	/** Close current path, add a line from end point to start point. */
+	closePath() {
+		let path = this.getEndCurvePath()
+		path.closePath()
+	}
+
+	/** Add a curve data item.  */
+	addCurveData(data: CurveData) {
+		if (data.type === CurveType.MoveTo) {
+			this.moveTo(data.x, data.y)
+		}
+		else {
+			this.getEndCurvePath().addCurveData(data)
+		}
+	}
+
+	/** Combine the cached bounds of all subpaths that have drawable segments. */
+	getBoundingBox(): Box | null {
+		let box: Box | null = null
+
+		for (let path of this.curvePaths) {
+			let bounds = path.getBox()
+			if (bounds) {
+				if (box) {
+					box.unionSelf(bounds)
+				}
+				else {
+					box = bounds.clone()
+				}
+			}
+		}
+
+		return box
+	}
+
+	/** Execute a transform and get a new path. */
+	transform(matrix: Matrix): CurvePathGroup | null {
+		let paths = this.curvePaths.map(c => c.transform(matrix))
+		let path = new CurvePathGroup()
+		path.addCurvePaths(paths)
+
+		return path
+	}
+
+	/** Export as standardized JSON data. */
+	toJSON(): CurveData[] {
+		let pathData: CurveData[] = []
+
+		for (let path of this.curvePaths) {
+			for (let command of path.toJSON()) {
+				pathData.push(command)
+			}
+		}
+
+		return pathData
+	}
+
+	/**
+	 * Check whether a point inside current path group.
+	 * Default value of `fillRule` is `nonzero`.
+	 */
+	isPointInside(point: Point, fillRule: 'nonzero' | 'evenodd' = 'nonzero'): boolean {
+		let winding = 0
+		for (let path of this.curvePaths) {
+			winding += path.getWindingNumber(point)
+		}
+
+		return CurvePathGroup.isFilled(winding, fillRule)
+	}
+
+	/** A native fallback must test the complete compound path. */
+	$supportsStrokeHit(style: StrokeHitOptions): boolean {
+		return this.curvePaths.every(path => path.$supportsStrokeHit(style))
+	}
+
+	/** Each subpath restarts the dash pattern and has its own caps. */
+	isPointInStroke(point: Point, strokeWidth: number, style?: StrokeHitOptions): boolean {
+		for (let path of this.curvePaths) {
+			if (path.isPointInStroke(point, strokeWidth, style)) {
+				return true
+			}
+		}
+
+		return false
+	}
+
+	/** Convert to svg path `d` property. */
+	toSVGPathD(): string {
+		let d = ''
+
+		for (let path of this.curvePaths) {
+			d += path.toSVGPathD()
+		}
+
+		return d
+	}
+
+	/** Clone current curve path. */
+	clone(): CurvePathGroup {
+		let group = new CurvePathGroup()
+		group.addCurvePaths(this.curvePaths.map(path => path.clone()))
+
+		return group
+	}
 }

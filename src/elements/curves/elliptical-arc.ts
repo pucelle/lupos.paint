@@ -73,6 +73,10 @@ export class EllipticalArc extends ArcSegment {
 
 	/** Preserve the axis ratio when fitting the arc. */
 	protected override drawTo(path: CurvePath) {
-		this.drawArc(path, this.rx, this.ry, this.xAxisAngle)
+		path.ellipseTo(
+			this.x2, this.y2,
+			this.rx, this.ry,
+			this.xAxisAngle, this.largeArcFlag, this.clockwiseFlag
+		)
 	}
 }

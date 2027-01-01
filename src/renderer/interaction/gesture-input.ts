@@ -2,7 +2,7 @@ import type {EventFirer} from 'lupos'
 import {GestureEvents} from 'ff-kit'
 import type {PaintElement} from '../../core'
 import {PaintTouchEvent} from '../../events'
-import {Channel, channelsOf, CLEANUP, listensToGroup, releaseChannel} from '../../events/gesture-events'
+import {Channel, CLEANUP, listensToGroup} from '../../events/gesture-events'
 
 
 /** Default listeners and listeners with custom thresholds share the same input route. */
@@ -33,7 +33,7 @@ export class GestureInput {
 		for (let node of path) {
 			this.receive(node, node, input)
 			
-			for (let channel of channelsOf(node)) {
+			for (let channel of Channel.of(node)) {
 				this.receive(node, channel, input)
 			}
 
@@ -151,7 +151,7 @@ export class GestureInput {
 		}
 
 		if (receiver instanceof Channel && !receiver.hasListeners()) {
-			releaseChannel(node, receiver)
+			receiver.release(node)
 		}
 	}
 

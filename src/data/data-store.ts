@@ -124,6 +124,20 @@ export class DataStore<D extends object, T extends string = string, I extends Da
 		return this.entry(id).parentId
 	}
 
+	/** @internal Checks a proposed parent against live edges and any earlier replay moves. */
+	$wouldCycle(child: I, parent: I, moves?: ReadonlyMap<I, I>): boolean {
+		let current: I | undefined = parent
+		while (current !== undefined) {
+			if (current === child) {
+				return true
+			}
+
+			current = moves?.get(current) ?? this.entries.get(current)?.parentId ?? undefined
+		}
+
+		return false
+	}
+
 	/** Direct parent item. */
 	getParent(id: I): D | null {
 		let parent = this.getParentId(id)
@@ -138,12 +152,27 @@ export class DataStore<D extends object, T extends string = string, I extends Da
 		}
 
 		let children: D[] = []
+		this.appendChildren(item, children)
+		return children
+	}
+
+	/** Returns identities from a saved subtree independently of the live index. @internal */
+	$snapshotIds(item: D): I[] {
+		let nodes = [item]
+		for (let node of nodes) {
+			this.appendChildren(node, nodes)
+		}
+
+		return nodes.map(node => this.idOf(node))
+	}
+
+	/** Appends the children of a live or saved item in schema order. */
+	private appendChildren(item: D, children: D[]) {
 		for (let key of this.childTypes.keys()) {
 			for (let child of this.collection(item, key) ?? []) {
 				children.push(child)
 			}
 		}
-		return children
 	}
 
 	/** Resolve a structural type to its property. */
@@ -176,13 +205,19 @@ export class DataStore<D extends object, T extends string = string, I extends Da
 	}
 
 	/** Nearest preceding sibling, if any. */
-	previousSiblingOf(id: I): D {
-		return this.getSiblings(id)[this.indexOf(id) - 1] ?? null
+	previousSiblingOf(id: I): D | null {
+		return this.siblingAt(id, -1)
 	}
 
 	/** Nearest following sibling, if any. */
-	nextSiblingOf(id: I): D {
-		return this.getSiblings(id)[this.indexOf(id) + 1] ?? null
+	nextSiblingOf(id: I): D | null {
+		return this.siblingAt(id, 1)
+	}
+
+	/** Returns the adjacent member or `null` at the collection boundary. */
+	private siblingAt(id: I, offset: number): D | null {
+		let siblings = this.getSiblings(id)
+		return siblings[siblings.indexOf(this.getMust(id)) + offset] ?? null
 	}
 
 	/** Reject invalid schema edges before mutation. */

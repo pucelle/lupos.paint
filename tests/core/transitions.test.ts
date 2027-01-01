@@ -28,6 +28,33 @@ const TIMING = {duration: 100, easing: 'linear'} as const
 
 
 describe('Scene transitions', () => {
+	test('reverses a fade at its current opacity when a preceding path was empty', async () => {
+		for (let restorePath of [false, true]) {
+			let scene = manualScene()
+			let rect = new Rect(10, 10)
+			scene.mount(rect)
+			let controller = new Transition(rect)
+			let path = new Line(0, 0, 0, 0).path
+			let effects = [pathMove({...TIMING, path}), fade(TIMING)]
+			let entering = controller.enter(effects)
+			await scene.untilRendered()
+			await advance(scene, 40)
+			expect(rect.worldOpacity).toBeCloseTo(0.4)
+
+			if (restorePath) {
+				effects[0] = pathMove({...TIMING, path: new Line(0, 0, 10, 0).path})
+			}
+
+			controller.leave(effects)
+			await scene.untilRendered()
+			expect(await entering).toBe(false)
+			expect(rect.worldOpacity).toBeCloseTo(0.4)
+			await advance(scene, 20)
+			expect(rect.worldOpacity).toBeCloseTo(0.2)
+			scene.dispose()
+		}
+	})
+
 	test('keeps a new run started by an end listener out of the current finish pass', async () => {
 		let scene = manualScene()
 		let rect = new Rect(10, 10)
@@ -839,6 +866,68 @@ describe('Transition interruption and disposal', () => {
 		expect(view.ended).not.toHaveBeenCalled()
 		scene.dispose()
 		expect(scene.transitions.running).toBe(false)
+	})
+
+	test('releases ready and late effects after a sibling fails to prepare', async () => {
+		for (let asynchronous of [false, true]) {
+			let scene = manualScene()
+			let rect = new Rect()
+			scene.mount(rect)
+			let ready = Promise.withResolvers<void>()
+			let cleanup = vi.fn()
+			let lateCleanup = vi.fn()
+			let late = Transition.define(async () => {
+				await ready.promise
+				return {perFrame() {}, cleanup: lateCleanup}
+			})
+			let error = new Error('Preparation failed')
+			let broken = Transition.define(() => {
+				if (asynchronous) {
+					return Promise.reject(error)
+				}
+				throw error
+			})
+
+			let failed = Promise.withResolvers<unknown>()
+			scene.$updater.onFailure = failed.resolve
+			let entering = new Transition(rect).enter([frameRange({perFrame() {}, cleanup}), late(), broken()])
+			expect(await entering).toBe(false)
+			expect(await failed.promise).toBe(error)
+			expect(cleanup).toHaveBeenCalledOnce()
+			ready.resolve()
+			await scene.untilRendered()
+			expect(lateCleanup).toHaveBeenCalledOnce()
+			scene.dispose()
+		}
+	})
+
+	test('a rejected preparation cannot fail the frame after cancellation or reversal', async () => {
+		for (let cancel of [false, true]) {
+			let scene = manualScene()
+			let rect = new Rect()
+			scene.mount(rect)
+			let controller = new Transition(rect)
+			let ready = Promise.withResolvers<never>()
+			let delayed = Transition.define(() => ready.promise)
+			let first = controller.enter(delayed())
+			await scene.untilRendered()
+
+			if (cancel) {
+				controller.cancel()
+			}
+
+			let next = controller.leave(fade(TIMING))
+			await scene.untilRendered()
+			expect(await first).toBe(false)
+
+			ready.reject(new Error('obsolete'))
+			await Promise.resolve()
+			await Promise.resolve()
+			await scene.untilRendered()
+			await advance(scene, TIMING.duration)
+			expect(await next).toBe(true)
+			scene.dispose()
+		}
 	})
 
 	test('prepares asynchronous effects without flashing and ignores stale completions', async () => {

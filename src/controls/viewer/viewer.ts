@@ -1,4 +1,4 @@
-import {Box, Direction, Matrix, Point, type Coord, type MatrixLike} from 'ff-kit'
+import {Box, Direction, Matrix, NumberUtils, Point, type Coord, type MatrixLike} from 'ff-kit'
 import {EventFirer, type PerFrameTransitionEasingName} from 'lupos'
 import type {PaintElement} from '../../core'
 import type {PaintViewPresentation, PaintViewRenderer} from '../../renderer'
@@ -9,7 +9,6 @@ import type {ViewerOptions, ViewerEvents, ViewerAnchorOptions, ViewPositionOptio
 import {type InteractiveTransform, ViewerAnimation} from './viewer-animation'
 import {ViewerControl} from './viewer-control'
 import {ViewerAnchor} from './viewer-anchor'
-import {clampZoom, getNextZoom} from './viewer-zoom'
 import {innerBox, reveal} from './viewer-constraints'
 
 
@@ -265,7 +264,8 @@ export class Viewer extends EventFirer<ViewerEvents> {
 
 	/** @internal Zoom around a point expressed in view coordinates. */
 	$scaled(matrix: Readonly<Matrix>, zoom: number, point: Coord): Matrix {
-		let limited = clampZoom(zoom, this.options)
+		let options = this.options
+		let limited = NumberUtils.clamp(zoom, options.minZoom ?? 0.1, options.maxZoom ?? 10)
 
 		return matrix.translate(-point.x, -point.y)
 			.scaleSelf(limited / getRenderScale(matrix))
@@ -282,19 +282,37 @@ export class Viewer extends EventFirer<ViewerEvents> {
 		this.setZoom(this.targetZoom * scale, origin)
 	}
 
-	/** Snap discrete zoom commands only. */
-	private step(direction: number, origin?: Coord) {
-		this.setZoom(getNextZoom(this.targetZoom, direction, this.options), origin)
-	}
-
 	/** Increase zoom one step. */
 	zoomIn(origin?: Coord) {
-		this.step(1, origin)
+		this.setZoom(this.getNextZoom(1), origin)
 	}
 
 	/** Decrease zoom one step. */
 	zoomOut(origin?: Coord) {
-		this.step(-1, origin)
+		this.setZoom(this.getNextZoom(-1), origin)
+	}
+
+	/** Returns the next zoom step, snapping to nearby integers or reciprocals. */
+	private getNextZoom(direction: number): number {
+		let current = this.targetZoom
+		let options = this.options
+		let step = options.zoomStep && options.zoomStep > 1 ? options.zoomStep : 1.25
+		let next = current * step ** direction
+
+		if (options.zoomRounded !== false && current > 0) {
+			let boundary = current * Math.sqrt(step) ** direction
+			let round = direction > 0 ? Math.ceil : Math.floor
+			let stop = boundary >= 1 ? round(boundary) : -1 / round(-1 / boundary)
+
+			if ((current - 1) * (next - 1) <= 0 && current !== 1) {
+				next = 1
+			}
+			else if (stop > 0 && Math.abs(Math.log(stop / next)) <= Math.log(step) / 2) {
+				next = stop
+			}
+		}
+
+		return next
 	}
 
 	/** Fit all visible artwork. */

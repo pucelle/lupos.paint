@@ -16,6 +16,26 @@ export interface InteractiveTransform {
 /** Do smooth camera movement and zoom. */
 export class ViewerAnimation {
 
+	/** Interpolates the camera along the shortest rotation without collapsing its axes. */
+	static interpolate(start: Matrix, end: Matrix, t: number): Matrix {
+		let a = Math.atan2(start.b, start.a)
+		let b = Math.atan2(end.b, end.a)
+		let angle = a + Math.atan2(Math.sin(b - a), Math.cos(b - a)) * t
+		let from = start.rotate(-a)
+		let to = end.rotate(-b)
+		let next = Matrix.i()
+
+		for (let key of ['a', 'c', 'd'] as const) {
+			next[key] = MathUtils.mix(from[key], to[key], t)
+		}
+
+		next.rotateSelf(angle)
+		next.e = MathUtils.mix(start.e, end.e, t)
+		next.f = MathUtils.mix(start.f, end.f, t)
+
+		return next
+	}
+
 	/** The destination of the current animation, if any. */
 	target?: Matrix
 
@@ -73,31 +93,10 @@ export class ViewerAnimation {
 			}
 			else if (time >= delay) {
 				let progress = ease((time - delay) / duration)
-				apply(interpolate(start, end, NumberUtils.clamp(progress, 0, 1)))
+				apply(ViewerAnimation.interpolate(start, end, NumberUtils.clamp(progress, 0, 1)))
 			}
 		})
 
 		this.loop.start()
 	}
-}
-
-
-/** Interpolate rotation on the shortest arc and signed triangular factors without collapsing axes. */
-export function interpolate(start: Matrix, end: Matrix, t: number): Matrix {
-	let a = Math.atan2(start.b, start.a)
-	let b = Math.atan2(end.b, end.a)
-	let angle = a + Math.atan2(Math.sin(b - a), Math.cos(b - a)) * t
-	let from = start.rotate(-a)
-	let to = end.rotate(-b)
-	let next = Matrix.i()
-
-	for (let key of ['a', 'c', 'd'] as const) {
-		next[key] = MathUtils.mix(from[key], to[key], t)
-	}
-
-	next.rotateSelf(angle)
-	next.e = MathUtils.mix(start.e, end.e, t)
-	next.f = MathUtils.mix(start.f, end.f, t)
-
-	return next
 }

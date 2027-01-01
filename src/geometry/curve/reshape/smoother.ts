@@ -1,6 +1,6 @@
 import {MathUtils, NumberUtils, Point, RadialLine} from 'ff-kit'
-import {CurvePath} from '../curve-paths'
-import {CubicBezierCurve, Curve} from '../curves'
+import type {CurvePath} from '../curve-paths/curve-path'
+import {CubicBezierCurve, type Curve} from '../curves'
 
 
 /** Every corner smooth result. */
@@ -23,7 +23,7 @@ interface SmoothCorner {
 }
 
 
-/** Smooth every or picked connection corners of all the curves inside. */
+/** Represents a smoother for all or selected corners of a path. */
 export class CurvePathSmoother {
 
 	private curvePath: CurvePath
@@ -42,8 +42,8 @@ export class CurvePathSmoother {
 		return NumberUtils.euclideanModulo(index, this.curvePath.curves.length)
 	}
 
-	/** Smooth the curve path, returns a new smoothed curve path. */
-	generate(): CurvePath {
+	/** Returns the segments of the smoothed path in drawing order. */
+	generate(): Curve[] {
 		let curves: Curve[] = []
 		let cornerList: (SmoothCorner | null)[] = []
 
@@ -63,7 +63,7 @@ export class CurvePathSmoother {
 			this.fillSmoothCurveAt(i, cornerList, curves)
 		}
 
-		return CurvePath.fromCurves(curves, this.curvePath.closed)!
+		return curves
 	}
 
 	/** Smooth curve at specified index, push results into `curves`. */
@@ -169,23 +169,13 @@ export class CurvePathSmoother {
 		}
 	}
 
-	/** Whether should smooth corner between curves. */
+	/** Skips collapsed tangents and turns smaller than five degrees. */
 	private shouldSmoothCornerBetween(left: Curve, right: Curve): boolean {
+		let incoming = left.tangentAt(1)
+		let outgoing = right.tangentAt(0)
+		let scale = incoming.getLength() * outgoing.getLength()
 
-		let leftEndTangent = left.tangentAt(1).normalize()
-		let rightStartTangent = right.tangentAt(0).normalize()
-
-		// One curve degenerate to a point.
-		if (leftEndTangent.isZero() || rightStartTangent.isZero()) {
-			return false
-		}
-
-		// Rotation angle must at least 5°.
-		if (rightStartTangent.dot(leftEndTangent) > 0.9962) {
-			return false
-		}
-
-		return true
+		return scale > 0 && incoming.dot(outgoing) <= 0.9962 * scale
 	}
 
 	/** 

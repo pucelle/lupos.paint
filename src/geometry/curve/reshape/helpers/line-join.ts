@@ -1,52 +1,19 @@
-import {Point, RadialLine, Vector} from 'ff-kit'
+import type {Point} from 'ff-kit'
 import {CubicBezierCurve} from '../../curves'
 
 
-/** Calculate the curve for rounded line join. */
-export function calcRoundLineJoinBezierCurve(radial1: RadialLine, radial2: RadialLine): CubicBezierCurve {
-	let q = radial1.intersect(radial2)!.point
+/** Whether the length of a miter in stroke radii fits the limit for this turn. */
+export function withinMiterLimit(cosine: number, limit: number): boolean {
 
-	// Nearly equals arc.
-	let control1 = radial1.point.mix(q, 0.552)
-	let control2 = radial2.point.mix(q, 0.552)
-
-	return new CubicBezierCurve(radial1.point, radial2.point, control1, control2)
+	// The ratio is 1 / cos(turn / 2). Squaring avoids the square root.
+	return limit * limit * (1 + cosine) >= 2
 }
 
 
+/** Approximates a rounded join using the intersection of the two edge tangents. */
+export function calcRoundLineJoinBezierCurve(start: Point, end: Point, intersection: Point): CubicBezierCurve {
+	let control1 = start.mix(intersection, 0.552)
+	let control2 = end.mix(intersection, 0.552)
 
-/** Calculate the miter bevel points for miter line join. */
-export function calcMiterLineJoinBevelPoints(radial1: RadialLine, radial2: RadialLine, miterLimit: number): [Point, Point] | null {
-
-	// Get two vector intersection angle.
-	// Already know vector is normalized.
-	let dotValue = radial1.vector.dot(radial2.vector)
-	let sitaHalf = Math.acos(dotValue) / 2
-	let strokeWidth = Vector.fromDiff(radial1.point, radial2.point).getLength() / Math.cos(sitaHalf)
-
-	// MiterLength = W (stroke width) * MiterLimit
-	// PointDiffLength = W / cos(θ/2)
-
-	// CurrentMiterRate = PointDiffLength / 2 * cot(θ/2) / W
-	//                  = cos(θ/2) / 2 * cot(θ/2)
-	//                  = 1 / 2sin(θ/2)
-
-	// BevelVectorLength = W * MiterLimit / cos(θ/2)
-	//                   = PointDiffLength * cos(θ/2) * MiterLimit / cos(θ/2)
-	//                   = PointDiffLength * MiterLimit
-
-	let miterRate = Math.atan(sitaHalf) / 2
-
-	// Limit exceed.
-	if (miterRate > miterLimit) {
-		let bevelLength = strokeWidth * miterLimit
-
-		return [
-			radial1.point.add(radial1.vector.multiplyScalar(bevelLength)),
-			radial2.point.add(radial2.vector.multiplyScalar(bevelLength)),
-		]
-	}
-	else {
-		return null
-	}
+	return new CubicBezierCurve(start, end, control1, control2)
 }

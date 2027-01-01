@@ -1,4 +1,4 @@
-import type {CurvePathGroup} from '../curve-path-group'
+import type {CurvePathGroup} from '../curve-path'
 import {CubicBezierCurve, QuadraticBezierCurve} from '../../curves'
 import {type Coord, MathUtils, NumberUtils} from 'ff-kit'
 import {CurveData, CurveType} from '../../types'

@@ -11,6 +11,34 @@ const CONTENT_OWNERS = new WeakMap<PaintElement, PaintResource>()
 
 /** A shared paint input, independent of the main scene's layout and drawing order. */
 export abstract class PaintResource {
+	
+	/** @internal Checks for tree and resource cycles before changing either graph. */
+	static $checkForCycles(parent: PaintElement, child: PaintElement | PaintResource) {
+		if (!(child instanceof PaintResource)) {
+			let owner = CONTENT_OWNERS.get(child)
+			if (owner && (!parent.isGroup() || !owner.$canMount(parent))) {
+				throw new Error('Resource content cannot be mounted in another tree.')
+			}
+
+			if (!child.isGroup() && !child.$resources) {
+				return
+			}
+		}
+		else if (!child.content) {
+			return
+		}
+
+		for (let node: PaintElement | null = parent; node; node = node.parent) {
+			if (node === child) {
+				throw new Error('A node cannot contain itself or its ancestor.')
+			}
+
+			let owner = CONTENT_OWNERS.get(node)
+			if (owner && reaches(child, owner, new Set())) {
+				throw new Error('Cyclic paint resource reference.')
+			}
+		}
+	}
 
 	/** Custom resources have no built-in representation. */
 	get resourceType(): PaintResourceType {
@@ -138,54 +166,6 @@ export abstract class PaintResource {
 	/** @internal Only the resource's private scene can mount its content root. */
 	$canMount(_parent: PaintGroup): boolean {
 		return false
-	}
-}
-
-
-/** Validates a replacement resource before changing the current reference or subscription. */
-export function setElementResource(element: PaintElement, key: string, resource: PaintResource | null) {
-	let previous = element.$resources?.get(key)
-	if (resource) {
-		checkForCycles(element, resource)
-		element.$resources ??= new Map()
-		element.$resources.set(key, resource)
-	}
-	else {
-		element.$resources?.delete(key)
-	}
-
-	if (element.scene) {
-		previous?.$release(element)
-		resource?.$use(element)
-	}
-}
-
-
-/** Checks the parent chain for tree and resource cycles before changing either graph. */
-export function checkForCycles(parent: PaintElement, child: PaintElement | PaintResource) {
-	if (!(child instanceof PaintResource)) {
-		let owner = CONTENT_OWNERS.get(child)
-		if (owner && (!parent.isGroup() || !owner.$canMount(parent))) {
-			throw new Error('Resource content cannot be mounted in another tree.')
-		}
-
-		if (!child.isGroup() && !child.$resources) {
-			return
-		}
-	}
-	else if (!child.content) {
-		return
-	}
-
-	for (let node: PaintElement | null = parent; node; node = node.parent) {
-		if (node === child) {
-			throw new Error('A node cannot contain itself or its ancestor.')
-		}
-
-		let owner = CONTENT_OWNERS.get(node)
-		if (owner && reaches(child, owner, new Set())) {
-			throw new Error('Cyclic paint resource reference.')
-		}
 	}
 }
 

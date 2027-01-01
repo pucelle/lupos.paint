@@ -25,10 +25,23 @@ export const TransitionResult = SharedResult<PaintElement, any, TransitionProper
 export type TransitionInput<E extends PaintElement> = TransitionResult<E> | readonly TransitionResult<E>[]
 
 
-/** One effect and its contribution key. */
+/** The properties returned by an effect before playback. */
+type Preparation = ReturnType<TransitionResult['getter']>
+
+
+/** Represents one effect and its contribution key. */
 interface Effect {
+
+	/** The original position, including effects that returned `null`. */
+	index: number
+
+	/** The definition used to match a reversing effect. */
 	result: TransitionResult<any>
+
+	/** The prepared frame and cleanup callbacks. */
 	props: TransitionProperties
+
+	/** The clock for this effect's delay and duration. */
 	timer: PerFrameTransition<number>
 }
 
@@ -127,15 +140,28 @@ export class Transition<E extends PaintElement = PaintElement> {
 			return
 		}
 
+		let prepared: Preparation[] = []
+		let pending = false
+
 		try {
-			let prepared = run.results.map(result => result.getter(this.el, result.options, run.phase))
-			if (prepared.some(value => value instanceof Promise)) {
+			for (let result of run.results) {
+				let value = result.getter(this.el, result.options, run.phase)
+				prepared.push(value)
+				pending ||= value instanceof Promise
+			}
+
+			if (pending) {
+
 				// Do not expose a full-opacity frame while awaiting asynchronous enter properties.
 				if (run.phase === 'enter' && !this.effects.length && this.run === run) {
 					this.el.$setTransitionFrame(run, {opacity: 0})
 				}
+
 				Promise.all(prepared)
-					.then(props => this.start(run, props))
+					.then(
+						props => this.start(run, props),
+						error => this.fail(run, error, prepared)
+					)
 					.catch(error => this.fail(run, error))
 			}
 			else {
@@ -143,7 +169,9 @@ export class Transition<E extends PaintElement = PaintElement> {
 			}
 		}
 		catch (error) {
-			this.fail(run, error)
+
+			// Once all getters return, playback owns the cleanup callbacks.
+			this.fail(run, error, prepared.length < run.results.length ? prepared : undefined)
 		}
 	}
 
@@ -158,18 +186,23 @@ export class Transition<E extends PaintElement = PaintElement> {
 
 		this.el.$setTransitionFrame(run, null)
 		let old = this.effects
+		let cursor = 0
 		this.effects = []
 		let end = run.phase === 'enter' ? 1 : 0
 
-		for (let [index, props] of properties.entries()) {
+		for (let index = 0; index < properties.length; index++) {
+			let props = properties[index]
+			let previous = old[cursor]?.index === index ? old[cursor++] : undefined
 			if (!props) {
 				continue
 			}
 
 			let result = run.results[index]
-			let previous = old[index]
 			let reverse = previous?.timer.running && previous.result.getter === result.getter
-			let from = reverse ? previous.timer.currentValue ?? 1 - end : 1 - end
+				? previous.timer
+				: null
+
+			let from = reverse?.currentValue ?? 1 - end
 			let duration = props.duration ?? PerFrameTransition.DefaultOptions.duration
 			let timer = new PerFrameTransition<number>({
 				duration: duration * Math.min(1, Math.abs(end - from)),
@@ -177,7 +210,7 @@ export class Transition<E extends PaintElement = PaintElement> {
 				easing: props.easing ?? PerFrameTransition.DefaultOptions.easing,
 			}, true)
 
-			let effect = {timer, props, result}
+			let effect = {index, timer, props, result}
 			this.effects.push(effect)
 			timer.playBetween(from, end, value => this.apply(run, effect, value))
 		}
@@ -250,10 +283,22 @@ export class Transition<E extends PaintElement = PaintElement> {
 	}
 
 	/** Restore authored state and report failures via the normal scene boundary. */
-	private fail(run: Run, error: unknown) {
-		if (this.run === run) {
-			this.stop(run, false)
+	private fail(run: Run, error: unknown, prepared?: Preparation[]) {
+
+		// Release successful siblings independently, including those still loading.
+		if (prepared) {
+			for (let value of prepared) {
+				Promise.resolve(value)
+					.then(props => props?.cleanup?.(), () => {})
+					.catch(reason => this.el.scene?.$updater.componentFailed(reason))
+			}
 		}
+
+		if (this.run !== run) {
+			return
+		}
+
+		this.stop(run, false)
 
 		if (this.el.scene?.transitions === run.clock) {
 			this.el.scene.$updater.componentFailed(error)

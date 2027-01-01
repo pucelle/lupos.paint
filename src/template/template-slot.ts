@@ -1,6 +1,6 @@
 import {AwaitBlock, DIRECT_PART_CHANGE, getTemplatePartParameter, Part, PartCallbackParameterMask, PartPositionType, type ProjectionPart, SlotContentType, Template, TemplateListOperations, trackGet, updateTemplateResultList} from 'lupos'
 import {PaintComment} from '../core/nodes/comment'
-import {reportUpdateError} from '../core/scene-updater'
+import {PaintSceneUpdater} from '../core/scene-updater'
 import type {PaintComponent} from '../core/component'
 import type {PaintGroup} from '../core/nodes/group'
 import type {PaintNode} from '../core/nodes/node'
@@ -371,7 +371,7 @@ export class PaintTemplateSlot implements Part {
 			throw error
 		}
 
-		reportUpdateError(anchor, error)
+		PaintSceneUpdater.reportError(anchor, error)
 	}
 
 	/** Places the requested projection or displays the fallback for a missing name. */

@@ -10,7 +10,7 @@ export function getRenderScale({a, b, c, d}: MatrixLike): number {
 
 /** Include strokes and conservative join extents when culling or computing redraw bounds. */
 export function getGraphicBounds(node: PaintGraphic, view?: Readonly<MatrixLike>): Box | null {
-	if (node.isPath() && node.reshape?.gradientStroking) {
+	if (node.isPath() && node.isTapered()) {
 		let transform = view ? node.worldTransform.preMultiply(view) : node.worldTransform
 		let box = node.getRenderBounds(getRenderScale(transform))
 
@@ -30,6 +30,21 @@ export function getGraphicBounds(node: PaintGraphic, view?: Readonly<MatrixLike>
 	}
 
 	return box ? node.worldTransform.transformBox(box) : null
+}
+
+
+/** Returns the scene area available to explicit picking, including an unpainted stroke. */
+export function getInteractionBounds(node: PaintGraphic): Box | null {
+	let local = node.localBox
+	if (!local) {
+		return null
+	}
+
+	if (node.hitTestMode === 'stroke' && node.isShape()) {
+		local = local.expand(node.strokeWidth * Math.max(2, node.strokeMiterLimit) / 2)
+	}
+
+	return node.worldTransform.transformBox(local)
 }
 
 

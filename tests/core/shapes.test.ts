@@ -126,6 +126,41 @@ describe('Vector shapes', () => {
 		scene.dispose()
 	})
 
+	test('dashed tips stop within a hundredth of a pixel and gain detail with zoom', () => {
+		let source = CurvePathGroup.fromSVGPathD('M0 0L100 0')!.curvePaths[0]
+		let path = new Path(source)
+		let options = {gradientStroking: {startWidth: 2, endWidth: 0}}
+		let dashArray = [1, 1]
+		path.reshape = options
+		path.strokeDashArray = dashArray
+
+		let full = source.reshape(options, 1, {dashArray}).result as CurvePathGroup
+		let normal = path.getRenderPath(1) as CurvePathGroup
+		let zoomed = path.getRenderPath(4) as CurvePathGroup
+		expect(normal.curvePaths.length).toBeLessThan(zoomed.curvePaths.length)
+		expect(zoomed.curvePaths.length).toBeLessThan(full.curvePaths.length)
+		expect(normal.getBoundingBox()!.width).toBeGreaterThan(99.99)
+		expect(zoomed.getBoundingBox()!.width).toBeGreaterThan(99.9975)
+		expect(full.getBoundingBox()!.width).toBeCloseTo(100, 10)
+		expect(full.toSVGPathD().startsWith(zoomed.toSVGPathD())).toBe(true)
+		expect(path.getRenderPath(1)).toBe(normal)
+
+		path.path = CurvePathGroup.fromSVGPathD('M0 0L100 0L150 0')!.curvePaths[0]
+		path.reshape = {gradientStroking: {...options.gradientStroking, indexRange: [0, 1]}}
+		expect((path.renderPath as CurvePathGroup).curvePaths).toHaveLength(normal.curvePaths.length)
+	})
+
+	test('dashed cubic tips retain finite render bounds', () => {
+		let source = CurvePathGroup.fromSVGPathD('M0 0C30 100 60 100 100 0')!.curvePaths[0]
+		let path = new Path(source)
+		path.reshape = {gradientStroking: {startWidth: 2, endWidth: 0}}
+		path.strokeDashArray = [1, 1]
+
+		let bounds = path.getRenderBounds(1)!
+		expect(bounds.width).toBeCloseTo(101, 0)
+		expect(bounds.height).toBeCloseTo(76, 0)
+	})
+
 	test('compound geometry and empty paths retain their shape identity', async () => {
 		let group = CurvePathGroup.fromCurvePaths([corner(), corner()])!
 		let path = new Path(group)

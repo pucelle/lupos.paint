@@ -40,11 +40,11 @@ export class ArcCurve extends Curve {
 	) {
 		super(start, end)
 
-		this.radius = radius
 		this.largeArcFlag = largeArcFlag
 		this.clockwiseFlag = clockwiseFlag
 
 		let parameters = calcPathArcParameter(start, end, radius, largeArcFlag, clockwiseFlag)
+		this.radius = parameters.radius
 		this.center = parameters.center
 		this.startAngle = parameters.startAngle
 		this.endAngle = parameters.endAngle

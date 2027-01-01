@@ -1,5 +1,5 @@
 import {Matrix} from 'ff-kit'
-import {CanvasRenderer, Circle, Ellipse, PaintComment, PaintGroup, PaintScene, Rect} from 'lupos.paint'
+import {CanvasRenderer, Circle, Ellipse, PaintComment, PaintGroup, PaintScene, Rect, SVGRenderer} from 'lupos.paint'
 import {primitivePath} from '/paint/renderer/canvas/helpers/path.js'
 
 
@@ -183,6 +183,38 @@ async function testGrid() {
 }
 
 
+/** Keeps an invisible stroke target reachable when only its edge enters the viewport. */
+async function testStrokeCulling() {
+	let options = {width: 100, height: 80, interactable: true}
+	let svg = new SVGRenderer(undefined, options)
+	let canvas = new CanvasRenderer(undefined, options)
+	let scene = new PaintScene([svg, canvas])
+	svg.el.style.cssText = 'position:fixed;top:0;left:0;z-index:9000'
+	svg.appendTo(document.body)
+
+	let rect = new Rect(30, 40)
+	rect.transform = Matrix.i().translate(-32, 10)
+	rect.strokeWidth = 18
+	scene.mount(rect)
+
+	for (let mode of ['auto', 'stroke', 'auto']) {
+		rect.hitTestMode = mode
+		await scene.untilRendered()
+
+		for (let renderer of [svg, canvas]) {
+			let hit = renderer.hitTest({x: 4, y: 26})
+			if ((hit === rect) !== (mode === 'stroke')) {
+				throw new Error('Incorrect edge hit in ' + mode + ' mode')
+			}
+		}
+	}
+
+	scene.dispose()
+	svg.remove()
+}
+
+
+await testStrokeCulling()
 await testFills()
 await testBlocks()
 await testGrid()

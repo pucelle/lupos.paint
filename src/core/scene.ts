@@ -122,10 +122,22 @@ export class PaintScene {
 	addRenderer(renderer: PaintRenderer, options?: PaintRendererOptions) {
 		this.ensureLive()
 
-		if (!this.targets.includes(renderer)) {
+		if (this.targets.includes(renderer)) {
+			return
+		}
+
+		// Attachment callbacks may remove the renderer or dispose the scene.
+		this.targets = [...this.targets, renderer]
+		this.$updater.rendererAdded(renderer, options)
+
+		try {
 			renderer.attach?.(this)
-			this.targets = [...this.targets, renderer]
-			this.$updater.rendererAdded(renderer, options)
+		}
+		catch (error) {
+
+			// A rejected renderer may still belong to another scene.
+			this.unregisterRenderer(renderer)
+			throw error
 		}
 	}
 
@@ -139,10 +151,15 @@ export class PaintScene {
 	/** Detach and release this renderer without disturbing other targets. */
 	removeRenderer(renderer: PaintRenderer) {
 		if (this.targets.includes(renderer)) {
-			this.targets = this.targets.filter(target => target !== renderer)
-			this.$updater.rendererRemoved(renderer)
+			this.unregisterRenderer(renderer)
 			renderer.clear()
 		}
+	}
+
+	/** Removes this scene's registration without clearing the renderer. */
+	private unregisterRenderer(renderer: PaintRenderer) {
+		this.targets = this.targets.filter(target => target !== renderer)
+		this.$updater.rendererRemoved(renderer)
 	}
 
 	/** Release all other targets even if a renderer fails during cleanup. */

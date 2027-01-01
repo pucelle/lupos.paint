@@ -2,7 +2,7 @@ import './setup'
 import {Box, Matrix} from 'ff-kit'
 import {expect, test, vi} from 'vitest'
 import {PaintComment, PaintGroup, PaintNode, PaintScene, Rect} from '../../out/index.js'
-import {childBlockIndex, ChildBlocks, unionBlocks} from '../../out/core/nodes/child-blocks.js'
+import {ChildBlocks} from '../../out/core/nodes/child-blocks.js'
 
 
 test('wide lists refresh a partial final block once and reuse the other bounds', () => {
@@ -11,7 +11,7 @@ test('wide lists refresh a partial final block once and reuse the other bounds',
 	let measure = vi.fn((start: number, end: number) => new Box(start, 0, end - start, 1))
 	let ranges = blocks.update(measure)
 	expect(ranges).toHaveLength(8193)
-	expect(unionBlocks(ranges)?.right).toBe(count)
+	expect(ChildBlocks.union(ranges)?.right).toBe(count)
 	let first = ranges[0]
 
 	blocks.invalidate(8192)
@@ -21,7 +21,7 @@ test('wide lists refresh a partial final block once and reuse the other bounds',
 	expect(clear.mock.calls).toEqual([[count - 1, count]])
 	expect(updated).toBe(ranges)
 	expect(updated[0]).toBe(first)
-	expect(unionBlocks(updated)?.right).toBe(count - 1)
+	expect(ChildBlocks.union(updated)?.right).toBe(count - 1)
 
 	measure.mockClear()
 	blocks.update(measure)
@@ -134,10 +134,10 @@ test('wide lists reuse element positions and validate them after edits and moves
 	group.append(...rects)
 	let child = rects[63]
 	group.prepend(new PaintComment())
-	expect(childBlockIndex(group.children, child)).toBe(1)
+	expect(ChildBlocks.getIndex(group.children, child)).toBe(1)
 	let compare = vi.spyOn(PaintNode, 'compareTreeOrder')
 	try {
-		expect(childBlockIndex(group.children, child)).toBe(1)
+		expect(ChildBlocks.getIndex(group.children, child)).toBe(1)
 		expect(compare).not.toHaveBeenCalled()
 	}
 	finally {
@@ -145,10 +145,10 @@ test('wide lists reuse element positions and validate them after edits and moves
 	}
 
 	group.prepend(new Rect(1, 1))
-	expect(childBlockIndex(group.children, child)).toBe(2)
+	expect(ChildBlocks.getIndex(group.children, child)).toBe(2)
 	group.append(child)
-	expect(childBlockIndex(group.children, child)).toBe(10)
+	expect(ChildBlocks.getIndex(group.children, child)).toBe(10)
 	let other = new PaintGroup()
 	other.append(child, ...rects.slice(64))
-	expect(childBlockIndex(other.children, child)).toBe(0)
+	expect(ChildBlocks.getIndex(other.children, child)).toBe(0)
 })

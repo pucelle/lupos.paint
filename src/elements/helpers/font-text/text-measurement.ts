@@ -386,16 +386,18 @@ export class TextMeasurement {
 
 		while (this.line.length && this.width + dots.letterSpacing + dots.width > limit) {
 			let last = this.line.pop()!
-			this.trim()
 			let chars = graphemes(last.text)
 			while (chars.length > 1) {
 				chars.pop()
 				let short = this.measure(chars.join(''), last)
 				if (last.x + short.width + dots.letterSpacing + dots.width <= limit) {
-					this.append(short)
+					short.x = last.x
+					this.line.push(short)
 					break
 				}
 			}
+
+			this.trim()
 		}
 
 		if (dots.width <= limit) {

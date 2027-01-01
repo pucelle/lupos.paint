@@ -70,12 +70,35 @@ export class DataTransaction<I extends DataId> {
 	commit(): DataTransactionResult<I> {
 		this.require('active')
 
-		let result = summarize(this.steps, this.options)
+		let result = this.summarize()
 		this.finish('commit', this.steps, result)
 		this.state = 'closed'
 		this.steps = []
 
 		return result
+	}
+
+	/** Returns forward edits in order and inverse edits in reverse order. */
+	private summarize(): DataTransactionResult<I> {
+		let {steps, options} = this
+		let patch = steps.flatMap(step => step.patch)
+		let undo = steps.toReversed().flatMap(step => step.undo)
+		let changedIds = this.$collectChangedIds()
+
+		return {...options, origin: options.origin ?? 'local', patch, undo, changedIds}
+	}
+
+	/** @internal Returns the affected identifiers for conflict checks and commit notifications. */
+	$collectChangedIds(): Set<I> {
+		let changedIds = new Set<I>()
+
+		for (let step of this.steps) {
+			for (let id of step.ids) {
+				changedIds.add(id)
+			}
+		}
+
+		return changedIds
 	}
 
 	/** Discard this savepoint in reverse execution order. */
@@ -92,28 +115,4 @@ export class DataTransaction<I extends DataId> {
 			throw new Error('Transaction is ' + this.state)
 		}
 	}
-}
-
-
-/** Replay forward steps in order and inverse steps in reverse order. */
-function summarize<I extends DataId>(steps: DataStep<I>[], options: DataTransactionOptions): DataTransactionResult<I> {
-	let patch = steps.flatMap(step => step.patch)
-	let undo = steps.toReversed().flatMap(step => step.undo)
-	let changedIds = collectChangedIds(steps)
-
-	return {...options, origin: options.origin ?? 'local', patch, undo, changedIds}
-}
-
-
-/** Collects the identifiers used to detect conflicts while paused and notify observers on commit. */
-export function collectChangedIds<I extends DataId>(steps: readonly DataStep<I>[]): Set<I> {
-	let changedIds = new Set<I>()
-
-	for (let step of steps) {
-		for (let id of step.ids) {
-			changedIds.add(id)
-		}
-	}
-
-	return changedIds
 }

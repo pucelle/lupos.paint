@@ -1,3 +1,2 @@
-export {CurvePath} from './curve-path'
-export * from './curve-path-group'
+export {CurvePath, CurvePathGroup} from './curve-path'
 export type {StrokeHitOptions} from './helpers/stroke-tester'

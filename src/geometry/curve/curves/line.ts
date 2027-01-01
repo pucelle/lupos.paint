@@ -8,6 +8,11 @@ export class LineCurve extends Curve {
 
 	override lengthDivisions = 1
 
+	/** Returns the exact distance between the endpoints without sampling the line. */
+	override getLength(): number {
+		return this.startPoint.distanceTo(this.endPoint)
+	}
+
 	/** `u` equals `t` for lines. */
 	override mapU2T(u: number): number {
 		return u

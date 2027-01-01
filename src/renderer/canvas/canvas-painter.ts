@@ -11,7 +11,7 @@ import {paintImage} from './elements/image'
 import {isTranslation} from '../../core/nodes/relative-transform'
 import {paintShape, type CanvasDrawState} from './elements/shape'
 import {paintText} from './elements/text'
-import {CanvasSurface, pixelBounds} from './helpers/surface'
+import {CanvasSurface} from './helpers/surface'
 import {CanvasSurfacePool} from './helpers/surface-pool'
 
 
@@ -87,7 +87,8 @@ export class CanvasPainter {
 				return
 			}
 
-			area = pixelBounds(view.transformBox(changed)).intersectSelf(bitmap)
+			area = CanvasSurface.getPixelBounds(view.transformBox(changed)).intersectSelf(bitmap)
+			
 			if (area.width > 0 && area.height > 0) {
 				area = this.expandDamage(scene.root, area, bitmap, view)
 			}
@@ -152,7 +153,7 @@ export class CanvasPainter {
 				return
 			}
 
-			area.unionSelf(pixelBounds(view.transformBox(box)))
+			area.unionSelf(CanvasSurface.getPixelBounds(view.transformBox(box)))
 		}
 	}
 
@@ -223,7 +224,8 @@ export class CanvasPainter {
 		if (node.mask || node.$effectiveOpacity < 1) {
 			// Keep layer origins stable so a damage edge cannot change curve rasterization.
 			let extent = new Box(surface.x, surface.y, surface.el.width, surface.el.height)
-			let region = pixelBounds(frame.view.transformBox(box)).intersectSelf(extent)
+			let region = CanvasSurface.getPixelBounds(frame.view.transformBox(box)).intersectSelf(extent)
+			
 			if (region.width > 0 && region.height > 0) {
 				this.composite(surface, node, region, transform, frame)
 			}

@@ -340,3 +340,23 @@ describe('Paint host for shared templates', () => {
 		expect(events).toEqual(['update', 'connect', 'update', 'dispose'])
 	})
 })
+
+test('moving a whole slot retains the marker without capturing its current rows', () => {
+	let origin = new PaintGroup()
+	let target = new PaintGroup()
+	let slot = new PaintTemplateSlot(origin)
+	let block = new PaintForBlock(null)
+	let first = new Rect()
+	let next = new Rect()
+
+	origin.append(block.marker)
+	block.range.replace([first])
+	slot.range.moveTo(target)
+	expect([...slot.range.walkNodes()]).toEqual([first, block.marker])
+
+	block.range.replace([next])
+	expect(slot.range.firstNode).toBe(next)
+	slot.range.moveTo(origin)
+	expect(origin.childNodes).toEqual([next, block.marker])
+	expect(first.parent).toBeNull()
+})

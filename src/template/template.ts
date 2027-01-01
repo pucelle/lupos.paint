@@ -2,7 +2,7 @@ import {deferRemoval} from '../transitions/removal'
 import {PartCallbackParameterMask, Template} from 'lupos'
 import type {PaintGroup} from '../core/nodes/group'
 import type {PaintNode} from '../core/nodes/node'
-import {PaintProjectionRange, physicalNodes} from './projection-range'
+import {PaintProjectionRange} from './projection-range'
 import type {PaintTemplateMaker, PaintTemplateInitResult, PaintTemplatePart} from './template-maker'
 
 
@@ -66,7 +66,7 @@ export class PaintTemplate extends Template<PaintTemplateMaker> {
 
 	/** Expands markers when placing or removing the template. */
 	private getNodes(): readonly PaintNode[] {
-		return physicalNodes(this.instance.roots)
+		return PaintProjectionRange.$physicalNodes(this.instance.roots)
 	}
 
 	/** Insert a new or recycled instance as one group of siblings. */

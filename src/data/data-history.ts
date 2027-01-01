@@ -1,4 +1,4 @@
-import {JSONPatcher, ListMap, ListUtils} from 'ff-kit'
+import {JSONPatcher, ListMap, ListUtils, SetMap} from 'ff-kit'
 import type {DataModifier} from './data-modifier'
 import type {DataChange, DataId, DataPatch, DataTransactionResult} from './types'
 
@@ -42,7 +42,7 @@ interface RemoteChanges<I extends DataId> {
 	/** The field and collection changes for each owner in patch order. */
 	byOwner: Map<I, DataPatch<I>>
 
-	/** The identifiers of nodes removed from the document. */
+	/** The identities removed or replaced by the remote transaction. */
 	removed: Set<I>
 
 	/** The edited nodes and their current ancestors that undo must preserve. */
@@ -51,8 +51,8 @@ interface RemoteChanges<I extends DataId> {
 	/** The nodes that a remote edit moved. Replay cannot move them back or use them as anchors. */
 	moved: Set<I>
 
-	/** The identifiers of parents whose children moved to another parent. */
-	sources: Set<I>
+	/** Collections whose membership changed through a remote move or a skipped deletion. */
+	changedCollections: SetMap<I, string>
 }
 
 
@@ -71,6 +71,9 @@ export class DataHistory<D extends object, T extends string, I extends DataId> {
 	/** Undone edits awaiting redo. */
 	private future: HistoryEntry<I>[] = []
 
+	/** Whether the next replay commit belongs to this history. */
+	private replaying = false
+
 	/** Release both document subscriptions. */
 	private unsubscribe: () => void
 
@@ -83,7 +86,7 @@ export class DataHistory<D extends object, T extends string, I extends DataId> {
 			mergeInterval: options.mergeInterval ?? 500,
 		}
 
-		let offChange = modifier.onChange(result => this.record(result))
+		let offChange = modifier.$onCommit(result => this.record(result))
 		let offClear = modifier.onClear(() => this.clear())
 
 		this.unsubscribe = () => {
@@ -104,47 +107,71 @@ export class DataHistory<D extends object, T extends string, I extends DataId> {
 
 	/** Undo the most recent surviving local action. */
 	undo(): DataTransactionResult<I> | null {
-		return this.replay(this.past, this.future, 'undo')
+		return this.replay('undo')
 	}
 
 	/** Redo using the inverse captured by undo. */
 	redo(): DataTransactionResult<I> | null {
-		return this.replay(this.future, this.past, 'redo')
+		return this.replay('redo')
 	}
 
 	/** Keep the entry available if strict replay fails. */
-	private replay(
-		from: HistoryEntry<I>[],
-		to: HistoryEntry<I>[],
-		origin: 'undo' | 'redo'
-	): DataTransactionResult<I> | null {
-		let entry = from.at(-1)
+	private replay(origin: 'undo' | 'redo'): DataTransactionResult<I> | null {
+		let entry = (origin === 'undo' ? this.past : this.future).at(-1)
 		if (!entry) {
 			return null
 		}
 
-		let result = this.modifier.apply(entry.patch, {origin, label: entry.label})
+		this.replaying = true
+		try {
+			let result = this.modifier.apply(entry.patch, {origin, label: entry.label})
 
-		from.pop()
+			// A merged edit can return to its initial value and publish no change.
+			if (!result.patch.length) {
+				this.record(result)
+			}
 
-		if (result.undo.length) {
-			to.push(this.entry(result.undo, entry.label))
-			this.trim()
+			return result
 		}
-
-		return result
+		finally {
+			this.replaying = false
+		}
 	}
 
 	/** Capture local edits, prune conflicts after remote work and reset after restore. */
 	private record(result: DataTransactionResult<I>) {
-		if (result.origin === 'restore') {
+		if (this.replaying) {
+
+			// Finish both stacks before publishing to listeners that can edit again.
+			this.replaying = false
+			let undo = result.origin === 'undo'
+			let from = undo ? this.past : this.future
+			let to = undo ? this.future : this.past
+
+			from.pop()
+			
+			if (result.undo.length) {
+				to.push(this.entry(result.undo, result.label))
+				this.trim()
+			}
+		}
+		else if (result.origin === 'restore') {
 			this.clear()
 		}
-		else if (result.origin === 'remote') {
+		else if (result.origin === 'remote' && (this.past.length || this.future.length)) {
 			let remote = this.indexRemote(result)
 
+			// Each replay direction can discard a different set of dependent edits.
+			let future = this.past.length && this.future.length
+				? {
+					...remote,
+					removed: new Set(remote.removed),
+					changedCollections: remote.changedCollections.clone(),
+				}
+				: remote
+
 			this.past = this.subtract(this.past, remote)
-			this.future = this.subtract(this.future, remote)
+			this.future = this.subtract(this.future, future)
 		}
 		else if (result.origin === 'local') {
 			let previous = this.past.at(-1)
@@ -190,7 +217,7 @@ export class DataHistory<D extends object, T extends string, I extends DataId> {
 	/** Indexes a remote patch for conflict checks while preserving each item's edit order. */
 	private indexRemote(result: DataTransactionResult<I>): RemoteChanges<I> {
 		let byOwner = ListUtils.groupToMap(result.patch, change => [change.id, change])
-		let sources = new Set<I>()
+		let changedCollections = new SetMap<I, string>()
 		let removed = new Set<I>()
 		let moved = new Set<I>()
 		let protectedNodes = new Set<I>()
@@ -201,27 +228,45 @@ export class DataHistory<D extends object, T extends string, I extends DataId> {
 				continue
 			}
 
-			protectedNodes.add(id)
-
-			for (let parent of this.modifier.walkAncestors(id)) {
-				protectedNodes.add(this.modifier.idOf(parent))
+			// A protected ancestor already covers the rest of the path to the root.
+			let current: I | null = id
+			while (current !== null && !protectedNodes.has(current)) {
+				protectedNodes.add(current)
+				current = this.modifier.getParentId(current)
 			}
 		}
 
 		for (let change of result.patch) {
+
+			// Reusing an ID starts a new lifetime, including for descendants.
+			if (change.type === 'insert' && this.structural(change)) {
+				for (let id of this.modifier.$snapshotIds(change.value as D)) {
+					removed.add(id)
+				}
+			}
+
+			// A complete remote order supersedes earlier moves of its members.
+			if (change.type === 'order' && this.structural(change)) {
+				for (let member of change.after) {
+					if ('id' in member) {
+						moved.add(member.id as I)
+					}
+				}
+			}
+
 			if (change.type !== 'move') {
 				continue
 			}
 
 			if (change.from) {
-				sources.add(change.from.id)
+				changedCollections.add(change.from.id, change.from.path[0] as string)
 			}
 			if (this.structural(change) && 'id' in change.member) {
 				moved.add(change.member.id as I)
 			}
 		}
 
-		return {byOwner, removed, moved, protectedNodes, sources}
+		return {byOwner, removed, moved, protectedNodes, changedCollections}
 	}
 
 	/**
@@ -231,36 +276,75 @@ export class DataHistory<D extends object, T extends string, I extends DataId> {
 	private subtract(entries: HistoryEntry<I>[], remote: RemoteChanges<I>): HistoryEntry<I>[] {
 		let remaining: HistoryEntry<I>[] = []
 
-		for (let entry of entries) {
-			let patch: DataPatch<I> = []
-			let fields = this.remainingFields(entry.patch, remote)
-			let retained = true
+		// Only a remote reparenting can make an otherwise valid replay cyclic.
+		let parents = remote.changedCollections.keyCount() && entries.length ? new Map<I, I>() : undefined
 
-			for (let change of entry.patch) {
-				if (remote.removed.has(change.id)) {
-					retained = false
-				}
-				else if (this.structural(change)) {
-					retained = this.keepStructural(change, remote, retained)
-					if (retained) {
-						change = this.resolveAnchor(change, remote)
-					}
-				}
-				else {
-					retained = fields.has(change)
+		for (let i = entries.length - 1; i >= 0; i--) {
+			let entry = entries[i]
+			let patch = entry.patch
+			let id = patch[0].id
+
+			// A single item's fields already form an ordered JSON patch.
+			if (patch.every(change => change.id === id && !this.structural(change))) {
+				if (remote.removed.has(id)) {
+					continue
 				}
 
-				if (retained) {
-					patch.push(change)
+				let later = remote.byOwner.get(id)
+				if (later) {
+					patch = JSONPatcher.subtract(patch, later)
 				}
 			}
+			else {
+				patch = this.subtractMixed(patch, remote, parents)
+			}
 
-			if (patch.length) {
+			// A replacement anchor can change a patch without shortening it.
+			if (patch.length === entry.patch.length && patch.every((change, index) => change === entry.patch[index])) {
+
+				// A remote commit ends the current group of local edits.
+				entry.mergeKey = undefined
+				remaining.push(entry)
+			}
+			else if (patch.length) {
 				remaining.push(this.entry(patch, entry.label))
 			}
 		}
 
-		return remaining
+		return remaining.reverse()
+	}
+
+	/** Preserves replay order across structural edits and fields belonging to different items. */
+	private subtractMixed(changes: DataPatch<I>, remote: RemoteChanges<I>, parents?: Map<I, I>): DataPatch<I> {
+		let patch: DataPatch<I> = []
+		let fields = this.remainingFields(changes, remote)
+		let retained = true
+
+		for (let change of changes) {
+			if (this.structural(change)) {
+				retained = this.keepStructural(change, remote, retained, parents)
+				if (retained) {
+					change = this.resolveAnchor(change, remote)
+				}
+				else if (change.type === 'move' || change.type === 'insert') {
+
+					// Redo may create an optional collection immediately before populating it.
+					let previous = patch.at(-1)
+					if (previous?.type === 'set' && previous.id === change.id && previous.path[0] === change.path[0]) {
+						patch.pop()
+					}
+				}
+			}
+			else {
+				retained = !remote.removed.has(change.id) && fields.has(change)
+			}
+
+			if (retained) {
+				patch.push(change)
+			}
+		}
+
+		return patch
 	}
 
 	/** Subtract an item's full sequence so skipped operations can invalidate later positions. */
@@ -286,16 +370,56 @@ export class DataHistory<D extends object, T extends string, I extends DataId> {
 	}
 
 	/** Returns whether a structural edit preserves remote moves and edited subtrees. */
-	private keepStructural(change: DataChange<I>, remote: RemoteChanges<I>, retained: boolean): boolean {
+	private keepStructural(
+		change: DataChange<I>,
+		remote: RemoteChanges<I>,
+		retained: boolean,
+		parents?: Map<I, I>
+	): boolean {
+		let missing = remote.removed.has(change.id)
+		if (change.type === 'insert' && remote.removed.size) {
+			let ids = this.modifier.$snapshotIds(change.value as D)
+			if (missing || ids.some(id => remote.removed.has(id))) {
+				for (let id of ids) {
+					remote.removed.add(id)
+				}
+				return false
+			}
+		}
+		else if (missing) {
+			return false
+		}
+
 		let member = change.path[1]
 		if (change.type === 'delete' && typeof member === 'object' && 'id' in member) {
-			return !remote.protectedNodes.has(member.id as I) && !remote.removed.has(member.id as I)
+			if (remote.protectedNodes.has(member.id as I)) {
+
+				// An earlier order cannot omit the child that must now stay in this collection.
+				remote.changedCollections.add(change.id, change.path[0] as string)
+				return false
+			}
+
+			return !remote.removed.has(member.id as I)
 		}
 
 		if (change.type === 'move' && 'id' in change.member) {
-			return !remote.removed.has(change.member.id as I)
-				&& !remote.moved.has(change.member.id as I)
-				&& !(change.from && remote.removed.has(change.from.id))
+			let child = change.member.id as I
+			if (remote.removed.has(child) || remote.moved.has(child) || change.from && remote.removed.has(change.from.id)) {
+				return false
+			}
+
+			if (parents) {
+				let expected = change.from?.id ?? change.id
+				let source = parents.get(child) ?? expected
+				if (source !== expected || change.from && this.modifier.$wouldCycle(child, change.id, parents)) {
+					parents.set(child, source)
+					return false
+				}
+
+				parents.set(child, change.id)
+			}
+
+			return true
 		}
 
 		// Cleanup of an optional collection belongs to the preceding removal or move.
@@ -304,8 +428,15 @@ export class DataHistory<D extends object, T extends string, I extends DataId> {
 			return false
 		}
 
-		if (cleanup || change.type === 'order') {
-			return !remote.sources.has(change.id)
+		// A superseded move can leave a member outside this earlier permutation.
+		if (change.type === 'order' && change.after.some(item =>
+			'id' in item && (remote.removed.has(item.id as I) || remote.moved.has(item.id as I))
+		)) {
+			return false
+		}
+
+		if (cleanup || change.type === 'order' || change.type === 'set') {
+			return !remote.changedCollections.has(change.id, change.path[0] as string)
 				&& !remote.byOwner.get(change.id)?.some(next => next.path[0] === change.path[0])
 		}
 

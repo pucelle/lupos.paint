@@ -1,4 +1,5 @@
 import {Box, Matrix, Point, Vector, IntegralLookup} from 'ff-kit'
+import {lengthRatio} from '../length'
 import {distanceSquared} from './helpers/closest-point'
 import {CurveData} from '../types'
 import {CubicBezierCurve} from './cubic-bezier'
@@ -99,10 +100,7 @@ export abstract class Curve {
 
 	/** Get generating parameter `t` at specified arc length. */
 	tAtLength(length: number): number {
-		let totalLength = this.getLength()
-		let u = length / totalLength
-
-		return this.mapU2T(u)
+		return this.mapU2T(lengthRatio(length, this.getLength()))
 	}
 
 	/** 
@@ -166,10 +164,7 @@ export abstract class Curve {
 
 	/** Get point at specified arc length. */
 	pointAtLength(length: number): Point {
-		let totalLength = this.getLength()
-		let u = length / totalLength
-
-		return this.spacedPointAt(u)
+		return this.spacedPointAt(lengthRatio(length, this.getLength()))
 	}
 
 	/** 
@@ -256,9 +251,28 @@ export abstract class Curve {
 		let curvatureSqrtIntegral = this.generateCurvatureSqrtIntegral(this.lengthDivisions, scaling)
 		let totalCurvatureSqrt = curvatureSqrtIntegral[curvatureSqrtIntegral.length - 1]
 		let averageCurvatureSqrt = totalCurvatureSqrt / curvatureSqrtIntegral.length
-		let newDivisions = getCurvatureAdaptiveDivisions(averageCurvatureSqrt, this.getLength(), maxPixelDiff, scaling)
+		let length = this.getLength()
+		let newDivisions = getCurvatureAdaptiveDivisions(averageCurvatureSqrt, length, maxPixelDiff, scaling)
+
+		if (newDivisions < 1 || !Number.isFinite(newDivisions)) {
+
+			// A straight Bézier can double back with zero curvature.
+			// Keep its turns when the chord would omit visible travel.
+			if (length > this.startPoint.distanceTo(this.endPoint) + maxPixelDiff / scaling) {
+
+				// The two axes can locate the same turn at slightly different parameters.
+				let turns = this.calcExtremeTs().filter((t, i, ts) => {
+					return i === 0 || t - ts[i - 1] > Math.sqrt(Number.EPSILON)
+				})
+
+				return [0, ...turns, 1]
+			}
+
+			return [0, 1]
+		}
+
+		newDivisions = Math.floor(newDivisions)
 		
-		newDivisions = Math.max(Math.floor(newDivisions), 1)
 		let ts: number[] = [0]
 
 		for (let d = 1; d < newDivisions; d++) {

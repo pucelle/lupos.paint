@@ -2,7 +2,7 @@ import './setup'
 import {beforeAll, describe, expect, test, vi} from 'vitest'
 import {Box, Matrix} from 'ff-kit'
 import {
-	CanvasRenderer, CanvasRendererOptions, ClipPath, CurvePath, Image, Line, LinearGradient,
+	CanvasRenderer, CanvasRendererOptions, ClipPath, CurvePath, CurvePathGroup, Image, Line, LinearGradient,
 	MemoryRenderer, PaintDamage, PaintGroup, PaintScene, Path, Rect, Text, Transition, fade,
 } from 'lupos.paint'
 
@@ -241,6 +241,22 @@ describe('Canvas presentation', () => {
 		renderer.partialRendering = false
 		await scene.untilRendered()
 		expect(context.fill).toHaveBeenCalledTimes(3)
+		scene.dispose()
+	})
+
+	test('builds a native path from each subpath in drawing order', async () => {
+		let {renderer, context} = createTarget()
+		let scene = new PaintScene(renderer)
+		let group = CurvePathGroup.fromSVGPathD('M2 3L6 7L3 8ZM11 12L14 20L18 13Z')!
+		let flatten = vi.spyOn(group, 'toJSON')
+		scene.root.append(new Path(group))
+		await scene.untilRendered()
+
+		expect(context.fill.mock.calls[0][0].calls).toEqual([
+			[2, 3], [6, 7], [3, 8], [2, 3],
+			[11, 12], [14, 20], [18, 13], [11, 12],
+		])
+		expect(flatten).not.toHaveBeenCalled()
 		scene.dispose()
 	})
 

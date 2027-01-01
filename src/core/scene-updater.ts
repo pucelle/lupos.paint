@@ -17,6 +17,16 @@ const MAX_UPDATE_PASSES = 100
 /** Run scene layout and presentation after Lupos finishes updating components. */
 export class PaintSceneUpdater {
 
+	/** Reports an update error to the node's scene. Rethrows the error if the node is detached. */
+	static reportError(node: PaintNode, error: unknown) {
+		let scene = node.scene
+		if (!scene) {
+			throw error
+		}
+
+		scene.$updater.componentFailed(error)
+	}
+
 	/** Private resource scenes notify their consumers as soon as work is enqueued. */
 	onSchedule?: () => void
 
@@ -307,15 +317,4 @@ export class PaintSceneUpdater {
 		this.dependencies.clear()
 		this.presentation.dispose()
 	}
-}
-
-
-/** Reports an update error to the node's scene. Rethrows the error if the node is detached. */
-export function reportUpdateError(node: PaintNode, error: unknown) {
-	let scene = node.scene
-	if (!scene) {
-		throw error
-	}
-
-	scene.$updater.componentFailed(error)
 }

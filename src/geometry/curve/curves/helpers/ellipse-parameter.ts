@@ -5,6 +5,9 @@ import {unitArcAngles} from './arc-parameter'
 /** Represents the center and angles of an elliptical arc defined by its endpoints. */
 interface EllipseParameter {
 
+	/** The axes fitted to the chord. */
+	radius: Vector
+
 	/** The center of the ellipse in the original coordinate system. */
 	center: Point
 
@@ -36,12 +39,16 @@ export function calcPathEllipseParameter(
 	)
 	let inverse = axes.tryInverse() ?? Matrix.zero()
 	let {x: dx, y: dy} = inverse.transformVector(Vector.fromDiff(start, end))
-	let {startAngle, endAngle} = unitArcAngles(dx, dy, largeArcFlag, clockwiseFlag)
+	let {startAngle, endAngle, scale} = unitArcAngles(dx, dy, largeArcFlag, clockwiseFlag)
+	
+	if (scale > 1) {
+		radius = radius.multiplyScalar(scale)
+	}
 
 	let x = radius.x * Math.cos(startAngle)
 	let y = radius.y * Math.sin(startAngle)
 	let cx = start.x - x * cosFi + y * sinFi
 	let cy = start.y - x * sinFi - y * cosFi
 
-	return {center: new Point(cx, cy), startAngle, endAngle}
+	return {center: new Point(cx, cy), startAngle, endAngle, radius}
 }

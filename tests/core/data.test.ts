@@ -57,6 +57,8 @@ test('indexes nested typed collections and walks ancestors and siblings', () => 
 	expect(store.getParent('0')).toBe(store.rootItem)
 	expect(store.depthOf('d')).toBe(3)
 	expect(store.indexOf('s')).toBe(0)
+	expect(store.previousSiblingOf('b')).toBeNull()
+	expect(store.nextSiblingOf('c')).toBeNull()
 	expect(store.previousSiblingOf('c')).toBe(store.get('b'))
 	expect(store.nextSiblingOf('b')).toBe(store.get('c'))
 	expect(ids(store.walk())).toEqual([0, 'a', 'b', 'd', 'c', '0', 's'])
@@ -342,6 +344,47 @@ test('merges continuous edits and enforces retention limits', () => {
 	expect(limited.canUndo()).toBe(false)
 })
 
+test('unrelated remote edits separate local merge groups and preserve replay labels', () => {
+	for (let id of ['a', 'b']) {
+		let store = documentStore()
+		let history = new DataHistory(store, {mergeInterval: Infinity, maxBytes: 1024})
+		let path = ['data', 'text']
+		store.transaction(() => store.set('a', path, 'one'), {mergeKey: 'typing', label: 'first'})
+		store.apply([{type: 'set', id, path: ['data', 'color'], after: 'blue'}], {origin: 'remote'})
+		store.transaction(() => store.set('a', path, 'two'), {mergeKey: 'typing', label: 'second'})
+
+		expect(history.undo()!.label).toBe('second')
+		expect(store.getMust('a').data.text).toBe('one')
+		expect(history.undo()!.label).toBe('first')
+		expect(store.getMust('a').data.text).toBe('a')
+		expect(store.getMust(id).data.color).toBe('blue')
+	}
+})
+
+test('remote edits reuse unchanged history and still discard later conflicts on both stacks', () => {
+	let store = documentStore()
+	let history = new DataHistory(store)
+	store.set('a', ['data', 'text'], 'local')
+	store.set('a', ['data', 'color'], 'red')
+	history.undo()
+
+	let compact = vi.spyOn(JSONPatcher, 'compact')
+	try {
+		store.apply([{type: 'set', id: 'a', path: ['data', 'tags'], after: ['new']}], {origin: 'remote'})
+		expect(compact).not.toHaveBeenCalled()
+	}
+	finally {
+		compact.mockRestore()
+	}
+
+	expect(history.canUndo()).toBe(true)
+	expect(history.canRedo()).toBe(true)
+	store.apply([{type: 'set', id: 'a', path: ['data', 'color'], after: 'blue'}], {origin: 'remote'})
+	expect(history.canRedo()).toBe(false)
+	history.undo()
+	expect(store.getMust('a').data).toMatchObject({text: 'a', color: 'blue', tags: ['new']})
+})
+
 test('selective undo and redo protect remote edits and follow moved targets', () => {
 	let store = documentStore()
 	let history = new DataHistory(store)
@@ -429,6 +472,25 @@ test('a remote edit protects a newly inserted subtree and its optional collectio
 	store.apply([{type: 'set', id: 'new', path: ['data', 'text'], after: 'remote'}], {origin: 'remote'})
 	expect(history.canUndo()).toBe(false)
 	expect(store.getMust('new').data.text).toBe('remote')
+})
+
+test('remote ordering supersedes local moves in either history stack', () => {
+	for (let redo of [false, true]) {
+		let store = documentStore()
+		store.setRoot(item(0, [item('a'), item('b'), item('c'), item('d')]))
+		let history = new DataHistory(store)
+		store.moveChild('a', 0, -1)
+		if (redo) {
+			history.undo()
+		}
+
+		let order = ['b', 'c', 'a', 'd']
+		store.apply([{
+			type: 'order', id: 0, path: ['children'], after: order.map(id => ({id})),
+		}], {origin: 'remote'})
+		expect(redo ? history.canRedo() : history.canUndo()).toBe(false)
+		expect(ids(store.getChildren(0))).toEqual(order)
+	}
 })
 
 test('undo skips a superseded move and handles a removed anchor', () => {
@@ -557,4 +619,282 @@ test('equivalent assignments retain observed objects and create no history', () 
 	expect(node.data.text).toBe('edited')
 	history.undo()
 	expect(view.text).toBe('a')
+})
+
+test('remote replacement protects descendants and preserves independent undo', () => {
+	let store = documentStore()
+	let history = new DataHistory(store)
+	store.transaction(() => {
+		store.set('d', ['data', 'text'], 'local')
+		store.set('c', ['data', 'text'], 'other')
+	})
+
+	let replacement = item('d')
+	replacement.data.text = 'remote'
+	store.apply([
+		{type: 'delete', id: 'a', path: ['children', {id: 'b'}]},
+		{type: 'insert', id: 'a', path: ['children'], value: item('b', [replacement]), position: 0},
+	], {origin: 'remote'})
+
+	history.undo()
+	expect(store.getMust('d').data.text).toBe('remote')
+	expect(store.getMust('c').data.text).toBe('c')
+})
+
+test('remote ID reuse prunes conflicting subtree restoration and redo', () => {
+	let store = documentStore()
+	let history = new DataHistory(store)
+	store.set('c', ['data', 'text'], 'other')
+	store.set('b', ['data', 'text'], 'local')
+	store.apply([{type: 'order', id: 'a', path: ['children'], after: [{id: 'c'}, {id: 'b'}]}])
+	store.removeChild('b')
+	store.insertChild(0, 'branch', item('new'))
+	history.undo()
+
+	store.apply([
+		{type: 'insert', id: 0, path: ['children'], value: item('new', [item('d')]), position: -1},
+	], {origin: 'remote'})
+
+	expect(history.canRedo()).toBe(false)
+	history.undo()
+	expect(store.getMust('c').data.text).toBe('c')
+	expect(history.canUndo()).toBe(false)
+	expect(store.getParentId('d')).toBe('new')
+})
+
+test('rollback preserves nested views and subscriptions across a failed transaction', () => {
+	let store = documentStore()
+	let view = store.observe(store.getMust('a'))
+	let data = view.data
+	let watcher = {iid: 42, willUpdate: vi.fn(), update: vi.fn()}
+	runTracked(watcher, () => view.data.text)
+
+	expect(() => store.transaction(() => {
+		store.set('a', ['data'], {...data, text: 'temporary', tags: []})
+		store.removeChild('missing')
+	})).toThrow()
+
+	expect(view.data).toBe(data)
+	expect(watcher.willUpdate).not.toHaveBeenCalled()
+	data.text = 'new'
+	expect(view.data.text).toBe('new')
+	expect(watcher.willUpdate).toHaveBeenCalledTimes(1)
+	untrack(watcher)
+})
+
+test('tail inserts preserve siblings and roll back after later moves', () => {
+	let store = documentStore()
+	let children = store.getChildren(0, 'branch')
+	let before = children.slice()
+	let transaction = store.beginTransaction()
+	store.insertChild(0, 'branch', item('new', [item('nested')]))
+	store.moveChild('new', 'a', 0)
+	store.insertChild(0, 'branch', item('last'))
+	transaction.rollback()
+
+	expect(store.getChildren(0, 'branch')).toBe(children)
+	expect(children).toEqual(before)
+	expect(store.has('nested')).toBe(false)
+	expect(store.has('last')).toBe(false)
+})
+
+test('remote insertion supersedes an inverse that creates an empty collection', () => {
+	let store = documentStore()
+	store.set('c', ['children'], [])
+	let history = new DataHistory(store)
+	store.delete('c', ['children'])
+	store.apply([
+		{type: 'insert', id: 'c', path: ['children'], value: item('remote'), position: -1},
+	], {origin: 'remote'})
+	expect(history.canUndo()).toBe(false)
+})
+
+test('a remote reparent skips cyclic undo without blocking older edits', () => {
+	let store = documentStore()
+	let history = new DataHistory(store)
+	store.set(0, ['data', 'text'], 'edited')
+	store.moveChild('b', '0')
+	store.transaction(() => store.moveChild('a', 'd'), {origin: 'remote'})
+
+	history.undo()
+	expect(store.getMust(0).data.text).toBe('0')
+	expect(store.getParentId('a')).toBe('d')
+	expect(store.getParentId('b')).toBe('0')
+	expect(history.canUndo()).toBe(false)
+})
+
+test('a remote reparent skips cyclic redo', () => {
+	let store = documentStore()
+	let history = new DataHistory(store)
+	store.moveChild('b', '0')
+	history.undo()
+	store.transaction(() => store.moveChild('0', 'b'), {origin: 'remote'})
+
+	expect(history.canRedo()).toBe(false)
+})
+
+test('checks cycles in replay order when a later move is undone first', () => {
+	let store = documentStore()
+	let history = new DataHistory(store)
+	store.moveChild('b', '0')
+	store.moveChild('a', 'b')
+	store.transaction(() => store.moveChild('c', 0), {origin: 'remote'})
+
+	history.undo()
+	history.undo()
+	expect(store.getParentId('b')).toBe('a')
+	expect(store.getParentId('c')).toBe(0)
+})
+
+test('history follows commit order when an earlier change listener edits the same field', () => {
+	let store = documentStore()
+	let path = ['data', 'text']
+	let off = store.onChange(() => {
+		off()
+		store.set(0, path, 'second')
+	})
+	let history = new DataHistory(store)
+
+	store.set(0, path, 'first')
+	history.undo()
+	expect(store.getMust(0).data.text).toBe('first')
+	history.undo()
+	expect(store.getMust(0).data.text).toBe('0')
+	history.redo()
+	history.redo()
+	expect(store.getMust(0).data.text).toBe('second')
+})
+
+test('a new edit from an undo listener replaces the redo branch', () => {
+	let store = documentStore()
+	let history = new DataHistory(store)
+	let path = ['data', 'text']
+	store.set(0, path, 'first')
+
+	let off = store.onChange(() => {
+		off()
+		store.set(0, path, 'replacement')
+	})
+	history.undo()
+	expect(history.canRedo()).toBe(false)
+	history.undo()
+	expect(store.getMust(0).data.text).toBe('0')
+	expect(history.canUndo()).toBe(false)
+})
+
+test('remote edits protect shared ancestors once, regardless of patch order', () => {
+	let store = documentStore()
+	let history = new DataHistory(store)
+	store.insertChild(0, 'branch', item('parent', [item('first'), item('second')]))
+	let parent = vi.spyOn(store, 'getParentId')
+
+	store.apply(['second', 'parent', 'first'].map(id => ({
+		type: 'set', id, path: ['data', 'text'], after: 'remote',
+	})), {origin: 'remote'})
+
+	expect(parent).toHaveBeenCalledTimes(4)
+	expect(history.canUndo()).toBe(false)
+})
+
+test('undo consumes a merged edit that returned to its initial value', () => {
+	let store = documentStore()
+	let history = new DataHistory(store)
+	for (let text of ['edited', '0']) {
+		store.transaction(() => store.set(0, ['data', 'text'], text), {mergeKey: 'typing'})
+	}
+
+	history.undo()
+	expect(history.canUndo()).toBe(false)
+	expect(history.canRedo()).toBe(false)
+})
+
+	test('a remotely protected insertion cannot block an older undo or redo', () => {
+		for (let redo of [false, true]) {
+			let store = documentStore()
+			if (redo) {
+				store.insertChild('a', 'branch', item('extra'))
+			}
+
+			let history = new DataHistory(store)
+			let edit = () => store.set(0, ['data', 'text'], 'edited')
+			if (redo) {
+				store.removeChild('extra')
+			}
+			else {
+				edit()
+			}
+
+			store.apply([{type: 'order', id: 'a', path: ['children'], after: [{id: 'c'}, {id: 'b'}]}])
+			if (redo) {
+				edit()
+				history.undo()
+				history.undo()
+				history.undo()
+			}
+			else {
+				store.insertChild('a', 'branch', item('extra'))
+			}
+
+			store.transaction(() => store.set('extra', ['data', 'text'], 'remote'), {origin: 'remote'})
+			if (redo) {
+				history.redo()
+			}
+			else {
+				history.undo()
+			}
+
+			expect(store.getMust(0).data.text).toBe(redo ? 'edited' : '0')
+			expect(store.getMust('extra').data.text).toBe('remote')
+		}
+	})
+
+	test('a remote move preserves order history for another collection on the same owner', () => {
+		let store = documentStore()
+		store.insertChild(0, 'summary', item('second'))
+		let history = new DataHistory(store)
+		store.apply([{type: 'order', id: 0, path: ['summaries'], after: [{id: 'second'}, {id: 's'}]}])
+		store.transaction(() => store.moveChild('0', 'a'), {origin: 'remote'})
+
+		history.undo()
+		expect(ids(store.getMust(0).summaries!)).toEqual(['s', 'second'])
+		expect(store.getParentId('0')).toBe('a')
+	})
+
+test('remote moves discard dependent orders without blocking unrelated undo or redo', () => {
+	for (let redo of [false, true]) {
+		let store = documentStore()
+		if (redo) {
+			store.moveChild('c', '0')
+		}
+
+		let history = new DataHistory(store)
+		if (redo) {
+			store.moveChild('c', 'a')
+		}
+		else {
+			store.set(0, ['data', 'text'], 'edited')
+		}
+
+		store.apply([{type: 'order', id: 'a', path: ['children'], after: [{id: 'c'}, {id: 'b'}]}])
+		if (redo) {
+			store.set(0, ['data', 'text'], 'edited')
+			history.undo()
+			history.undo()
+			history.undo()
+		}
+		else {
+			store.moveChild('c', '0')
+		}
+
+		store.transaction(() => store.moveChild('c', 'b'), {origin: 'remote'})
+		if (redo) {
+			history.redo()
+		}
+		else {
+			history.undo()
+		}
+
+		expect(store.getMust(0).data.text).toBe(redo ? 'edited' : '0')
+		expect(store.getParentId('c')).toBe('b')
+	}
 })

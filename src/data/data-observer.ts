@@ -1,4 +1,4 @@
-import {trackGet} from 'lupos'
+import {trackGetOne} from 'lupos'
 import {WeakTwoWayMap, type JSONPatchPath} from 'ff-kit'
 import type {DataModifier} from './data-modifier'
 import type {DataId} from './types'
@@ -57,7 +57,7 @@ export class DataObserver<D extends object, T extends string, I extends DataId> 
 					return value
 				}
 
-				trackGet(object, array ? '' : key)
+				trackGetOne(object, array ? '' : key)
 
 				if (!array && !Object.hasOwn(object, key)) {
 					return value

@@ -1,26 +1,50 @@
 import './setup'
 import {describe, expect, test, vi} from 'vitest'
 import {Box, Direction, Matrix, Point} from 'ff-kit'
-import {PaintScene, ResizeHandles, ResizeMode, ViewInteractions, resizeBox} from 'lupos.paint'
-import {getNextZoom} from '../../out/controls/viewer/viewer-zoom'
+import {PaintScene, PaintView, ResizeHandles, ResizeMode, SelectionController, ViewInteractions, resizeBox} from 'lupos.paint'
 import {innerBox, reveal} from '../../out/controls/viewer/viewer-constraints'
-import {interpolate, ViewerAnimation} from '../../out/controls/viewer/viewer-animation'
+import {ViewerAnimation} from '../../out/controls/viewer/viewer-animation'
 import {InertialMovement} from '../../out/controls/viewer/inertial-movement'
-import {combineSelection} from '../../out/controls/selection/selection-controller'
+import {createTarget} from './svg-host'
 
 
 describe('camera geometry and motion', () => {
 	test('discrete steps snap to integers and reciprocals without stalling', () => {
-		expect(getNextZoom(1.6, 1, {})).toBe(2)
-		expect(getNextZoom(0.63, -1, {})).toBe(0.5)
-		expect(getNextZoom(0.9, 1, {})).toBe(1)
-		expect(getNextZoom(0.9, 1, {zoomRounded: false})).toBe(1.125)
-		expect(getNextZoom(2, 1, {maxZoom: 2})).toBe(2)
-		expect(getNextZoom(0.1, -1, {})).toBe(0.1)
+		let view = new PaintView(createTarget(), {viewer: {transition: false}})
+		let viewer = view.viewer
+
+		viewer.reset(Matrix.i().scale(1.6))
+		viewer.zoomIn()
+		expect(viewer.currentZoom).toBe(2)
+		viewer.reset(Matrix.i().scale(0.63))
+		viewer.zoomOut()
+		expect(viewer.currentZoom).toBe(0.5)
+
 		for (let value of [0.25, 0.5, 1, 2, 4]) {
-			expect(getNextZoom(value, 1, {})).toBeGreaterThan(value)
-			expect(getNextZoom(value, -1, {})).toBeLessThan(value)
+			viewer.reset(Matrix.i().scale(value))
+			viewer.zoomIn()
+			expect(viewer.currentZoom).toBeGreaterThan(value)
+			viewer.reset(Matrix.i().scale(value))
+			viewer.zoomOut()
+			expect(viewer.currentZoom).toBeLessThan(value)
 		}
+
+		viewer.reset(Matrix.i().scale(0.9))
+		viewer.zoomIn()
+		expect(viewer.currentZoom).toBe(1)
+		viewer.options.zoomRounded = false
+		viewer.reset(Matrix.i().scale(0.9))
+		viewer.zoomIn()
+		expect(viewer.currentZoom).toBe(1.125)
+
+		viewer.options.maxZoom = 2
+		viewer.setZoom(2)
+		viewer.zoomIn()
+		expect(viewer.currentZoom).toBe(2)
+		viewer.setZoom(0.1)
+		viewer.zoomOut()
+		expect(viewer.currentZoom).toBeCloseTo(0.1)
+		view.dispose()
 	})
 
 	test('padding applies per axis and reveal moves only the necessary distance', () => {
@@ -33,7 +57,7 @@ describe('camera geometry and motion', () => {
 
 	test('a half turn never collapses the camera', () => {
 		let end = Matrix.i().rotateSelf(Math.PI).translateSelf(40, 20)
-		let mid = interpolate(Matrix.i(), end, 0.5)
+		let mid = ViewerAnimation.interpolate(Matrix.i(), end, 0.5)
 		expect(mid.getDeterminant()).toBeCloseTo(1)
 		expect(mid.e).toBeCloseTo(20)
 		expect(mid.b).toBeCloseTo(1)
@@ -129,10 +153,10 @@ describe('editing interactions', () => {
 	test('all selection modes use the original snapshot and deduplicate hits', () => {
 		let before = [1, 2]
 		let query = [2, 3, 3]
-		expect([...combineSelection(before, query, 'replace')]).toEqual([2, 3])
-		expect([...combineSelection(before, query, 'add')]).toEqual([1, 2, 3])
-		expect([...combineSelection(before, query, 'subtract')]).toEqual([1])
-		expect([...combineSelection(before, query, 'toggle')]).toEqual([1, 3])
+		expect([...SelectionController.combine(before, query, 'replace')]).toEqual([2, 3])
+		expect([...SelectionController.combine(before, query, 'add')]).toEqual([1, 2, 3])
+		expect([...SelectionController.combine(before, query, 'subtract')]).toEqual([1])
+		expect([...SelectionController.combine(before, query, 'toggle')]).toEqual([1, 3])
 		expect(before).toEqual([1, 2])
 	})
 

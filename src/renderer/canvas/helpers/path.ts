@@ -1,4 +1,4 @@
-import {CurveType} from '../../../geometry'
+import {type CurvePath, CurveType} from '../../../geometry'
 import type {Circle, Ellipse, Line, Rect, ShapePath} from '../../../elements'
 
 
@@ -46,13 +46,28 @@ export function primitivePath(shape: Rect | Circle | Ellipse | Line): Path2D | n
 }
 
 
-/** Map the geometry library's cached absolute commands to a native path without SVG parsing. */
+/** Creates a native path from each subpath's cached commands. */
 export function createCanvasPath(geometry: ShapePath): Path2D {
 	let path = new Path2D()
 	if (!geometry) {
 		return path
 	}
 
+	if ('curvePaths' in geometry) {
+		for (let subpath of geometry.curvePaths) {
+			appendPath(path, subpath)
+		}
+	}
+	else {
+		appendPath(path, geometry)
+	}
+
+	return path
+}
+
+
+/** Appends one subpath without flattening the whole group into a temporary array. */
+function appendPath(path: Path2D, geometry: CurvePath) {
 	for (let part of geometry.toJSON()) {
 		switch (part.type) {
 			case CurveType.MoveTo:
@@ -87,6 +102,4 @@ export function createCanvasPath(geometry: ShapePath): Path2D {
 				break
 		}
 	}
-
-	return path
 }

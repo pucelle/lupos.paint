@@ -183,6 +183,14 @@ describe('SVG presentation', () => {
 		expect(preview.getElement(column)?.textContent).toBe('BDA')
 		expect((await target.exportSVG()).querySelectorAll('text').length).toBe(3)
 		expect(native.lastElementChild === first).toBe(true)
+
+		move.mockClear()
+		let retained = native.firstElementChild
+		chart.values = [c, b, d, a]
+		await scene.untilRendered()
+		expect(move).toHaveBeenCalledTimes(1)
+		expect(native.children[1] === retained).toBe(true)
+		expect(native.textContent).toBe('CBDA')
 		scene.dispose()
 	})
 
@@ -412,4 +420,52 @@ describe('Renderer helpers', () => {
 		expect(boxes.pop()).toEqual(new Box(5, 5, 10, 12))
 		scene.dispose()
 	})
+})
+
+test('attachment callbacks see the registered renderer and can release it immediately', () => {
+	let scene = new PaintScene()
+	let target = createTarget()
+	target.once('attached', owner => {
+		owner.addRenderer(target)
+		expect(owner.renderers).toEqual([target])
+		owner.removeRenderer(target)
+	})
+
+	scene.addRenderer(target)
+	expect(scene.renderers).toHaveLength(0)
+	expect(target.scene).toBeNull()
+
+	target.once('attached', owner => owner.dispose())
+	scene.addRenderer(target)
+	expect(scene.disposed).toBe(true)
+	expect(scene.renderers).toHaveLength(0)
+	expect(target.scene).toBeNull()
+})
+
+test('panning across boundaries retains visible graphics and applies concurrent edits', async () => {
+	let target = createTarget()
+	let scene = new PaintScene(target)
+	let left = new Rect(10, 10)
+	let center = new Rect(10, 10)
+	let right = new Rect(10, 10)
+	center.transform = Matrix.i().translate(15, 0)
+	right.transform = Matrix.i().translate(32, 0)
+	target.viewport.bounds = new Box(0, 0, 20, 20)
+	scene.root.append(left, center, right)
+	await scene.untilRendered()
+	let retained = target.getElement(center)
+
+	target.viewport.transform = Matrix.i().translate(-12, 0)
+	await scene.untilRendered()
+	expect(target.getElement(left)).toBeNull()
+	expect(target.getElement(center)).toBe(retained)
+	expect(target.getElement(right)).not.toBeNull()
+
+	left.transform = Matrix.i().translate(18, 0)
+	target.viewport.transform = Matrix.i().translate(-11, 0)
+	await scene.untilRendered()
+	expect(target.getElement(left)).not.toBeNull()
+	expect(target.getElement(right)).toBeNull()
+	expect(target.getElement(center)).toBe(retained)
+	scene.dispose()
 })

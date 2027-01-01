@@ -4,6 +4,14 @@ import {Box} from 'ff-kit'
 /** A bitmap with its origin in the destination's physical pixel grid. */
 export class CanvasSurface {
 
+	/** Returns whole-pixel bounds with one extra pixel per side for antialiasing. */
+	static getPixelBounds(box: Box): Box {
+		let left = Math.floor(box.x) - 1
+		let top = Math.floor(box.y) - 1
+
+		return new Box(left, top, Math.ceil(box.right) + 1 - left, Math.ceil(box.bottom) + 1 - top)
+	}
+
 	/** Native drawing target. */
 	readonly el: HTMLCanvasElement
 
@@ -40,13 +48,4 @@ export class CanvasSurface {
 		this.el.width = 0
 		this.el.height = 0
 	}
-}
-
-
-/** Cover fractional edges and a pixel of antialiasing on each side. */
-export function pixelBounds(box: Box): Box {
-	let left = Math.floor(box.x) - 1
-	let top = Math.floor(box.y) - 1
-
-	return new Box(left, top, Math.ceil(box.right) + 1 - left, Math.ceil(box.bottom) + 1 - top)
 }

@@ -39,12 +39,12 @@ export class EllipseCurve extends Curve {
 	) {
 		super(start, end)
 
-		this.radius = radius
 		this.xAxisAngle = xAxisAngle
 		this.largeArcFlag = largeArcFlag
 		this.clockwiseFlag = clockwiseFlag
 
 		let parameters = calcPathEllipseParameter(start, end, radius, xAxisAngle, largeArcFlag, clockwiseFlag)
+		this.radius = parameters.radius
 		this.center = parameters.center
 		this.startAngle = parameters.startAngle
 		this.endAngle = parameters.endAngle
